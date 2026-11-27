@@ -31,6 +31,10 @@ pub const Reader = struct {
     /// Tag each non-empty list with {:line :column}, as the reader that
     /// loads code does (read-string does not).
     locs: bool = false,
+    /// Features #? matches besides bb, clj and default (read's :features).
+    extra_features: Value = .nil,
+    /// read's {:read-cond :preserve}; not supported yet, read as :allow.
+    preserve_cond: bool = false,
     /// Where locate last stopped: a position, its line and that line's start.
     loc_pos: usize = 0,
     loc_line_start: usize = 0,
@@ -456,11 +460,19 @@ pub const Reader = struct {
             const k = items[i];
             if (!k.is(.keyword)) return self.fail("Feature should be a keyword", .{});
             const name = ns.symName(Value.fromObj(k.as(value.Keyword).sym));
-            for (features) |f| {
-                if (std.mem.eql(u8, name, f)) {
-                    if (splice) return try rt.markSplice(items[i + 1]);
-                    return items[i + 1];
+            var hit = false;
+            for (features) |f| hit = hit or std.mem.eql(u8, name, f);
+            if (!hit and self.extra_features != .nil) {
+                var s = try @import("seq.zig").seq(self.extra_features);
+                var n: u32 = 0;
+                while (s != .nil and n < 1024) : (n += 1) {
+                    if (try @import("seq.zig").first(s) == k) hit = true;
+                    s = try @import("seq.zig").next(s);
                 }
+            }
+            if (hit) {
+                if (splice) return try rt.markSplice(items[i + 1]);
+                return items[i + 1];
             }
         }
         return null;

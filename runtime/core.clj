@@ -673,7 +673,10 @@
      (binding [*out* s#] ~@body)
      (fastbb.impl/writer-string* s#)))
 
-(defmacro with-in-str [s & body] `(do ~@body))
+(defn line-seq [rdr]
+  (when-let [line (.readLine rdr)]
+    (cons line (lazy-seq (line-seq rdr)))))
+(defmacro with-in-str [s & body] `(binding [*in* (fastbb.impl/string-reader* ~s)] ~@body))
 
 (defmacro time [expr]
   `(let [start# (fastbb.impl/system-nanoTime)
@@ -1035,6 +1038,8 @@
   (let [impls @(:impls proto)
         c (class x)]
     (or (fastbb.impl/method* x mk)
+        ;; An inline implementation (defrecord, deftype) wins over metadata.
+        (when (contains? @(:inline proto) c) (get-in impls [c mk]))
         (when (:extend-via-metadata proto)
           (get (meta x) (symbol (str (:ns proto)) (name mk))))
         (when (nil? x) (get-in impls [nil mk]))
@@ -1044,7 +1049,12 @@
 (defn protocol-dispatch* [proto mk pvar x]
   (or (protocol-impl* proto mk x)
       (throw (new IllegalArgumentException
-                  (str "No implementation of method: " mk " of protocol: " (pr-str pvar) " found for: " (if (nil? x) "" (str "class " (.getName (class x)))))))))
+                  (if (= 'clojure.core (:ns proto))
+                    (str "No implementation of method: " mk " of protocol: " (pr-str pvar) " found for class: " (if (nil? x) "nil" (.getName (class x))))
+                    (str "No implementation of method: " mk " of protocol: " (pr-str pvar) " found for: "
+                         (cond (nil? x) ""
+                               (or (instance? clojure.lang.IRecord x) (instance? clojure.lang.IType x)) (.getName (class x))
+                               :else (str "class " (.getName (class x))))))))))
 (defmacro defprotocol [pname & sigs]
   (let [doc (when (string? (first sigs)) (first sigs))
         sigs (if doc (next sigs) sigs)
@@ -1052,11 +1062,16 @@
         sigs (drop-while #(not (seq? %)) sigs)
         pv (gensym "pvar__")]
     `(do
-       (defonce ~pname {:name '~pname :ns '~(ns-name *ns*) :impls (atom {}) :extend-via-metadata ~(:extend-via-metadata opts) :methods '~(vec (map first sigs)) :var (var ~pname)})
+       (defonce ~pname {:name '~pname :ns '~(ns-name *ns*) :impls (atom {}) :inline (atom #{})
+                        :extend-via-metadata ~(:extend-via-metadata opts) :methods '~(vec (map first sigs)) :var (var ~pname)
+                        :sigs '~(into {} (map (fn [[mname & more]]
+                                                [(keyword (name mname))
+                                                 {:name mname :arglists (apply list (filter vector? more)) :doc (first (filter string? more))}])
+                                              sigs))})
        ~@(map (fn [[mname & arglists]]
                 (let [arglists (filter vector? arglists)
                       mk (keyword (name mname))]
-                  `(defn ~mname
+                  `(defn ~(with-meta mname {:protocol `(var ~pname)})
                      ~@(map (fn [args]
                               (let [as (vec (map (fn [_] (gensym "a")) args))]
                                 `(~as ((protocol-dispatch* ~pname ~mk (var ~pname) ~(first as)) ~@as))))
@@ -1089,7 +1104,14 @@
     `(do ~@(map (fn [[t fs]] `(extend-type ~t ~p ~@fs)) impls) nil)))
 (declare extends?)
 (defn satisfies? [proto x] (boolean (or (extends? proto (class x)) (some #(protocol-impl* proto % x) (map keyword (:methods proto))))))
+(declare satisfies?)
 (defn extends? [proto atype] (boolean (or (get @(:impls proto) atype) (some #(get @(:impls proto) %) (fastbb.impl/class-supers* atype)))))
+
+;; clojure.core's Inst protocol; java.util.Date implements it.
+(defprotocol Inst (inst-ms* [inst]))
+(extend java.util.Date Inst {:inst-ms* (fn [d] (fastbb.impl/date-ms* d))})
+(defn inst-ms [inst] (inst-ms* inst))
+(defn inst? [x] (satisfies? Inst x))
 
 ;; ---------------------------------------------------------------- records and types
 
@@ -1099,7 +1121,8 @@
 (defn- emit-type-impls* [cname fields specs]
   (mapcat (fn [[p fs]]
             (if (protocol-sym?* p)
-              [`(extend ~cname ~p
+              [`(swap! (:inline ~p) conj ~cname)
+               `(extend ~cname ~p
                   ~(into {} (map (fn [[mname params & body]]
                                    (let [this (first params)
                                          this (if (= this '_) (gensym "this") this)]
@@ -1124,11 +1147,13 @@
                                          ~@body))))
                                  arities))])
                   (group-by first ms)))))
+(defn- iface-classes* [specs]
+  (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) (keys (parse-impls* specs)))))
 (defmacro defrecord [rname fields & specs]
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." rname))
         fields (vec (map #(with-meta % nil) fields))]
     `(do
-       (fastbb.impl/def-class* '~rname (fastbb.impl/set-methods* (fastbb.impl/make-record-class* '~cname '~fields true) ~(iface-methods* fields specs)))
+       (fastbb.impl/def-class* '~rname (fastbb.impl/set-methods* (fastbb.impl/make-record-class* '~cname '~fields true ~(iface-classes* specs)) ~(iface-methods* fields specs)))
        ~@(emit-type-impls* rname fields specs)
        (defn ~(symbol (str "->" rname)) [~@fields] (new ~rname ~@fields))
        (defn ~(symbol (str "map->" rname)) [m#] (fastbb.impl/record-from-map* ~rname m#))
@@ -1137,7 +1162,7 @@
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." tname))
         fields (vec (map #(with-meta % nil) fields))]
     `(do
-       (fastbb.impl/def-class* '~tname (fastbb.impl/set-methods* (fastbb.impl/make-record-class* '~cname '~fields false) ~(iface-methods* fields specs)))
+       (fastbb.impl/def-class* '~tname (fastbb.impl/set-methods* (fastbb.impl/make-record-class* '~cname '~fields false ~(iface-classes* specs)) ~(iface-methods* fields specs)))
        ~@(emit-type-impls* tname fields specs)
        (defn ~(symbol (str "->" tname)) [~@fields] (new ~tname ~@fields))
        ~tname)))
@@ -1148,7 +1173,9 @@
         ifaces (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) (keys impls)))
         cls (fastbb.impl/make-reify-class* (gensym (str (munge-ns* (ns-name *ns*)) "$reify__")) ifaces)
         ms (mapcat val impls)]
-    (doseq [p (keys impls) :when (protocol-sym?* p)] (extend cls @(resolve p) {}))
+    (doseq [p (keys impls) :when (protocol-sym?* p)]
+      (extend cls @(resolve p) {})
+      (swap! (:inline @(resolve p)) conj cls))
     `(fastbb.impl/reify* ~cls
                          ~(into {} (map (fn [[mname arities]]
                                           [(keyword (name mname))

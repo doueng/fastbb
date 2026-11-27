@@ -69,8 +69,21 @@ fn setAtom(a: *value.Atom, old: Value, new: Value) E!void {
     }
 }
 
+/// swap!, reset! and friends on a reify, deftype or defrecord that
+/// implements clojure.lang.IAtom: its method, with the args past two
+/// folded into a seq as IAtom's widest swap takes them. Null when the
+/// target has no such method.
+fn iatomCall(args: []Value, method: []const u8) E!?Value {
+    if (!args[0].is(.record)) return null;
+    const f = (try rt.objMethod(args[0], method)) orelse return null;
+    if (args.len <= 4) return try rt.callObjMethod(f, args[0], args[1..]);
+    const rest = try coll.listFrom(args[4..]);
+    return try rt.callObjMethod(f, args[0], &.{ args[1], args[2], args[3], rest });
+}
+
 fn swapF(args: []Value) E!Value {
     try arity(args, 2, std.math.maxInt(usize), "swap!");
+    if (try iatomCall(args, "swap")) |r| return r;
     const a = try atomArg(args[0], "swap!");
     const old = a.val;
     var call_args: [32]Value = undefined;
@@ -84,6 +97,8 @@ fn swapF(args: []Value) E!Value {
 
 fn swapVals(args: []Value) E!Value {
     try arity(args, 2, std.math.maxInt(usize), "swap-vals!");
+    if (try iatomCall(args, "swapVals")) |r| return r;
+    _ = try atomArg(args[0], "swap-vals!");
     const old = args[0].as(value.Atom).val;
     const new = try swapF(args);
     return coll.vectorFrom(&.{ old, new });
@@ -91,6 +106,7 @@ fn swapVals(args: []Value) E!Value {
 
 fn resetF(args: []Value) E!Value {
     try arity(args, 2, 2, "reset!");
+    if (try iatomCall(args, "reset")) |r| return r;
     const a = try atomArg(args[0], "reset!");
     try setAtom(a, a.val, args[1]);
     return args[1];
@@ -98,6 +114,7 @@ fn resetF(args: []Value) E!Value {
 
 fn resetVals(args: []Value) E!Value {
     try arity(args, 2, 2, "reset-vals!");
+    if (try iatomCall(args, "resetVals")) |r| return r;
     const a = try atomArg(args[0], "reset-vals!");
     const old = a.val;
     try setAtom(a, old, args[1]);
@@ -106,6 +123,7 @@ fn resetVals(args: []Value) E!Value {
 
 fn casF(args: []Value) E!Value {
     try arity(args, 3, 3, "compare-and-set!");
+    if (try iatomCall(args, "compareAndSet")) |r| return r;
     const a = try atomArg(args[0], "compare-and-set!");
     if (a.val != args[1]) {
         // Identity, as the JVM compares; small numbers are interned there.
@@ -696,8 +714,11 @@ fn loadStringF(args: []Value) E!Value {
 fn readStringF(args: []Value) E!Value {
     try arity(args, 1, 2, "read-string");
     const s = args[args.len - 1];
-    var r = reader.Reader{ .src = str.bytesOf(s) };
-    return (try r.read()) orelse err.exInfo("EOF while reading", .{}, .nil);
+    const o = try @import("lib_io.zig").readOpts(if (args.len == 2) args[0] else .nil);
+    var r = reader.Reader{ .src = str.bytesOf(s), .extra_features = o.features, .preserve_cond = o.preserve };
+    if (try r.read()) |f| return f;
+    if (o.eof != .unbound) return o.eof;
+    return err.exInfo("EOF while reading", .{}, .nil);
 }
 
 fn evalF(args: []Value) E!Value {

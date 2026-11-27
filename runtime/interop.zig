@@ -110,6 +110,11 @@ pub fn construct(class: Value, args: []Value) E!Value {
         const c = class.as(value.Class);
         if (c.record or c.kind == 1) return builtins.newRecord(class, args);
         if (c == classes.get(.Date)) return @import("lib_host.zig").newDate(args);
+        const io = @import("lib_io.zig");
+        if (c == classes.get(.StringReader) and args.len == 1 and args[0].is(.string)) return io.source(.StringReader, args[0]);
+        inline for (.{ classes.Id.BufferedReader, classes.Id.PushbackReader, classes.Id.LineNumberingPushbackReader, classes.Id.InputStreamReader }) |id| {
+            if (c == classes.get(id) and args.len >= 1) return io.wrap(id, args[0]);
+        }
         if (classes.isa(c, classes.get(.Throwable))) {
             const msg: Value = if (args.len > 0 and args[0].is(.string)) args[0] else if (args.len > 0 and args[0].is(.exception)) try exceptionToString(args[0]) else .nil;
             var cause: Value = .nil;
@@ -140,6 +145,7 @@ pub fn construct(class: Value, args: []Value) E!Value {
     const name = shortName(class.as(value.Str).bytes());
     if (is(name, "StringBuilder")) return builtins.newStringBuilder(if (args.len > 0 and args[0].is(.string)) args[0] else .nil);
     if (is(name, "Object")) return construct(classes.val(.Object), args);
+    if (is(name, "StringWriter") and args.len == 0) return builtins.newStringBuilder(.nil);
     return err.throwf(.IllegalArgumentException, "No matching ctor found for class {s}", .{name});
 }
 
@@ -165,6 +171,7 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
     if (target == .nil) return err.throwValue(try err.make(.NullPointerException, .nil, .nil, .nil));
     if (try rt.objMethod(target, method)) |f| return rt.callObjMethod(f, target, args);
     if (try @import("regex.zig").method(target, method, args)) |r| return r;
+    if (try @import("lib_io.zig").method(target, method, args)) |r| return r;
     if (@import("lib_host.zig").isHost(target, .Date) and is(method, "getTime")) return @import("lib_host.zig").payload(target);
     // Methods every object has.
     if (is(method, "toString") and args.len == 0) {

@@ -37,7 +37,7 @@ pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     return Value.fromObj(n);
 }
 
-const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries };
+const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries };
 
 fn findEntry(name: []const u8) ?*const Entry {
     inline for (all_tables) |t| {
@@ -730,7 +730,17 @@ fn qualifiedIdentP(args: []Value) E!Value {
 
 fn instanceP(args: []Value) E!Value {
     try arity(args, 2, 2, "instance?");
-    if (!args[0].is(.class)) return err.throwf(.ClassCastException, "class is not a Class", .{});
+    if (!args[0].is(.class)) {
+        // A protocol: true for the types that implement it inline.
+        if (coll.isMap(args[0])) {
+            if (try coll.mapFind(args[0], try ns.kw("inline"))) |a| {
+                if (!a.*.is(.atom)) return .false;
+                const c = try rt.classOf(args[1]);
+                return Value.bool_((try rt.get(a.*.as(value.Atom).val, c, .nil)) != .nil);
+            }
+        }
+        return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.Class", .{try className(args[0])});
+    }
     const c = try rt.classOf(args[1]);
     if (c == .nil) return .false;
     return Value.bool_(classes.isa(c.as(value.Class), args[0].as(value.Class)));
@@ -1286,7 +1296,7 @@ fn recordDissoc(c: Value, k: Value) E!Value {
 
 /// (make-record-class* 'ns.Name [fields] record?) -> class
 fn makeRecordClass(args: []Value) E!Value {
-    try arity(args, 3, 3, "make-record-class*");
+    try arity(args, 3, 4, "make-record-class*");
     const c = try heap.alloc(value.Class, 0);
     const name = if (args[0].is(.symbol)) ns.symName(args[0]) else str.bytesOf(args[0]);
     c.name = try str.fromBytes(name);
@@ -1295,6 +1305,10 @@ fn makeRecordClass(args: []Value) E!Value {
     var ifs = [_]Value{ classes.val(.IRecord), classes.val(.IPersistentMap), classes.val(.Associative), classes.val(.ILookup), classes.val(.IPersistentCollection), classes.val(.Seqable), classes.val(.Counted), classes.val(.IObj), classes.val(.IMeta), classes.val(.Map), classes.val(.IHashEq) };
     var tifs = [_]Value{classes.val(.IType)};
     c.ifaces = if (rec) try coll.vectorFrom(&ifs) else try coll.vectorFrom(&tifs);
+    // The interfaces the deftype or defrecord form names (IDeref, IAtom...).
+    if (args.len == 4 and args[3] != .nil) {
+        for (try seq.toSlice(args[3])) |i| c.ifaces = try coll.vecConj(c.ifaces, i);
+    }
     c.fields = args[1];
     c.methods = .nil;
     c.record = rec;

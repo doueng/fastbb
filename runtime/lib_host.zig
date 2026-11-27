@@ -20,6 +20,10 @@ pub const kind_host: u8 = 3;
 
 var payload_fields: Value = .nil;
 
+pub fn hostClassOf(id: classes.Id) E!*value.Class {
+    return hostClass(id);
+}
+
 fn hostClass(id: classes.Id) E!*value.Class {
     const c = classes.get(id);
     if (c.kind != kind_host) {
@@ -227,6 +231,12 @@ pub fn dateString(b: *B, millis: i64) E!void {
 
 /// pr of a host object; false when v is not one.
 pub fn pr(b: *B, v: Value) E!bool {
+    if (@import("lib_io.zig").isReader(v)) {
+        const name = v.as(value.Record).class.name.as(value.Str).bytes();
+        const id = @intFromPtr(v.obj()) >> 3 & 0xffffffff;
+        try b.print("#object[{s} 0x{x} \"{s}@{x}\"]", .{ name, id, name, id });
+        return true;
+    }
     if (isHost(v, .UUID)) {
         try b.append("#uuid \"");
         try b.append(str.bytesOf(payload(v)));
@@ -282,11 +292,6 @@ fn uuidP(args: []Value) E!Value {
     return Value.bool_(isHost(args[0], .UUID));
 }
 
-fn instP(args: []Value) E!Value {
-    try arity(args, 1, 1, "inst?");
-    return Value.bool_(isHost(args[0], .Date));
-}
-
 fn instMs(args: []Value) E!Value {
     try arity(args, 1, 1, "inst-ms");
     if (!isHost(args[0], .Date)) return err.throwf(.IllegalArgumentException, "No implementation of method: :inst-ms* of protocol: #'clojure.core/Inst found for class: {s}", .{"?"});
@@ -317,8 +322,7 @@ pub const entries = [_]Entry{
     .{ .name = "random-uuid", .f = randomUuidF },
     .{ .name = "parse-uuid", .f = parseUuidF },
     .{ .name = "uuid?", .f = uuidP },
-    .{ .name = "inst?", .f = instP },
-    .{ .name = "inst-ms", .f = instMs },
+    .{ .name = "date-ms*", .f = instMs, .internal = true },
     .{ .name = "uuid-from-string*", .f = uuidFromString, .internal = true },
     .{ .name = "new-date*", .f = newDate, .internal = true },
 };

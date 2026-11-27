@@ -52,7 +52,7 @@ fn boot() !void {
     rt.out_var = try dynVar(ns.core, "*out*", try lib_str.makeWriter(1));
     rt.file_var = try dynVar(ns.core, "*file*", .nil);
     _ = try dynVar(ns.core, "*err*", try lib_str.makeWriter(2));
-    _ = try dynVar(ns.core, "*in*", .nil);
+    @import("lib_io.zig").in_var = try dynVar(ns.core, "*in*", try @import("lib_io.zig").wrap(.LineNumberingPushbackReader, try @import("lib_io.zig").source(.InputStreamReader, .nil)));
     _ = try dynVar(ns.core, "*print-meta*", .false);
     _ = try dynVar(ns.core, "*print-readably*", .true);
     _ = try dynVar(ns.core, "*print-namespace-maps*", .false);
