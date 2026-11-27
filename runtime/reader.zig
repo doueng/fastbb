@@ -42,6 +42,9 @@ pub const Reader = struct {
     tag_readers: Value = .nil,
     /// clojure.edn's :default, called with the tag and the form.
     default_reader: Value = .nil,
+    /// Inside a #? branch that is not taken: tagged literals read as their
+    /// form, unresolved, as Clojure's *suppress-read* (a :cljs #js).
+    suppress: u32 = 0,
 
     /// Where locate last stopped: a position, its line and that line's start.
     loc_pos: usize = 0,
@@ -78,6 +81,7 @@ pub const Reader = struct {
         }
         const dflt = if (self.edn) self.default_reader else try eval.deref(rt.default_reader_var);
         if (dflt != .nil) return eval.call(dflt, &.{ tag, form });
+        if (self.suppress > 0) return form;
         const name = if (tag.is(.symbol)) ns.symName(tag) else "?";
         if (self.edn) return err.throwf(.RuntimeException, "No reader function for tag {s}", .{name});
         return err.throwf(.Exception, "No reader function for tag {s}", .{name});
@@ -501,30 +505,47 @@ pub const Reader = struct {
         self.skipWs();
         if (self.peek() != '(') return self.fail("read-cond body must be a list", .{});
         self.pos += 1;
-        const items = try self.readDelimited(')');
-        if (items.len % 2 != 0) return self.fail("read-cond requires an even number of forms", .{});
-        const features = [_][]const u8{ "bb", "clj", "default" };
-        var i: usize = 0;
-        while (i < items.len) : (i += 2) {
-            const k = items[i];
+        // Feature and form pairs, read one at a time so that only the form
+        // taken resolves its tags; the others read suppressed.
+        var chosen: ?Value = null;
+        var pairs: u32 = 0;
+        while (pairs < limits.reader_cond_pairs_max) : (pairs += 1) {
+            self.skipWs();
+            if (self.pos >= self.src.len) return self.fail("EOF while reading, expected )", .{});
+            if (self.src[self.pos] == ')') {
+                self.pos += 1;
+                break;
+            }
+            const k = try self.readForm();
             if (!k.is(.keyword)) return self.fail("Feature should be a keyword", .{});
-            const name = ns.symName(Value.fromObj(k.as(value.Keyword).sym));
-            var hit = false;
-            for (features) |f| hit = hit or std.mem.eql(u8, name, f);
-            if (!hit and self.extra_features != .nil) {
-                var s = try @import("seq.zig").seq(self.extra_features);
-                var n: u32 = 0;
-                while (s != .nil and n < 1024) : (n += 1) {
-                    if (try @import("seq.zig").first(s) == k) hit = true;
-                    s = try @import("seq.zig").next(s);
-                }
+            self.skipWs();
+            if (self.pos < self.src.len and self.src[self.pos] == ')') return self.fail("read-cond requires an even number of forms", .{});
+            if (chosen == null and try self.featureHit(k)) {
+                chosen = try self.readForm();
+            } else {
+                self.suppress += 1;
+                defer self.suppress -= 1;
+                _ = try self.readForm();
             }
-            if (hit) {
-                if (splice) return try rt.markSplice(items[i + 1]);
-                return items[i + 1];
-            }
+        } else return self.fail("read-cond has more than {d} branches", .{limits.reader_cond_pairs_max});
+        const v = chosen orelse return null;
+        if (splice) return try rt.markSplice(v);
+        return v;
+    }
+
+    /// Whether #? takes feature K: bb, clj, default, or one of read's :features.
+    fn featureHit(self: *Reader, k: Value) E!bool {
+        const features = [_][]const u8{ "bb", "clj", "default" };
+        const name = ns.symName(Value.fromObj(k.as(value.Keyword).sym));
+        for (features) |f| if (std.mem.eql(u8, name, f)) return true;
+        if (self.extra_features == .nil) return false;
+        var s = try @import("seq.zig").seq(self.extra_features);
+        var n: u32 = 0;
+        while (s != .nil and n < 1024) : (n += 1) {
+            if (try @import("seq.zig").first(s) == k) return true;
+            s = try @import("seq.zig").next(s);
         }
-        return null;
+        return false;
     }
 
     fn readNsMap(self: *Reader) E!Value {

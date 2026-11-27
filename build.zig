@@ -1,7 +1,8 @@
 const std = @import("std");
 
 // fastbb's runtime: one executable, build/fbb (bench/runtimes.edn).
-// zig build -p build  installs it as build/fbb; ReleaseSafe keeps assertions on.
+// zig build -p build --release  installs it as build/fbb, in ReleaseSafe,
+// which keeps assertions on; without --release it is a Debug build, 7x slower.
 //
 // Regex is PCRE2 with its JIT (docs/design.html), compiled from source into
 // the binary so fbb stays one static file. -Dpcre2=DIR names the unpacked

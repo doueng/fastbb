@@ -294,6 +294,290 @@
  :core-vars-redef-identity {:value "[true 2]", :out "", :exit 0},
  :core-vars-unmap-redef {:value "[1 2]", :out "", :exit 0},
  :core-volatile {:value "[2 9]", :out "", :exit 0},
+ :effects-fs-absolute
+ {:value
+  "[true false true \"/tmp/fastbb-case3629150320519202005/x/y\" false]",
+  :out "",
+  :exit 0},
+ :effects-fs-attrs
+ {:value
+  "[3 true false \"2020-09-13T12:26:40Z\" 3 \"2020-09-13T12:26:40Z\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-canonicalize
+ {:value "[\"c/d\" \"nope/x\"]", :out "", :exit 0},
+ :effects-fs-components
+ {:value "[[\"a\" \"b\" \"c\"] [\"x\" \"y\"]]", :out "", :exit 0},
+ :effects-fs-copy
+ {:value
+  "[\"data\" \"data\" \"java.nio.file.FileAlreadyExistsException\" \"new\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-copy-tree
+ {:value "[(\"g\" \"x\" \"x/y\" \"x/y/f\") \"1\"]", :out "", :exit 0},
+ :effects-fs-create-dir-errors
+ {:value
+  "[[\"java.nio.file.FileAlreadyExistsException\" \"d\"] [\"java.nio.file.NoSuchFileException\" \"no/such/d\"] [\"java.nio.file.FileAlreadyExistsException\" \"f\"]]",
+  :out "",
+  :exit 0},
+ :effects-fs-create-dirs {:value "[true \"q/r\"]", :out "", :exit 0},
+ :effects-fs-create-file
+ {:value
+  "[\"n\" 0 [\"java.nio.file.FileAlreadyExistsException\" \"n\"]]",
+  :out "",
+  :exit 0},
+ :effects-fs-delete
+ {:value
+  "[nil false [\"java.nio.file.NoSuchFileException\" \"f\"] [\"java.nio.file.DirectoryNotEmptyException\" \"d\"] false true]",
+  :out "",
+  :exit 0},
+ :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
+ :effects-fs-delete-tree
+ {:value "[#object[sun.nio.fs.UnixPath 0x73fba077 \"t\"] false nil]",
+  :out "",
+  :exit 0},
+ :effects-fs-executable
+ {:value "[false true \"hi\\n\"]", :out "", :exit 0},
+ :effects-fs-exists
+ {:value "[true false true false true false true]", :out "", :exit 0},
+ :effects-fs-ext
+ {:value "[\"gz\" nil \"a/b.tar\" \"x\" [\"foo\" \"bar\"]]",
+  :out "",
+  :exit 0},
+ :effects-fs-file-coerce
+ {:value "[\"a/b\" \"c/d\" java.io.File true]", :out "", :exit 0},
+ :effects-fs-file-name
+ {:value "[\"c.txt\" \"b\" \"c\" \"y.clj\"]", :out "", :exit 0},
+ :effects-fs-glob
+ {:value
+  "[(\"src/a/b/z.clj\" \"src/a/y.clj\" \"src/x.clj\") (\"src/x.clj\") (\"src/a/b/w.txt\" \"src/a/b/z.clj\" \"src/a/y.clj\") (\"src/.hidden.clj\" \"src/a/b/z.clj\" \"src/a/y.clj\" \"src/x.clj\")]",
+  :out "",
+  :exit 0},
+ :effects-fs-glob-max-depth
+ {:value
+  "[(\"r/a/g.txt\") (\"r/a\" \"r/a/b\" \"r/a/b/c\" \"r/a/b/c/f.txt\" \"r/a/g.txt\")]",
+  :out "",
+  :exit 0},
+ :effects-fs-gzip {:value "\"compress me\"", :out "", :exit 0},
+ :effects-fs-hard-link {:value "[\"Z\" true]", :out "", :exit 0},
+ :effects-fs-hidden {:value "[true false]", :out "", :exit 0},
+ :effects-fs-home {:value "[true true \"a/~\"]", :out "", :exit 0},
+ :effects-fs-instant
+ {:value "\"2009-02-13T23:31:30Z\"", :out "", :exit 0},
+ :effects-fs-list-dir
+ {:value
+  "[(\"a.txt\" \"b.clj\" \"sub\") (\"b.clj\") \"java.nio.file.NoSuchFileException\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-list-dirs
+ {:value "(\"x.txt\" \"y.txt\")", :out "", :exit 0},
+ :effects-fs-match
+ {:value "[(\"m/b.edn\" \"m/n/a.edn\") (\"m/b.edn\")]",
+  :out "",
+  :exit 0},
+ :effects-fs-modified-since
+ {:value "[(\"new\") ()]", :out "", :exit 0},
+ :effects-fs-move
+ {:value
+  "[false \"1\" \"2\" \"java.nio.file.FileAlreadyExistsException\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-mtime
+ {:value
+  "[1700000000000 \"2023-11-14T22:13:20Z\" 42 \"1970-01-01T00:00:00Z\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-normalize
+ {:value "[\"a/c\" \"/y\" \"../a\" \"a/b\"]", :out "", :exit 0},
+ :effects-fs-owner {:value "true", :out "", :exit 0},
+ :effects-fs-parent
+ {:value "[\"a/b\" \"/\" \"\" \"\"]", :out "", :exit 0},
+ :effects-fs-path
+ {:value "[\"a/b/c.txt\" \"/x/y\" sun.nio.fs.UnixPath \"a/b\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-path-ops
+ {:value
+  "[\"c.txt\" \"a/b\" 3 \"a/b/c.txt/d\" \"a/b/z\" \"a/b\" true]",
+  :out "",
+  :exit 0},
+ :effects-fs-perms
+ {:value
+  "[(\"GROUP_EXECUTE\" \"GROUP_READ\" \"OWNER_EXECUTE\" \"OWNER_READ\" \"OWNER_WRITE\") \"rwxr-x---\" true true true]",
+  :out "",
+  :exit 0},
+ :effects-fs-perms-create
+ {:value "[\"rw-------\" \"rwx------\"]", :out "", :exit 0},
+ :effects-fs-read-write-bytes
+ {:value "[[104 105 32 116 104 101 114 101] \"hi thereAB\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-read-write-lines
+ {:value "[[\"a\" \"b\" \"c\" \"d\"] \"a\\nb\\nc\\nd\\n\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-real-path
+ {:value "[true \"r/s\" \"java.nio.file.NoSuchFileException\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-relativize
+ {:value "[\"c/d\" \"../../x\" \"b\"]", :out "", :exit 0},
+ :effects-fs-same-file {:value "[true true]", :out "", :exit 0},
+ :effects-fs-size
+ {:value "[5 [\"java.nio.file.NoSuchFileException\" \"no\"]]",
+  :out "",
+  :exit 0},
+ :effects-fs-spit-slurp
+ {:value "[\"hello world\" true]", :out "", :exit 0},
+ :effects-fs-starts-ends
+ {:value "[true false true]", :out "", :exit 0},
+ :effects-fs-symlink
+ {:value
+  "[true false \"target\" \"T\" true false \"java.nio.file.FileAlreadyExistsException\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-symlink-dangling
+ {:value "[false true true nil false]", :out "", :exit 0},
+ :effects-fs-temp-dir {:value "[\"/tmp\" true]", :out "", :exit 0},
+ :effects-fs-temp-files
+ {:value "[true true true true true false]", :out "", :exit 0},
+ :effects-fs-unixify {:value "[\"a/b\" \"a/b\"]", :out "", :exit 0},
+ :effects-fs-update-file {:value "\"1234\"", :out "", :exit 0},
+ :effects-fs-walk
+ {:value
+  "([:file \"w/a/b/f\"] [:file \"w/g\"] [:post \"w\"] [:post \"w/a\"] [:post \"w/a/b\"] [:pre \"w\"] [:pre \"w/a\"] [:pre \"w/a/b\"])",
+  :out "",
+  :exit 0},
+ :effects-fs-walk-skip {:value "[\"w/keep/g\"]", :out "", :exit 0},
+ :effects-fs-walk-terminate {:value "1", :out "", :exit 0},
+ :effects-fs-which {:value "[true nil true true]", :out "", :exit 0},
+ :effects-fs-which-all {:value "[\"bin/mytool\" 2]", :out "", :exit 0},
+ :effects-fs-with-temp-dir {:value "[true true]", :out "", :exit 0},
+ :effects-fs-with-temp-dir-gone {:value "false", :out "", :exit 0},
+ :effects-fs-xdg
+ {:value
+  "[\"/home/engstrand/.cache/app\" \"/home/engstrand/.config\" \"/home/engstrand/.local/share/d\"]",
+  :out "",
+  :exit 0},
+ :effects-io-copy {:value "[\"copied\" \"copied\"]", :out "", :exit 0},
+ :effects-io-delete-file
+ {:value
+  "[true :silently [\"java.io.IOException\" \"Couldn't delete d\"]]",
+  :out "",
+  :exit 0},
+ :effects-io-err {:value ":ok", :out "to out\n", :exit 0},
+ :effects-io-file-list
+ {:value "[(\"a\" \"m\") (\"a\" \"m\") (\"a\" \"l\" \"m\")]",
+  :out "",
+  :exit 0},
+ :effects-io-file-ops
+ {:value "[true true \"f.txt\" \"sub\" 1 true false true]",
+  :out "",
+  :exit 0},
+ :effects-io-nio-files
+ {:value "[true \"nio\" 3 [\"nio\"]]", :out "", :exit 0},
+ :effects-io-out-flush {:value ":done", :out "ab\nc\n", :exit 0},
+ :effects-io-reader-lines
+ {:value "[\"one\" \"two\" \"three\"]", :out "", :exit 0},
+ :effects-io-slurp-missing
+ {:value
+  "[[\"java.io.FileNotFoundException\" \"missing.txt (No such file or directory)\"] [\"java.io.FileNotFoundException\" \"no/dir/f (No such file or directory)\"] [\"java.io.FileNotFoundException\" \". (Is a directory)\"]]",
+  :out "",
+  :exit 0},
+ :effects-io-with-open-writer {:value "\"ab\\nc\"", :out "", :exit 0},
+ :effects-mix-exists-after-shell {:value "[true 0]", :out "", :exit 0},
+ :effects-mix-git {:value "[\"A  f\\n\" 0]", :out "", :exit 0},
+ :effects-mix-script
+ {:value "[(\"proj/src/a.clj\" \"proj/src/b.clj\") \"12\"]",
+  :out "",
+  :exit 0},
+ :effects-mix-tmp-workflow
+ {:value "[\"staged\\n\" false]", :out "", :exit 0},
+ :effects-proc-alive-destroy
+ {:value "[true 143 false]", :out "", :exit 0},
+ :effects-proc-big-both {:value "588889", :out "", :exit 0},
+ :effects-proc-big-input {:value "\"200000\"", :out "", :exit 0},
+ :effects-proc-big-output
+ {:value "[1288895 288894 0]", :out "", :exit 0},
+ :effects-proc-bytes {:value "[byte/1 [65 66 67]]", :out "", :exit 0},
+ :effects-proc-check {:value "[0 1]", :out "", :exit 0},
+ :effects-proc-deref-timeout
+ {:value "[:timeout 143]", :out "", :exit 0},
+ :effects-proc-destroy-tree {:value "[143 false]", :out "", :exit 0},
+ :effects-proc-dollar {:value "\"interp\\n\"", :out "", :exit 0},
+ :effects-proc-exit-codes
+ {:value "[0 1 255 137 143]", :out "", :exit 0},
+ :effects-proc-exit-fn {:value "7", :out "", :exit 0},
+ :effects-proc-inherit-order
+ {:value "nil", :out "cp0 \ncp1 \ncp2 \n", :exit 0},
+ :effects-proc-java-handle
+ {:value "[true true [true true 143 false]]", :out "", :exit 0},
+ :effects-proc-java-inherit
+ {:value "nil", :out "x\ninherited\ny\n", :exit 0},
+ :effects-proc-java-pb
+ {:value "[\"envx\\n/\\n\" 0 0]", :out "", :exit 0},
+ :effects-proc-java-redirect
+ {:value "[\"o\\ne\\n\" 0]", :out "", :exit 0},
+ :effects-proc-many {:value "150", :out "", :exit 0},
+ :effects-proc-many-alive {:value "20", :out "", :exit 0},
+ :effects-proc-not-found
+ {:value
+  "[[\"java.io.IOException\" \"Cannot run program \\\"no-such-program-xyz\\\": Exec failed, error: 2 (No such file or directory) \"] [\"java.io.IOException\" \"Cannot run program \\\"no-such-program-xyz\\\": Exec failed, error: 2 (No such file or directory) \"] [\"java.io.IOException\" \"Cannot run program \\\"ls\\\" (in directory \\\"no-such-dir\\\"): Exec failed, error: 2 (No such file or directory) \"]]",
+  :out "",
+  :exit 0},
+ :effects-proc-parse-args
+ {:value
+  "[{:cmd [\"ls\" \"-la\"], :opts nil} [\"a\" \"b\"] {:out :string}]",
+  :out "",
+  :exit 0},
+ :effects-proc-pipeline-fn {:value "[2 \"2\"]", :out "", :exit 0},
+ :effects-proc-pipeline-head {:value "\"y\\ny\\n\"", :out "", :exit 0},
+ :effects-proc-pipeline-thread
+ {:value "\"x\\ny\\nz\\n\"", :out "", :exit 0},
+ :effects-proc-pre-start {:value "[\"echo\" \"x\"]", :out "", :exit 0},
+ :effects-proc-process-deref
+ {:value "[nil 0 \"deref\\n\"]", :out "", :exit 0},
+ :effects-proc-process-lines
+ {:value "[\"1\" \"2\" \"3\"]", :out "", :exit 0},
+ :effects-proc-process-stream
+ {:value "[\"a\\nb\\n\" 0]", :out "", :exit 0},
+ :effects-proc-process-write-in {:value "\"typed\"", :out "", :exit 0},
+ :effects-proc-runtime-exec {:value "[\"rt\\n\" 0]", :out "", :exit 0},
+ :effects-proc-sh
+ {:value "[2 \"out\\n\" \"err\\n\"]", :out "", :exit 0},
+ :effects-proc-sh-in {:value "\"ABC\"", :out "", :exit 0},
+ :effects-proc-sh-vector {:value "\"vec args\\n\"", :out "", :exit 0},
+ :effects-proc-shell-args {:value "\"a b-c\"", :out "", :exit 0},
+ :effects-proc-shell-basic
+ {:value ":ok", :out "before\nfrom-child\nafter\n", :exit 0},
+ :effects-proc-shell-continue {:value "4", :out "", :exit 0},
+ :effects-proc-shell-dir {:value "\"f\"", :out "", :exit 0},
+ :effects-proc-shell-env
+ {:value "[\"bar\\n\" \"1\\n\"]", :out "", :exit 0},
+ :effects-proc-shell-err-string
+ {:value "[\"bad\\n\" \"bad\\n\"]", :out "", :exit 0},
+ :effects-proc-shell-err-to-out
+ {:value "\"1\\n2\\n3\\n\"", :out "", :exit 0},
+ :effects-proc-shell-fail
+ {:value "[\"\" 3 :babashka.process/error [\"sh\" \"-c\" \"exit 3\"]]",
+  :out "",
+  :exit 0},
+ :effects-proc-shell-in {:value "\"2\\n\"", :out "", :exit 0},
+ :effects-proc-shell-java-shell
+ {:value "[1 \"v\\n\" \"e\\n\" \"fed\" \"/\\n\"]", :out "", :exit 0},
+ :effects-proc-shell-out-file
+ {:value "\"filed\\nmore\\n\"", :out "", :exit 0},
+ :effects-proc-shell-result
+ {:value
+  "[0 \"hi\\n\" [\"echo\" \"hi\"] #object[java.lang.ProcessBuilder$NullInputStream 0x2a75699 \"java.lang.ProcessBuilder$NullInputStream@2a75699\"]]",
+  :out "",
+  :exit 0},
+ :effects-proc-shell-tokenize
+ {:value "[[\"a\" \"b c\" \"d e\" \"f\\\\ g\"] \"one two|three|\"]",
+  :out "",
+  :exit 0},
+ :effects-proc-shutdown-hook
+ {:value ":ok", :out "main\nhook ran\n", :exit 0},
  :gen-0000 {:value "#{15 -15}", :out "", :exit 0},
  :gen-0001 {:value "1.5", :out "", :exit 0},
  :gen-0002 {:value "12", :out "", :exit 0},

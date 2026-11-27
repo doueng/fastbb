@@ -227,6 +227,14 @@ fn futureCall(args: []Value) E!Value {
     return Value.fromObj(d);
 }
 
+/// (pending-future* f): a future whose body runs when it is first
+/// dereferenced, for work a pool thread would do while the script goes on,
+/// such as collecting a child's output (clj/process.clj).
+fn pendingFuture(args: []Value) E!Value {
+    try arity(args, 1, 1, "pending-future*");
+    return Value.fromObj(try newDelay(1, args[0]));
+}
+
 fn promiseF(args: []Value) E!Value {
     try arity(args, 0, 0, "promise");
     return Value.fromObj(try newDelay(2, .nil));
@@ -288,6 +296,11 @@ fn cantDeref(x: Value) E {
 
 fn derefF(args: []Value) E!Value {
     try arity(args, 1, 3, "deref");
+    // A record implementing IBlockingDeref (babashka.process's Process): its
+    // deref of three arguments.
+    if (args.len == 3 and args[0].is(.record)) {
+        if (try rt.objMethod(args[0], "deref")) |f| return rt.callObjMethod(f, args[0], &.{ args[1], args[2] });
+    }
     return derefValue(args[0], if (args.len == 3) args[2] else null);
 }
 
@@ -303,6 +316,7 @@ fn futureP(args: []Value) E!Value {
 
 fn futureDone(args: []Value) E!Value {
     try arity(args, 1, 1, "future-done?");
+    if (args[0].is(.delay)) return Value.bool_(args[0].as(value.Delay).done);
     return .true;
 }
 
@@ -799,8 +813,23 @@ fn slurpF(args: []Value) E!Value {
     if ((try rt.objMethod(args[0], "readAllBytes")) != null)
         return builtins.callNative("reader-rest*", &.{try @import("lib_io.zig").wrap(.InputStreamReader, args[0])});
     const path = try @import("interop.zig").pathArg(args[0]);
-    const src = rt.readFile(path) orelse return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{path});
+    const src = rt.readFile(path) orelse return openError(path);
     return str.fromBytes(src);
+}
+
+/// FileNotFoundException as java.io's FileInputStream and FileOutputStream
+/// word it: why PATH could not be opened.
+fn openError(path: []const u8) E {
+    var buf: [std.posix.PATH_MAX + 1]u8 = undefined;
+    if (path.len <= std.posix.PATH_MAX) {
+        @memcpy(buf[0..path.len], path);
+        buf[path.len] = 0;
+        if (std.posix.fstatatZ(std.posix.AT.FDCWD, buf[0..path.len :0], 0)) |st| {
+            if (st.mode & std.posix.S.IFMT == std.posix.S.IFDIR) return err.throwf(.FileNotFoundException, "{s} (Is a directory)", .{path});
+            return err.throwf(.FileNotFoundException, "{s} (Permission denied)", .{path});
+        } else |_| {}
+    }
+    return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{path});
 }
 
 fn spitF(args: []Value) E!Value {
@@ -818,7 +847,7 @@ fn spitF(args: []Value) E!Value {
     }
     var b = str.Builder{};
     try printer.strOf(&b, args[1]);
-    const f = std.fs.cwd().createFile(path, .{ .truncate = !append }) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{path});
+    const f = std.fs.cwd().createFile(path, .{ .truncate = !append }) catch return openError(path);
     defer f.close();
     if (append) f.seekFromEnd(0) catch {};
     f.writeAll(b.slice()) catch return err.throwf(.IOException, "write failed: {s}", .{path});
@@ -848,10 +877,30 @@ fn sysNanos(args: []Value) E!Value {
     return num.makeLong(@truncate(std.time.nanoTimestamp()));
 }
 fn sysExit(args: []Value) E!Value {
+    rt.runShutdownHooks();
     lib_str.flushStdout();
     const code: u8 = if (args.len > 0) @truncate(@as(u64, @bitCast(try num.toLong(args[0])))) else 0;
     std.posix.exit(code);
 }
+/// user.name as Java has it: the name of this process's uid in
+/// /etc/passwd, else USER.
+fn userName() E!Value {
+    const uid = std.os.linux.getuid();
+    if (rt.readFile("/etc/passwd")) |text| {
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        var n: u32 = 0;
+        while (lines.next()) |line| : (n += 1) {
+            if (n > 1 << 20) break;
+            var f = std.mem.splitScalar(u8, line, ':');
+            const name = f.next() orelse continue;
+            _ = f.next();
+            const id = std.fmt.parseInt(u32, f.next() orelse continue, 10) catch continue;
+            if (id == uid) return str.fromBytes(name);
+        }
+    }
+    return if (std.posix.getenv("USER")) |u| str.fromBytes(u) else .nil;
+}
+
 fn sysProperty(args: []Value) E!Value {
     try arity(args, 1, 2, "System/getProperty");
     const k = str.bytesOf(args[0]);
@@ -866,6 +915,7 @@ fn sysProperty(args: []Value) E!Value {
         return str.fromBytes(d);
     }
     if (std.mem.eql(u8, k, "java.io.tmpdir")) return str.fromBytes("/tmp");
+    if (std.mem.eql(u8, k, "user.name")) return userName();
     if (std.mem.eql(u8, k, "babashka.version")) return str.fromBytes("1.12.214");
     return if (args.len == 2) args[1] else .nil;
 }
@@ -1153,6 +1203,7 @@ pub const entries = [_]Entry{
     .{ .name = "volatile?", .f = volatileP },
     .{ .name = "delay*", .f = delayStar, .internal = true },
     .{ .name = "future-call", .f = futureCall },
+    .{ .name = "pending-future*", .f = pendingFuture, .internal = true },
     .{ .name = "promise", .f = promiseF },
     .{ .name = "deliver", .f = deliverF },
     .{ .name = "force", .f = forceF },

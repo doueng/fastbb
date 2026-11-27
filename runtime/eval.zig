@@ -759,6 +759,16 @@ pub fn call(f: Value, args: []const Value) E!Value {
 
 /// apply: fixed args then a seq of the rest. A variadic fn gets the seq
 /// itself as its rest, so (apply f (range)) stays lazy.
+/// apply's wide case, kept out of line so it does not grow apply's frame.
+noinline fn applyNativeWide(f: Value, fixed: []const Value, items: []Value) E!Value {
+    const total = fixed.len + items.len;
+    if (fixed.len == 0) return f.as(value.Native).f()(items);
+    const all: [*]Value = @ptrCast(@alignCast(try heap.bytes(total * 8)));
+    @memcpy(all[0..fixed.len], fixed);
+    @memcpy(all[fixed.len..total], items);
+    return f.as(value.Native).f()(all[0..total]);
+}
+
 pub fn apply(f: Value, fixed: []const Value, more: Value) E!Value {
     if (f.is(.fn_)) {
         const fnv = f.as(value.Fn);
@@ -794,9 +804,13 @@ pub fn apply(f: Value, fixed: []const Value, more: Value) E!Value {
         }
     }
     const items = try seq.toSlice(more);
+    const total = fixed.len + items.len;
+    // Past the value stack's share for one call, a native (str, +, max)
+    // takes its arguments where they are, as Clojure's apply does. Every
+    // one stays reachable through more, an argument of this apply.
+    if (total > limits.call_args_max and f.is(.native)) return applyNativeWide(f, fixed, items);
     const base = stack_top;
     defer stack_top = base;
-    const total = fixed.len + items.len;
     if (total > limits.call_args_max or base + total + 1 >= limits.value_stack_slots) return overflow();
     @memcpy(stack[base .. base + fixed.len], fixed);
     @memcpy(stack[base + fixed.len .. base + total], items);

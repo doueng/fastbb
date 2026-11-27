@@ -849,6 +849,7 @@
 (defn tree-seq [branch? children root]
   (let [walk (fn walk [node] (lazy-seq (cons node (when (branch? node) (mapcat walk (children node))))))]
     (walk root)))
+(defn file-seq [dir] (tree-seq (fn [f] (.isDirectory f)) (fn [d] (seq (.listFiles d))) dir))
 (defn not-any? [pred coll] (not (some pred coll)))
 (defn not-every? [pred coll] (not (every? pred coll)))
 (defn max-key ([k x] x) ([k x y] (if (> (k x) (k y)) x y)) ([k x y & more] (reduce #(max-key k %1 %2) (max-key k x y) more)))
@@ -1088,7 +1089,12 @@
         (m x w)
         (fastbb.impl/writer-string* w)))))
 (add-watch (multifn-state* print-method) :fastbb/print-hook
-           (fn [_ _ _ s] (fastbb.impl/set-print-hook* (when (seq (dissoc (:methods s) :default)) print-hook*))))
+           (fn [_ _ _ s]
+             (let [ks (keys (dissoc (:methods s) :default))]
+               ;; Methods only for record classes: the printer asks for those
+               ;; records alone, and prints everything else natively.
+               (fastbb.impl/set-print-hook* (when (seq ks) print-hook*)
+                                            (when (every? #(and (class? %) (isa? % clojure.lang.IRecord)) ks) (vec ks))))))
 (defn get-method [mf dv] (find-method* (multifn-state* mf) dv))
 (defn remove-method [mf dv] (swap! (multifn-state* mf) update :methods dissoc dv) mf)
 (defn remove-all-methods [mf] (swap! (multifn-state* mf) assoc :methods {}) mf)
@@ -1229,9 +1235,11 @@
                                  arities))])
                   (group-by first ms)))))
 (defn- check-impls* [specs]
-  ;; SCI implements these as protocols it does not have.
+  ;; SCI implements these as protocols it does not have. bb compiles
+  ;; babashka.process, whose Process record has it (clj/babashka_process.clj).
   (doseq [p (keys (parse-impls* specs))
-          :when (#{'clojure.lang.IBlockingDeref 'IBlockingDeref} p)]
+          :when (and (#{'clojure.lang.IBlockingDeref 'IBlockingDeref} p)
+                     (not= 'babashka.process (ns-name *ns*)))]
     (throw (ex-info (str "Protocol not found: clojure.lang.IBlockingDeref") {:type :sci/error}))))
 (def ^:private map-inherent-ifaces*
   ;; APersistentMap's interfaces and IObj's: bb's deftype allows these with

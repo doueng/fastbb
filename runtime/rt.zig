@@ -688,6 +688,22 @@ pub fn concatLazy(a: Value, b: Value) E!Value {
     return r;
 }
 
+// ---------------------------------------------------------------- exit
+
+var hooks_ran = false;
+
+/// Runs Runtime.addShutdownHook's hooks (clj/process.clj), once: at the end
+/// of the script, uncaught exception or not, and from System/exit.
+pub fn runShutdownHooks() void {
+    if (hooks_ran) return;
+    hooks_ran = true;
+    const n = ns.findNs(ns.intern(null, "fastbb.process") catch return) orelse return;
+    const v = ns.lookup(n, ns.intern(null, "run-shutdown-hooks!") catch return) orelse return;
+    if (!v.is(.var_)) return;
+    const f = eval.deref(v.as(value.Var)) catch return;
+    _ = eval.call(f, &.{}) catch {};
+}
+
 // ---------------------------------------------------------------- loading
 
 pub var classpath: [16][]const u8 = undefined;

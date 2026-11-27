@@ -1,0 +1,600 @@
+;; Layer (c), the effect interface (model/quint/effects.qnt): files, streams and
+;; processes as the person's code uses them (usage/usage.edn: babashka.fs and
+;; babashka.process by use, clojure.java.io, java.nio.file, ProcessBuilder).
+;; Each case runs in its own empty temporary directory, its working
+;; directory, so relative paths stay inside it. bb's outcome is the oracle.
+[{:id :effects-fs-path,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(str (fs/path \"a\" \"b\" \"c.txt\")) (str (fs/path \"/x\" \"y\")) (class (fs/path \"a\")) (str (fs/file \"a\" \"b\"))]"}
+ {:id :effects-fs-parent,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (mapv (comp str fs/parent) [\"a/b/c\" \"/a\" \"a\" \"/\"])"}
+ {:id :effects-fs-file-name,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (mapv fs/file-name [\"a/b/c.txt\" \"/a/b/\" \"c\" (fs/path \"x\" \"y.clj\")])"}
+ {:id :effects-fs-ext,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(fs/extension \"a/b.tar.gz\") (fs/extension \"noext\") (fs/strip-ext \"a/b.tar.gz\") (fs/strip-ext \"x.clj\" {:ext \"clj\"}) (fs/split-ext \"foo.bar\")]"}
+ {:id :effects-fs-normalize,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (mapv (comp str fs/normalize) [\"a/./b/../c\" \"/x/../y\" \"../a\" \"a//b\"])"}
+ {:id :effects-fs-relativize,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(str (fs/relativize \"/a/b\" \"/a/b/c/d\")) (str (fs/relativize \"/a/b/c\" \"/a/x\")) (str (fs/relativize \"a\" \"a/b\"))]"}
+ {:id :effects-fs-absolute,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(fs/absolute? \"/a\") (fs/absolute? \"a\") (fs/relative? \"a\") (str (fs/absolutize \"x/y\")) (= (str (fs/cwd)) (str (fs/absolutize \".\")) (System/getProperty \"user.dir\"))]"}
+ {:id :effects-fs-components,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(mapv str (fs/components \"/a/b/c\")) (mapv str (fs/components \"x/y\"))]"}
+ {:id :effects-fs-starts-ends,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(fs/starts-with? \"a/b/c\" \"a/b\") (fs/starts-with? \"a/bc\" \"a/b\") (fs/ends-with? \"a/b/c\" \"b/c\")]"}
+ {:id :effects-fs-home,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(= (str (fs/home)) (System/getProperty \"user.home\")) (= (str (fs/expand-home \"~/x\")) (str (fs/path (fs/home) \"x\"))) (str (fs/expand-home \"a/~\"))]"}
+ {:id :effects-fs-xdg,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(str (fs/xdg-cache-home \"app\")) (str (fs/xdg-config-home)) (str (fs/xdg-data-home \"d\"))]"}
+ {:id :effects-fs-temp-dir,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(str (fs/temp-dir)) (fs/directory? (fs/temp-dir))]"}
+ {:id :effects-fs-path-ops,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (let [p (fs/path \"a/b/c.txt\")] [(str (.getFileName p)) (str (.getParent p)) (.getNameCount p) (str (.resolve p \"d\")) (str (.resolveSibling p \"z\")) (str (.subpath p 0 2)) (.startsWith p \"a\")])"}
+ {:id :effects-fs-spit-slurp,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(spit \"f.txt\" \"hello\") (spit \"f.txt\" \" world\" :append true) [(slurp \"f.txt\") (.exists (java.io.File. \"f.txt\"))]"}
+ {:id :effects-fs-exists,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"a\" \"x\") (fs/create-dirs \"d\") [(fs/exists? \"a\") (fs/exists? \"nope\") (fs/directory? \"d\") (fs/directory? \"a\") (fs/regular-file? \"a\") (fs/regular-file? \"d\") (fs/exists? \"d/../a\")]"}
+ {:id :effects-fs-create-dirs,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"x/y/z\") (fs/create-dirs \"x/y/z\") [(fs/directory? \"x/y/z\") (str (fs/create-dirs \"q/r\"))]"}
+ {:id :effects-fs-create-dir-errors,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dir \"d\") (mapv (fn [f] (try (f) (catch Exception e [(.getName (class e)) (ex-message e)]))) [#(fs/create-dir \"d\") #(fs/create-dir \"no/such/d\") #(do (spit \"f\" \"\") (fs/create-dirs \"f\"))])"}
+ {:id :effects-fs-list-dir,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"d/sub\") (spit \"d/a.txt\" \"1\") (spit \"d/b.clj\" \"2\") [(sort (map fs/file-name (fs/list-dir \"d\"))) (map fs/file-name (fs/list-dir \"d\" \"*.clj\")) (try (fs/list-dir \"nope\") (catch Exception e (.getName (class e))))]"}
+ {:id :effects-fs-list-dirs,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"a\") (fs/create-dirs \"b\") (spit \"a/x.txt\" \"\") (spit \"b/y.txt\" \"\") (spit \"b/z.md\" \"\") (sort (map fs/file-name (fs/list-dirs [\"a\" \"b\"] \"*.txt\")))"}
+ {:id :effects-fs-glob,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"src/a/b\") (doseq [f [\"src/x.clj\" \"src/a/y.clj\" \"src/a/b/z.clj\" \"src/a/b/w.txt\" \"src/.hidden.clj\"]] (spit f \"\")) [(sort (map str (fs/glob \"src\" \"**.clj\"))) (sort (map str (fs/glob \"src\" \"*.clj\"))) (sort (map str (fs/glob \"src\" \"**/*.{clj,txt}\"))) (sort (map str (fs/glob \"src\" \"**.clj\" {:hidden true})))]"}
+ {:id :effects-fs-glob-max-depth,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"r/a/b/c\") (spit \"r/a/b/c/f.txt\" \"\") (spit \"r/a/g.txt\" \"\") [(sort (map str (fs/glob \"r\" \"**.txt\" {:max-depth 2}))) (sort (map str (fs/glob \"r\" \"**\")))]"}
+ {:id :effects-fs-match,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"m/n\") (spit \"m/n/a.edn\" \"\") (spit \"m/b.edn\" \"\") [(sort (map str (fs/match \"m\" \"regex:.*\\\\.edn\" {:recursive true}))) (sort (map str (fs/match \"m\" \"glob:*.edn\")))]"}
+ {:id :effects-fs-delete,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"f\" \"x\") (fs/create-dirs \"d/e\") (mapv (fn [f] (try (f) (catch Exception e [(.getName (class e)) (ex-message e)]))) [#(fs/delete \"f\") #(fs/exists? \"f\") #(fs/delete \"f\") #(fs/delete \"d\") #(fs/delete-if-exists \"nope\") #(fs/delete-if-exists \"d/e\")])"}
+ {:id :effects-fs-delete-tree,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"t/a/b\") (spit \"t/a/b/c\" \"\") (spit \"t/x\" \"\") [(fs/delete-tree \"t\") (fs/exists? \"t\") (fs/delete-tree \"t\")]"}
+ {:id :effects-fs-copy,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"a\" \"data\") (fs/copy \"a\" \"b\") (fs/create-dirs \"d\") (fs/copy \"a\" \"d\") [(slurp \"b\") (slurp \"d/a\") (try (fs/copy \"a\" \"b\") (catch Exception e (.getName (class e)))) (do (spit \"a\" \"new\") (fs/copy \"a\" \"b\" {:replace-existing true}) (slurp \"b\"))]"}
+ {:id :effects-fs-copy-tree,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"s/x/y\") (spit \"s/x/y/f\" \"1\") (spit \"s/g\" \"2\") (fs/copy-tree \"s\" \"t\") [(sort (map #(str (fs/relativize \"t\" %)) (fs/glob \"t\" \"**\"))) (slurp \"t/x/y/f\")]"}
+ {:id :effects-fs-move,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"a\" \"1\") (fs/move \"a\" \"b\") (fs/create-dirs \"d\") (spit \"c\" \"2\") (fs/move \"c\" \"d\") [(fs/exists? \"a\") (slurp \"b\") (slurp \"d/c\") (try (do (spit \"e\" \"\") (fs/move \"e\" \"b\")) (catch Exception e (.getName (class e))))]"}
+ {:id :effects-fs-create-file,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(str (fs/create-file \"n\")) (fs/size \"n\") (try (fs/create-file \"n\") (catch Exception e [(.getName (class e)) (ex-message e)]))]"}
+ {:id :effects-fs-size,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"s\" \"12345\") [(fs/size \"s\") (try (fs/size \"no\") (catch Exception e [(.getName (class e)) (ex-message e)]))]"}
+ {:id :effects-fs-read-write-lines,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/write-lines \"l\" [\"a\" \"b\" \"c\"]) (fs/write-lines \"l\" [\"d\"] {:append true}) [(vec (fs/read-all-lines \"l\")) (slurp \"l\")]"}
+ {:id :effects-fs-read-write-bytes,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/write-bytes \"b\" (.getBytes \"hi there\")) [(vec (fs/read-all-bytes \"b\")) (do (fs/write-bytes \"b\" (byte-array [65 66]) {:append true}) (slurp \"b\"))]"}
+ {:id :effects-fs-update-file,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"u\" \"1\") (fs/update-file \"u\" #(str % \"2\")) (fs/update-file \"u\" str \"3\" \"4\") (slurp \"u\")"}
+ {:id :effects-fs-temp-files,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (let [d (fs/create-temp-dir) f (fs/create-temp-file) g (fs/create-temp-file {:dir d :prefix \"p\" :suffix \".s\"})] [(fs/directory? d) (fs/regular-file? f) (str/starts-with? (fs/file-name g) \"p\") (str/ends-with? (str g) \".s\") (= (str d) (str (fs/parent g))) (do (fs/delete-tree d) (fs/delete f) (fs/exists? d))])"}
+ {:id :effects-fs-with-temp-dir,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (let [kept (atom nil)] (fs/with-temp-dir [d {:prefix \"wtd\"}] (reset! kept d) (spit (fs/file d \"x\") \"1\") [(fs/exists? (fs/file d \"x\")) (str/starts-with? (fs/file-name d) \"wtd\")]))"}
+ {:id :effects-fs-with-temp-dir-gone,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (let [kept (atom nil)] (fs/with-temp-dir [d {}] (reset! kept d) (spit (fs/file d \"x\") \"1\")) (fs/exists? @kept))"}
+ {:id :effects-fs-perms,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"p\" \"\") (fs/set-posix-file-permissions \"p\" \"rwxr-x---\") [(sort (map str (fs/posix-file-permissions \"p\"))) (fs/posix->str (fs/posix-file-permissions \"p\")) (fs/executable? \"p\") (fs/readable? \"p\") (fs/writable? \"p\")]"}
+ {:id :effects-fs-perms-create,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-file \"q\" {:posix-file-permissions \"rw-------\"}) (fs/create-dirs \"dd\" {:posix-file-permissions \"rwx------\"}) [(fs/posix->str (fs/posix-file-permissions \"q\")) (fs/posix->str (fs/posix-file-permissions \"dd\"))]"}
+ {:id :effects-fs-executable,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"e\" \"#!/bin/sh\\necho hi\") [(fs/executable? \"e\") (do (fs/set-posix-file-permissions \"e\" \"rwxr-xr-x\") (fs/executable? \"e\")) (:out (babashka.process/sh \"./e\"))]"}
+ {:id :effects-fs-mtime,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"m\" \"\") (fs/set-last-modified-time \"m\" 1700000000000) [(fs/file-time->millis (fs/last-modified-time \"m\")) (str (fs/last-modified-time \"m\")) (fs/file-time->millis (fs/millis->file-time 42)) (str (fs/file-time->instant (fs/millis->file-time 0)))]"}
+ {:id :effects-fs-modified-since,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"old\" \"\") (spit \"new\" \"\") (fs/set-last-modified-time \"old\" 1000) (fs/set-last-modified-time \"new\" 2000000000000) [(map str (fs/modified-since \"old\" \"new\")) (map str (fs/modified-since \"new\" \"old\"))]"}
+ {:id :effects-fs-symlink,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"target\" \"T\") (fs/create-sym-link \"link\" \"target\") [(fs/sym-link? \"link\") (fs/sym-link? \"target\") (str (fs/read-link \"link\")) (slurp \"link\") (fs/regular-file? \"link\") (fs/regular-file? \"link\" {:nofollow-links true}) (try (fs/create-sym-link \"link\" \"target\") (catch Exception e (.getName (class e))))]"}
+ {:id :effects-fs-symlink-dangling,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-sym-link \"dl\" \"missing\") [(fs/exists? \"dl\") (fs/exists? \"dl\" {:nofollow-links true}) (fs/sym-link? \"dl\") (fs/delete \"dl\") (fs/exists? \"dl\" {:nofollow-links true})]"}
+ {:id :effects-fs-hard-link,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"h\" \"H\") (fs/create-link \"h2\" \"h\") (spit \"h\" \"Z\") [(slurp \"h2\") (fs/same-file? \"h\" \"h2\")]"}
+ {:id :effects-fs-real-path,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"r/s\") (fs/create-sym-link \"rl\" \"r\") [(= (str (fs/real-path \"rl/s\")) (str (fs/real-path \"r/s\"))) (str (fs/relativize (fs/real-path \".\") (fs/real-path \"rl/s\"))) (try (fs/real-path \"nope\") (catch Exception e (.getName (class e))))]"}
+ {:id :effects-fs-canonicalize,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"c/d\") [(str (fs/relativize (fs/canonicalize \".\") (fs/canonicalize \"c/../c/d\"))) (str (fs/relativize (fs/canonicalize \".\") (fs/canonicalize \"nope/x\")))]"}
+ {:id :effects-fs-which,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(some? (fs/which \"sh\")) (fs/which \"definitely-not-a-cmd-xyz\") (fs/absolute? (fs/which \"ls\")) (fs/executable? (fs/which \"ls\"))]"}
+ {:id :effects-fs-which-all,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"bin\") (spit \"bin/mytool\" \"#!/bin/sh\") (fs/set-posix-file-permissions \"bin/mytool\" \"rwxr-xr-x\") [(str (fs/which \"mytool\" {:paths [\"bin\"]})) (count (fs/which-all \"mytool\" {:paths [\"bin\" \"bin\"]}))]"}
+ {:id :effects-fs-walk,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"w/a/b\") (spit \"w/a/b/f\" \"\") (spit \"w/g\" \"\") (let [seen (atom [])] (fs/walk-file-tree \"w\" {:pre-visit-dir (fn [d _] (swap! seen conj [:pre (str d)]) :continue) :visit-file (fn [f _] (swap! seen conj [:file (str f)]) :continue) :post-visit-dir (fn [d _] (swap! seen conj [:post (str d)]) :continue)}) (sort @seen))"}
+ {:id :effects-fs-walk-skip,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"w/skip/deep\") (fs/create-dirs \"w/keep\") (spit \"w/skip/deep/f\" \"\") (spit \"w/keep/g\" \"\") (let [seen (atom [])] (fs/walk-file-tree \"w\" {:pre-visit-dir (fn [d _] (if (= \"skip\" (fs/file-name d)) :skip-subtree :continue)) :visit-file (fn [f _] (swap! seen conj (str f)) :continue)}) @seen)"}
+ {:id :effects-fs-walk-terminate,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"w\") (spit \"w/a\" \"\") (spit \"w/b\" \"\") (let [n (atom 0)] (fs/walk-file-tree \"w\" {:visit-file (fn [_ _] (swap! n inc) :terminate)}) @n)"}
+ {:id :effects-fs-attrs,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"a\" \"abc\") (fs/set-last-modified-time \"a\" 1600000000000) (let [m (fs/read-attributes \"a\" \"*\")] [(:size m) (:isRegularFile m) (:isDirectory m) (str (:lastModifiedTime m)) (fs/get-attribute \"a\" \"size\") (str (fs/get-attribute \"a\" \"basic:lastModifiedTime\"))])"}
+ {:id :effects-fs-hidden,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \".h\" \"\") (spit \"v\" \"\") [(fs/hidden? \".h\") (fs/hidden? \"v\")]"}
+ {:id :effects-fs-owner,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"o\" \"\") (= (str (fs/owner \"o\")) (System/getProperty \"user.name\"))"}
+ {:id :effects-fs-same-file,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"s\" \"\") [(fs/same-file? \"s\" \"./s\") (fs/same-file? \"s\" (fs/absolutize \"s\"))]"}
+ {:id :effects-fs-instant,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"i\" \"\") (fs/set-last-modified-time \"i\" (java.time.Instant/ofEpochSecond 1234567890)) (str (fs/last-modified-time \"i\"))"}
+ {:id :effects-fs-file-coerce,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs] '[clojure.java.io :as io]) [(str (fs/path (io/file \"a\" \"b\"))) (str (fs/file (fs/path \"c\" \"d\"))) (class (fs/file \"x\")) (instance? java.nio.file.Path (fs/path (io/file \"y\")))]"}
+ {:id :effects-fs-gzip,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"g.txt\" \"compress me\") (fs/gzip \"g.txt\") (fs/delete \"g.txt\") (fs/gunzip \"g.txt.gz\" \".\") (slurp \"g.txt\")"}
+ {:id :effects-fs-unixify,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) [(fs/unixify \"a/b\") (str (fs/path \"a\" \"\" \"b\"))]"}
+ {:id :effects-fs-delete-on-exit,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"doe\" \"\") (str (fs/delete-on-exit \"doe\"))"}
+ {:id :effects-io-with-open-writer,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(require '[clojure.java.io :as io]) (with-open [w (io/writer \"w.txt\")] (.write w \"a\") (.write w \"b\\n\")) (with-open [w (io/writer \"w.txt\" :append true)] (.write w \"c\")) (slurp \"w.txt\")"}
+ {:id :effects-io-reader-lines,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(require '[clojure.java.io :as io]) (spit \"r.txt\" \"one\\ntwo\\nthree\") (with-open [r (io/reader \"r.txt\")] (vec (line-seq r)))"}
+ {:id :effects-io-file-ops,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(require '[clojure.java.io :as io]) (let [f (io/file \"sub\" \"f.txt\")] (io/make-parents f) (spit f \"x\") [(.exists f) (.isFile f) (.getName f) (.getParent f) (.length f) (.delete f) (.exists f) (.isDirectory (io/file \"sub\"))])"}
+ {:id :effects-io-copy,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(require '[clojure.java.io :as io]) (spit \"src\" \"copied\") (io/copy (io/file \"src\") (io/file \"dst\")) (with-open [o (io/output-stream \"dst2\")] (io/copy (io/input-stream \"src\") o)) [(slurp \"dst\") (slurp \"dst2\")]"}
+ {:id :effects-io-delete-file,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(require '[clojure.java.io :as io]) (spit \"d\" \"\") [(io/delete-file \"d\") (io/delete-file \"d\" :silently) (try (io/delete-file \"d\") (catch Exception e [(.getName (class e)) (ex-message e)]))]"}
+ {:id :effects-io-slurp-missing,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(mapv (fn [f] (try (f) (catch Exception e [(.getName (class e)) (ex-message e)]))) [#(slurp \"missing.txt\") #(spit \"no/dir/f\" \"x\") #(slurp \".\")])"}
+ {:id :effects-io-file-list,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(require '[clojure.java.io :as io]) (.mkdirs (io/file \"l/m\")) (spit \"l/a\" \"\") [(sort (vec (.list (io/file \"l\")))) (sort (map #(.getName %) (.listFiles (io/file \"l\")))) (sort (map #(.getName %) (file-seq (io/file \"l\"))))]"}
+ {:id :effects-io-out-flush,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(print \"a\") (flush) (binding [*out* (java.io.StringWriter.)] (print \"hidden\")) (println \"b\") (.write *out* \"c\") (newline) :done"}
+ {:id :effects-io-err,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(binding [*out* *err*] (println \"to err\")) (println \"to out\") :ok"}
+ {:id :effects-io-nio-files,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(import '[java.nio.file Files Paths LinkOption]) (let [p (Paths/get \"n.txt\" (into-array String []))] (Files/writeString p \"nio\" (into-array java.nio.file.OpenOption [])) [(Files/exists p (into-array LinkOption [])) (Files/readString p) (Files/size p) (vec (Files/readAllLines p))])"}
+ {:id :effects-proc-shell-basic,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (println \"before\") (p/shell \"echo from-child\") (println \"after\") :ok"}
+ {:id :effects-proc-shell-result,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [r (p/shell {:out :string} \"echo hi\")] [(:exit r) (:out r) (:cmd r) (:err r)])"}
+ {:id :effects-proc-shell-fail,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (try (p/shell \"sh -c 'exit 3'\") (catch clojure.lang.ExceptionInfo e [(ex-message e) (:exit (ex-data e)) (:type (ex-data e)) (:cmd (ex-data e))]))"}
+ {:id :effects-proc-shell-continue,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (:exit (p/shell {:continue true} \"sh -c 'exit 4'\"))"}
+ {:id :effects-proc-shell-err-string,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (try (p/shell {:err :string} \"sh -c 'echo bad >&2; exit 1'\") (catch Exception e [(ex-message e) (:err (ex-data e))]))"}
+ {:id :effects-proc-shell-dir,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p] '[babashka.fs :as fs]) (fs/create-dirs \"sub\") (spit \"sub/f\" \"\") (str/trim (:out (p/shell {:dir \"sub\" :out :string} \"ls\")))"}
+ {:id :effects-proc-shell-env,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) [(:out (p/shell {:extra-env {\"FOO\" \"bar\"} :out :string} \"sh -c 'echo $FOO'\")) (:out (p/shell {:env {\"ONLY\" \"1\"} :out :string} \"/bin/sh -c 'echo ${ONLY}${HOME}'\"))]"}
+ {:id :effects-proc-shell-in,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (:out (p/shell {:in \"line1\\nline2\\n\" :out :string} \"wc -l\"))"}
+ {:id :effects-proc-shell-tokenize,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) [(p/tokenize \"a 'b c' \\\"d e\\\" f\\\\ g\") (:out (p/shell {:out :string} \"printf '%s|' 'one two' three\"))]"}
+ {:id :effects-proc-shell-args,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (:out (p/shell {:out :string} \"printf\" \"%s-%s\" \"a b\" \"c\"))"}
+ {:id :effects-proc-shell-out-file,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (p/shell {:out \"o.txt\"} \"echo filed\") (p/shell {:out :append :out-file \"o.txt\"} \"echo more\") (slurp \"o.txt\")"}
+ {:id :effects-proc-shell-err-to-out,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (:out (p/shell {:out :string :err :out} \"sh -c 'echo 1; echo 2 >&2; echo 3'\"))"}
+ {:id :effects-proc-sh,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [r (p/sh \"sh -c 'echo out; echo err >&2; exit 2'\")] [(:exit r) (:out r) (:err r)])"}
+ {:id :effects-proc-sh-in,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (:out (p/sh {:in \"abc\"} \"tr a-z A-Z\"))"}
+ {:id :effects-proc-sh-vector,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (:out (p/sh [\"echo\" \"vec\" \"args\"]))"}
+ {:id :effects-proc-process-deref,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [pr (p/process {:out :string} \"echo deref\")] [(:exit pr) (:exit @pr) (:out @pr)])"}
+ {:id :effects-proc-process-stream,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [pr (p/process \"printf 'a\\nb\\n'\")] [(slurp (:out pr)) (:exit @pr)])"}
+ {:id :effects-proc-process-lines,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p] '[clojure.java.io :as io]) (let [pr (p/process [\"seq\" \"3\"])] (with-open [r (io/reader (:out pr))] (vec (line-seq r))))"}
+ {:id :effects-proc-process-write-in,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [pr (p/process {:out :string} \"cat\")] (with-open [w (clojure.java.io/writer (:in pr))] (.write w \"typed\")) (:out @pr))"}
+ {:id :effects-proc-pipeline-thread,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (-> (p/process \"printf 'z\\ny\\nx\\n'\") (p/process {:out :string} \"sort\") deref :out)"}
+ {:id :effects-proc-pipeline-fn,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [ps (p/pipeline (p/pb \"printf 'q\\nw\\n'\") (p/pb \"wc -l\"))] [(count ps) (str/trim (slurp (:out (last ps))))])"}
+ {:id :effects-proc-pipeline-head,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (-> (p/process \"yes\") (p/process {:out :string} \"head -2\") deref :out)"}
+ {:id :effects-proc-big-output,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [r (p/sh \"sh -c 'seq 200000; seq 50000 >&2'\")] [(count (:out r)) (count (:err r)) (:exit r)])"}
+ {:id :effects-proc-big-input,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [in (apply str (repeat 200000 \"x\"))] (str/trim (:out (p/sh {:in in} \"wc -c\"))))"}
+ {:id :effects-proc-big-both,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [in (str/join \"\\n\" (range 100000))] (count (:out (p/sh {:in in} \"cat\"))))"}
+ {:id :effects-proc-bytes,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [r (p/sh {:out :bytes} \"printf ABC\")] [(class (:out r)) (vec (:out r))])"}
+ {:id :effects-proc-check,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) [(:exit (p/check (p/process \"true\"))) (try (p/check (p/process \"false\")) (catch Exception e (:exit (ex-data e))))]"}
+ {:id :effects-proc-not-found,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (mapv (fn [f] (try (f) (catch Exception e [(.getName (class e)) (ex-message e)]))) [#(p/shell \"no-such-program-xyz\") #(p/process \"no-such-program-xyz\") #(p/sh {:dir \"no-such-dir\"} \"ls\")])"}
+ {:id :effects-proc-alive-destroy,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [pr (p/process \"sleep 10\")] [(p/alive? pr) (do (p/destroy pr) (:exit @pr)) (p/alive? pr)])"}
+ {:id :effects-proc-destroy-tree,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [pr (p/process \"sh -c 'sleep 10 & sleep 10; wait'\")] (Thread/sleep 100) (p/destroy-tree pr) [(:exit @pr) (p/alive? pr)])"}
+ {:id :effects-proc-deref-timeout,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [pr (p/process \"sleep 5\")] [(deref pr 50 :timeout) (do (p/destroy pr) (:exit @pr))])"}
+ {:id :effects-proc-exit-codes,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (mapv #(:exit (p/sh [\"sh\" \"-c\" %])) [\"exit 0\" \"exit 1\" \"exit 255\" \"kill -9 $$\" \"kill -15 $$\"])"}
+ {:id :effects-proc-exit-fn,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [seen (promise) pr (p/process {:exit-fn (fn [x] (deliver seen (:exit x)))} \"sh -c 'exit 7'\")] @pr (deref seen 2000 :none))"}
+ {:id :effects-proc-pre-start,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [seen (atom nil)] (p/sh {:pre-start-fn #(reset! seen (:cmd %))} \"echo x\") @seen)"}
+ {:id :effects-proc-inherit-order,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (dotimes [i 3] (print (str \"p\" i \" \")) (p/shell \"printf c\") (println))"}
+ {:id :effects-proc-dollar,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p :refer [$]]) (let [x \"interp\"] (-> ($ echo ~x) deref :out slurp))"}
+ {:id :effects-proc-parse-args,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) [(dissoc (p/parse-args [\"ls -la\"]) :prev) (:cmd (p/parse-args [{:dir \"x\"} \"a\" \"b\"])) (:opts (p/parse-args [[\"a\"] {:out :string}]))]"}
+ {:id :effects-proc-java-pb,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(let [p (.start (doto (ProcessBuilder. [\"sh\" \"-c\" \"echo $X; pwd\"]) (.directory (java.io.File. \"/\")) (-> .environment (.put \"X\" \"envx\"))))] [(slurp (.getInputStream p)) (.waitFor p) (.exitValue p)])"}
+ {:id :effects-proc-java-redirect,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(let [p (.start (doto (ProcessBuilder. [\"sh\" \"-c\" \"echo o; echo e >&2\"]) (.redirectErrorStream true)))] [(slurp (.getInputStream p)) (.waitFor p)])"}
+ {:id :effects-proc-java-inherit,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(println \"x\") (.waitFor (.start (doto (ProcessBuilder. [\"echo\" \"inherited\"]) (.inheritIO)))) (println \"y\")"}
+ {:id :effects-proc-java-handle,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "[(pos? (.pid (java.lang.ProcessHandle/current))) (.isAlive (java.lang.ProcessHandle/current)) (let [p (.start (ProcessBuilder. [\"sleep\" \"5\"])) h (.toHandle p)] [(= (.pid h) (.pid p)) (.isAlive h) (do (.destroy p) (.waitFor p)) (.isAlive p)])]"}
+ {:id :effects-proc-runtime-exec,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(let [p (.exec (Runtime/getRuntime) \"echo rt\")] [(slurp (.getInputStream p)) (.waitFor p)])"}
+ {:id :effects-proc-shutdown-hook,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(.addShutdownHook (Runtime/getRuntime) (Thread. (fn [] (println \"hook ran\")))) (println \"main\") :ok"}
+ {:id :effects-proc-shell-java-shell,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[clojure.java.shell :as sh]) (let [r (sh/sh \"sh\" \"-c\" \"echo $V; echo e >&2; exit 1\" :env {\"V\" \"v\"})] [(:exit r) (:out r) (:err r) (:out (sh/sh \"cat\" :in \"fed\")) (sh/with-sh-dir \"/\" (:out (sh/sh \"pwd\")))])"}
+ {:id :effects-proc-many,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (count (filter zero? (map #(:exit (p/sh [\"sh\" \"-c\" (str \"exit \" (mod % 2))])) (range 300))))"}
+ {:id :effects-proc-many-alive,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (let [ps (doall (for [_ (range 20)] (p/process \"sleep 0.2\")))] (count (filter #(zero? (:exit @%)) ps)))"}
+ {:id :effects-mix-script,
+  :layer :effects,
+  :tags #{:process :fs},
+  :program
+  "(require '[babashka.fs :as fs] '[babashka.process :as p]) (fs/create-dirs \"proj/src\") (spit \"proj/src/a.clj\" \"(ns a)\") (spit \"proj/src/b.clj\" \"(ns b)\") (let [files (sort (map str (fs/glob \"proj\" \"**.clj\")))] [files (str/trim (:out (p/sh {:dir \"proj\"} \"sh -c 'cat src/*.clj | wc -c'\")))])"}
+ {:id :effects-mix-git,
+  :layer :effects,
+  :tags #{:process :fs},
+  :program
+  "(require '[babashka.process :as p]) (p/sh \"git init -q repo\") (spit \"repo/f\" \"x\") (p/sh {:dir \"repo\"} \"git add f\") [(:out (p/sh {:dir \"repo\"} \"git status --porcelain\")) (:exit (p/sh {:dir \"repo\" :extra-env {\"GIT_AUTHOR_NAME\" \"a\" \"GIT_AUTHOR_EMAIL\" \"a@b\" \"GIT_COMMITTER_NAME\" \"a\" \"GIT_COMMITTER_EMAIL\" \"a@b\"}} \"git commit -qm m\"))]"}
+ {:id :effects-mix-tmp-workflow,
+  :layer :effects,
+  :tags #{:process :fs},
+  :program
+  "(require '[babashka.fs :as fs] '[babashka.process :as p]) (let [d (fs/create-temp-dir {:prefix \"mix\"}) f (fs/path d \"out.txt\")] (p/shell {:out (str f)} \"echo staged\") (let [r (slurp (str f))] (fs/delete-tree d) [r (fs/exists? d)]))"}
+ {:id :effects-mix-exists-after-shell,
+  :layer :effects,
+  :tags #{:process :fs},
+  :program
+  "(require '[babashka.fs :as fs] '[babashka.process :as p]) (p/shell \"touch made-by-child\") [(fs/exists? \"made-by-child\") (fs/size \"made-by-child\")]"}]

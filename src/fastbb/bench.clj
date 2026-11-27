@@ -92,11 +92,14 @@
                 [(:id w) (merge (wall-ms a dir runs) {:peak-rss-mb (peak-rss-mb a dir)})])))))
 
 (defn- load-factor
-  "How much slower than idle the machine is now: hello on bb against the
-  baseline's hello, never below 1. Budgets for wall time scale by it."
+  "How much slower than idle the machine is now: bb's hello and fib against
+  the baseline's, the larger ratio, never below 1. Budgets for wall time scale
+  by it. hello is mostly start-up, which other work on the efficiency cores
+  hardly slows; fib is CPU-bound, so it shows when the performance cores are
+  taken."
   [baseline]
-  (let [now (:median-ms (wall-ms ["bb" "bench/programs/hello.clj"] "." 10))]
-    (max 1.0 (/ now (get-in baseline [:hello :median-ms])))))
+  (let [ratio (fn [id file] (/ (:median-ms (wall-ms ["bb" file] "." 10)) (get-in baseline [id :median-ms])))]
+    (max 1.0 (ratio :hello "bench/programs/hello.clj") (ratio :fib "bench/programs/fib.clj"))))
 
 (defn check-budgets
   "Problems where RESULTS break BUDGETS, a map of workload id to
@@ -129,15 +132,28 @@
 
       "check"
       ;; Each available runtime against its budgets; a runtime not built yet is skipped.
+      ;; A machine shared with other work slows a run now and then, which one
+      ;; load factor at the start can miss: a runtime whose budgets fail is
+      ;; measured once more, on the workloads that failed, with the load
+      ;; measured again, and fails only if they fail again.
       (let [budgets (read-edn "bench/budgets.edn")
             baseline (read-edn "bench/baseline-bb.edn")
             factor (load-factor baseline)
+            check-rt (fn [rt-id b factor]
+                       (let [ids (set (keys b))]
+                         (check-budgets (measure rt-id (filter #(ids (:id %)) workloads) {:runs 5}) b factor)))
+            failed-ids (fn [b ps] (set (filter (fn [id] (some #(str/starts-with? % (str (name id) ":")) ps)) (keys b))))
             problems (vec (for [[rt-id b] (:runtimes budgets)
                                 :let [rt (get (runtimes) rt-id)]
                                 :when (available? rt)
-                                :let [ids (set (keys b))
-                                      res (measure rt-id (filter #(ids (:id %)) workloads) {:runs 5})]
-                                p (check-budgets res b factor)]
+                                :let [ps (check-rt rt-id b factor)
+                                      ps (if (empty? ps)
+                                           ps
+                                           (let [f2 (load-factor baseline)
+                                                 b2 (select-keys b (failed-ids b ps))]
+                                             (binding [*out* *err*] (println (format "bench: %s again, load factor %.2f: %s" (name rt-id) f2 (str/join "; " ps))))
+                                             (check-rt rt-id b2 f2)))]
+                                p ps]
                             (str (name rt-id) " " p)))]
         (println (format "bench: load factor %.2f" factor))
         (doseq [p problems] (println "bench FAIL" p))

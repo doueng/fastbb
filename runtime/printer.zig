@@ -205,6 +205,19 @@ fn objectTag(b: *B, class: []const u8, v: Value) E!void {
 /// print-method has a method for it, else nil (core.clj, print-hook*). nil
 /// while print-method has only its default, so printing stays native.
 pub var print_hook: Value = .nil;
+/// The record classes print_hook is for, a vector; nil: every value.
+pub var print_hook_classes: Value = .nil;
+
+fn wantsHook(v: Value) bool {
+    if (print_hook_classes == .nil) return true;
+    if (!v.is(.record)) return false;
+    const c = Value.fromObj(v.as(value.Record).class);
+    var i: u32 = 0;
+    while (i < coll.vecCount(print_hook_classes)) : (i += 1) {
+        if (coll.vecNth(print_hook_classes, i) == c) return true;
+    }
+    return false;
+}
 
 /// The pr under way, if any: print-method calls made from a method go on
 /// at its depth with the limits it read when it began (SCI's printer);
@@ -222,7 +235,7 @@ fn hooked(b: *B, v: Value, ctx: *Ctx) E!bool {
 }
 
 pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
-    if (print_hook != .nil and try hooked(b, v, ctx)) return;
+    if (print_hook != .nil and wantsHook(v) and try hooked(b, v, ctx)) return;
     if (v == .nil) return b.append("nil");
     if (v == .true) return b.append("true");
     if (v == .false) return b.append("false");

@@ -28,6 +28,7 @@ const time_src = @embedFile("clj/time.clj");
 const nio_src = @embedFile("clj/nio.clj");
 const files_src = @embedFile("clj/files.clj");
 const net_src = @embedFile("clj/net.clj");
+const process_src = @embedFile("clj/process.clj");
 
 pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.set", .src = @embedFile("clj/set.clj") },
@@ -50,7 +51,13 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.main", .src = @embedFile("clj/main.clj") },
     .{ .name = "babashka.classes", .src = @embedFile("clj/babashka_classes.clj") },
     .{ .name = "babashka.wait", .src = @embedFile("clj/babashka_wait.clj") },
+    .{ .name = "babashka.fs", .src = @embedFile("clj/babashka_fs.clj") },
+    .{ .name = "babashka.process", .src = @embedFile("clj/babashka_process.clj") },
+    .{ .name = "clojure.java.shell", .src = @embedFile("clj/java_shell.clj") },
 };
+
+/// Embedded libraries loaded at boot, and so in the core image.
+const preloaded = [_][]const u8{ "clojure.java.io", "babashka.fs", "babashka.process", "cheshire.core" };
 
 var exit_code: u8 = 0;
 /// --dump-image PATH: boot from source and save the core image.
@@ -106,11 +113,15 @@ fn boot() !void {
     _ = try rt.loadString(nio_src, try str.fromBytes("fastbb/nio.clj"));
     _ = try rt.loadString(files_src, try str.fromBytes("fastbb/files.clj"));
     _ = try rt.loadString(net_src, try str.fromBytes("fastbb/net.clj"));
+    _ = try rt.loadString(process_src, try str.fromBytes("fastbb/process.clj"));
     eval.popBindings();
     // bb preloads its libraries; fastbb creates their namespaces empty and
     // fills one on first use (rt.ensureLoaded). The user namespace starts
     // with bb's default aliases for the ones fastbb has.
     for (embedded_libs) |l| _ = try ns.findOrCreateNs(try ns.intern(null, l.name));
+    // The libraries most scripts require go into the image loaded, so a
+    // require of them costs nothing at start (bench/programs/libs.clj).
+    for (preloaded) |name| try rt.ensureLoaded(ns.findNs(try ns.intern(null, name)).?);
     const aliases = [_][2][]const u8{ .{ "str", "clojure.string" }, .{ "set", "clojure.set" }, .{ "edn", "clojure.edn" }, .{ "io", "clojure.java.io" }, .{ "json", "cheshire.core" }, .{ "wait", "babashka.wait" }, .{ "fs", "babashka.fs" }, .{ "shell", "clojure.java.shell" } };
     for (aliases) |a| {
         const target = ns.findNs(try ns.intern(null, a[1])) orelse continue;
@@ -156,6 +167,7 @@ fn run() void {
         }
         exit_code = 1;
     };
+    rt.runShutdownHooks();
     lib_str.flushStdout();
 }
 
@@ -241,7 +253,20 @@ fn runChecked() !void {
     usage();
 }
 
+/// Transparent huge pages only where the heap asks for them (MADV_HUGEPAGE,
+/// heap.zig). This kernel's THP is "always" and one huge page is 32 MB, so
+/// the evaluator thread's stack, the binary's data or PCRE2's JIT memory
+/// could each take one on first touch, when the kernel has 32 MB free in
+/// one piece: an idle script at 36 MB instead of 4, now and then. Linux
+/// 6.18 and later; an older kernel refuses it and keeps its policy.
+fn thpOnlyAdvised() void {
+    const PR_SET_THP_DISABLE = 41;
+    const PR_THP_DISABLE_EXCEPT_ADVISED = 1 << 1;
+    _ = std.os.linux.prctl(PR_SET_THP_DISABLE, 1, PR_THP_DISABLE_EXCEPT_ADVISED, 0, 0);
+}
+
 pub fn main() !void {
+    thpOnlyAdvised();
     argv = try std.process.argsAlloc(std.heap.page_allocator);
     const t = try std.Thread.spawn(.{ .stack_size = limits.eval_stack_bytes }, run, .{});
     t.join();

@@ -28,6 +28,7 @@ const lib_host = @import("lib_host.zig");
 const lib_io = @import("lib_io.zig");
 const interop = @import("interop.zig");
 const num = @import("num.zig");
+const printer = @import("printer.zig");
 
 const magic = "FBBIMG02".*;
 const trailer_magic = "FBBTRLR2".*;
@@ -54,6 +55,7 @@ const roots = .{
     &classes.host_count,    &interop.builtin_methods, &ns.var_serial,
     &num.byte_boxes,        &num.short_boxes,
     &classes.host_full_hash, &classes.host_short_hash,
+    &printer.print_hook,    &printer.print_hook_classes,
 };
 
 fn globalsLen() usize {

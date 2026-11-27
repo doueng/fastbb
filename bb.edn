@@ -10,7 +10,7 @@
                 :task (apply fastbb.model.agree/-main *command-line-args*)}
          golden {:doc "Record bb's outcome for every corpus case into corpus/golden.edn"
                  :requires ([fastbb.compat])
-                 :task (fastbb.compat/-main "golden")}
+                 :task (apply fastbb.compat/-main "golden" *command-line-args*)}
          diff {:doc "Compare a runtime with the golden outcomes: bb diff [bb|fastbb]"
                :requires ([fastbb.compat])
                :task (apply fastbb.compat/-main "diff" *command-line-args*)}

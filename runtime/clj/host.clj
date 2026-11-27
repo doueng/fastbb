@@ -12,9 +12,13 @@
   (into {} (map (fn [[mname arities]]
                   [(keyword (name mname))
                    `(fn ~@(map (fn [[_ params & body]]
-                                 (let [this (first params)]
-                                   `([~this ~@(rest params)]
-                                     (let [~@(mapcat (fn [f i] [f `(fastbb.impl/field* ~this ~i)]) fields (range))]
+                                 ;; A gensym for this: a method's params may
+                                 ;; reuse its name, as in [_ & _].
+                                 (let [this (first params)
+                                       t (gensym "this")]
+                                   `([~t ~@(rest params)]
+                                     (let [~@(mapcat (fn [f i] [f `(fastbb.impl/field* ~t ~i)]) fields (range))
+                                           ~@(when-not (= '_ this) [this t])]
                                        ~@body))))
                                arities))])
                 (group-by first specs))))
@@ -274,6 +278,7 @@
   (getName [_ i] (path* (nth (vec (path-names path)) i)))
   (subpath [_ i j] (path* (clojure.string/join "/" (subvec (vec (path-names path)) i j))))
   (iterator [_] (.iterator ^Iterable (map path* (path-names path))))
+  (seq [_] (seq (map path* (path-names path))))
   (toUri [this] (.toURI (.toFile this)))
   (compareTo [_ other] (compare path (path-of other)))
   (equals [_ other] (and (instance? Path other) (= path (path-of other))))

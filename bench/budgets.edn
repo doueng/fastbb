@@ -25,4 +25,6 @@
            :edn {:max-ms 205}
            ;; Stage 3: the relay filter as fast as bb (374 ms).
            :relay {:max-ms 374}
+           ;; Stage 4: requiring babashka.fs, babashka.process and cheshire.
+           :libs {:max-ms 5.0 :max-rss-mb 15}
            :idle {:max-private-mb 4}}}}

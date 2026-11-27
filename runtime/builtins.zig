@@ -38,7 +38,7 @@ pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     return Value.fromObj(n);
 }
 
-const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_net.zig").entries, &@import("lib_zip.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries, &@import("lib_crypto.zig").entries };
+const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_net.zig").entries, &@import("lib_proc.zig").entries, &@import("lib_zip.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries, &@import("lib_crypto.zig").entries };
 
 fn findEntry(name: []const u8) ?*const Entry {
     inline for (all_tables) |t| {
@@ -625,9 +625,16 @@ fn rationalP(args: []Value) E!Value {
     const x = try pred1(args, "rational?");
     return Value.bool_(num.isLong(x) or x.is(.bigint) or x.is(.ratio) or x.is(.bigdec));
 }
+/// A defrecord, or a deftype or Java class written in Clojure that has the
+/// interface ID: as Clojure's map?, associative? and counted? see them.
+fn recordWith(x: Value, id: classes.Id) bool {
+    if (!x.is(.record)) return false;
+    const c = x.as(value.Record).class;
+    return c.record or classes.isa(c, classes.get(id));
+}
 fn mapP(args: []Value) E!Value {
     const x = try pred1(args, "map?");
-    return Value.bool_(coll.isMap(x) or x.is(.record));
+    return Value.bool_(coll.isMap(x) or recordWith(x, .IPersistentMap));
 }
 fn vectorP(args: []Value) E!Value {
     const x = try pred1(args, "vector?");
@@ -688,7 +695,10 @@ fn collP(args: []Value) E!Value {
 pub fn isColl(x: Value) bool {
     const t = x.tag() orelse return false;
     return switch (t) {
-        .list, .cons, .lazy_seq, .chunked_cons, .arr_seq, .vec_seq, .str_seq, .range, .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .record, .iter_seq => true,
+        .list, .cons, .lazy_seq, .chunked_cons, .arr_seq, .vec_seq, .str_seq, .range, .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .iter_seq => true,
+        // A defrecord, or a deftype that is a persistent collection; not a
+        // Java class written in Clojure (clj/host.clj), such as FileTime.
+        .record => recordWith(x, .IPersistentCollection),
         else => false,
     };
 }
@@ -697,14 +707,15 @@ fn sequentialP(args: []Value) E!Value {
 }
 fn associativeP(args: []Value) E!Value {
     const x = try pred1(args, "associative?");
-    return Value.bool_(coll.isMap(x) or x.is(.vector) or x.is(.map_entry) or x.is(.record));
+    return Value.bool_(coll.isMap(x) or x.is(.vector) or x.is(.map_entry) or recordWith(x, .Associative));
 }
 fn countedP(args: []Value) E!Value {
     const x = try pred1(args, "counted?");
     const t = x.tag() orelse return .false;
     return Value.bool_(switch (t) {
         .range => x.as(value.Range).count >= 0,
-        .list, .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .arr_seq, .vec_seq, .record => true,
+        .list, .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .arr_seq, .vec_seq => true,
+        .record => recordWith(x, .Counted),
         else => false,
     });
 }
@@ -1108,6 +1119,15 @@ pub fn nth(c: Value, i: i64, nf: ?Value) E!Value {
         .chunk => {
             const ch = c.as(value.Chunk);
             if (i >= 0 and i < ch.count()) return ch.vals()[@intCast(i)];
+        },
+        // A java.util.List written in Clojure (clj/jdk.clj): its get, as
+        // Clojure's nth on a RandomAccess list.
+        .record => {
+            if (try rt.objMethod(c, "subList") == null) return nthUnsupported(c);
+            const size = try rt.callObjMethod((try rt.objMethod(c, "size")) orelse return nthUnsupported(c), c, &.{});
+            const n = try num.toLong(size);
+            if (i >= 0 and i < n) return rt.callObjMethod((try rt.objMethod(c, "get")) orelse return nthUnsupported(c), c, &.{try num.makeLong(i)});
+            if (nf == null) return err.throwf(.IndexOutOfBoundsException, "Index {d} out of bounds for length {d}", .{ i, n });
         },
         else => return nthUnsupported(c),
     }
@@ -1545,9 +1565,10 @@ fn reifyInstance(args: []Value) E!Value {
 /// (field* x i): field i of a deftype or record instance, bypassing valAt.
 fn fieldOf(args: []Value) E!Value {
     try arity(args, 2, 2, "field*");
+    if (!args[0].is(.record)) return err.throwf(.IllegalArgumentException, "field* of a {s}", .{try showValue(args[0])});
     const r = args[0].as(value.Record);
     const i = num.longOf(args[1]);
-    std.debug.assert(i >= 0 and i < r.len);
+    if (i < 0 or i >= r.len) return err.throwf(.IndexOutOfBoundsException, "field {d} of {d}", .{ i, r.len });
     return r.fields()[@intCast(i)];
 }
 

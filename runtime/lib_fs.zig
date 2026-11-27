@@ -26,8 +26,8 @@ fn cpath(v: Value, buf: *[posix.PATH_MAX + 1]u8) E![:0]const u8 {
     return buf[0..s.len :0];
 }
 
-/// (file-stat* path follow?) -> [type size mtime-ms mode uid gid atime-ms] or nil, type
-/// :file, :dir, :link or :other.
+/// (file-stat* path follow?) -> [type size mtime-ms mode uid gid atime-ms dev ino
+/// nlink] or nil, type :file, :dir, :link or :other.
 fn statF(args: []Value) E!Value {
     try arity(args, 2, "file-stat*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
@@ -45,7 +45,7 @@ fn statF(args: []Value) E!Value {
     const ms = mt.sec * 1000 + @divTrunc(mt.nsec, 1_000_000);
     const at = st.atime();
     const ams = at.sec * 1000 + @divTrunc(at.nsec, 1_000_000);
-    return coll.vectorFrom(&.{ try ns.kw(kind), try num.makeLong(st.size), try num.makeLong(ms), try num.makeLong(st.mode & 0o7777), try num.makeLong(st.uid), try num.makeLong(st.gid), try num.makeLong(ams) });
+    return coll.vectorFrom(&.{ try ns.kw(kind), try num.makeLong(st.size), try num.makeLong(ms), try num.makeLong(st.mode & 0o7777), try num.makeLong(st.uid), try num.makeLong(st.gid), try num.makeLong(ams), try num.makeLong(@intCast(st.dev)), try num.makeLong(@intCast(st.ino)), try num.makeLong(@intCast(st.nlink)) });
 }
 
 /// (file-access* path mode): access(2), mode 4 read, 2 write, 1 execute.
@@ -211,7 +211,38 @@ fn writeBytesF(args: []Value) E!Value {
     return .true;
 }
 
+/// (file-symlink* target link) -> nil, or the errno name when it failed.
+fn symlinkF(args: []Value) E!Value {
+    try arity(args, 2, "file-symlink*");
+    var a: [posix.PATH_MAX + 1]u8 = undefined;
+    var b: [posix.PATH_MAX + 1]u8 = undefined;
+    posix.symlinkZ(try cpath(args[0], &a), try cpath(args[1], &b)) catch |e| return str.fromBytes(@errorName(e));
+    return .nil;
+}
+
+/// (file-link* existing link) -> nil, or the errno name when it failed.
+fn linkF(args: []Value) E!Value {
+    try arity(args, 2, "file-link*");
+    var a: [posix.PATH_MAX + 1]u8 = undefined;
+    var b: [posix.PATH_MAX + 1]u8 = undefined;
+    posix.linkZ(try cpath(args[0], &a), try cpath(args[1], &b)) catch |e| return str.fromBytes(@errorName(e));
+    return .nil;
+}
+
+/// (file-readlink* path) -> the link's target as written, or nil.
+fn readlinkF(args: []Value) E!Value {
+    try arity(args, 1, "file-readlink*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    var out: [posix.PATH_MAX]u8 = undefined;
+    const r = posix.readlinkZ(p, &out) catch return .nil;
+    return str.fromBytes(r);
+}
+
 pub const entries = [_]Entry{
+    .{ .name = "file-symlink*", .f = symlinkF, .internal = true },
+    .{ .name = "file-link*", .f = linkF, .internal = true },
+    .{ .name = "file-readlink*", .f = readlinkF, .internal = true },
     .{ .name = "file-read-bytes*", .f = readBytesF, .internal = true },
     .{ .name = "file-write-bytes*", .f = writeBytesF, .internal = true },
     .{ .name = "file-stat*", .f = statF, .internal = true },

@@ -27,6 +27,22 @@ const B = str.Builder;
 var out_buf: [1 << 16]u8 = undefined;
 var out_len: usize = 0;
 
+/// Writes buffered stdout up to its last newline, keeping the rest: what
+/// bb would have flushed already, since its println flushes and print does
+/// not. Before a child that shares stdout starts (lib_proc.zig).
+pub fn flushStdoutLines() void {
+    const nl = std.mem.lastIndexOfScalar(u8, out_buf[0..out_len], '\n') orelse return;
+    const keep = out_len - (nl + 1);
+    var off: usize = 0;
+    while (off <= nl) {
+        const n = std.posix.write(1, out_buf[off .. nl + 1]) catch break;
+        if (n == 0) break;
+        off += n;
+    }
+    std.mem.copyForwards(u8, out_buf[0..keep], out_buf[nl + 1 .. out_len]);
+    out_len = keep;
+}
+
 pub fn flushStdout() void {
     var off: usize = 0;
     while (off < out_len) {
@@ -204,10 +220,12 @@ fn printDefault(args: []Value) E!Value {
     return .nil;
 }
 
-/// (set-print-hook* f-or-nil): printer.print_hook.
+/// (set-print-hook* f-or-nil classes): printer.print_hook, asked for every
+/// value, or only for records of CLASSES (a vector) when that is not nil.
 fn setPrintHook(args: []Value) E!Value {
-    try arity(args, 1, 1, "set-print-hook*");
+    try arity(args, 2, 2, "set-print-hook*");
     printer.print_hook = args[0];
+    printer.print_hook_classes = args[1];
     return .nil;
 }
 

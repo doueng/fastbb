@@ -41,6 +41,16 @@ pub const binding_stack_max: u32 = 4096;
 
 /// Reader nesting depth; deeper is a reader error, as in Clojure.
 pub const reader_depth_max: u32 = 1024;
+/// Child processes running at once (effects.qnt: Procs, TooManyProcs).
+pub const procs_max: u32 = 256;
+/// Process streams pumped at once: :in fed, :out and :err collected.
+pub const pumps_max: usize = 64;
+/// What one pump may collect from a child's output.
+pub const capture_bytes_max: usize = 1 << 30;
+/// Arguments, or environment variables, of one child process.
+pub const proc_args_max: usize = 1 << 16;
+/// Feature and form pairs in one #? form.
+pub const reader_cond_pairs_max: u32 = 256;
 
 /// Printer nesting depth before it gives up with an error.
 pub const printer_depth_max: u32 = 4096;

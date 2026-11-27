@@ -10,7 +10,7 @@
             [clojure.string :as str]
             [fastbb.diff :as diff]))
 
-(def corpora ["corpus/core.edn" "corpus/mined.edn" "corpus/generated.edn" "corpus/real.edn" "corpus/model.edn"])
+(def corpora ["corpus/core.edn" "corpus/mined.edn" "corpus/generated.edn" "corpus/real.edn" "corpus/model.edn" "corpus/effects.edn"])
 
 (def sci-core-files
   #{"test/sci/core_test.cljc" "test/sci/destructure_test.cljc" "test/sci/vars_test.cljc"
@@ -39,11 +39,18 @@
          (re-find #"Unable to resolve|Could not resolve" (str (:err-msg o1)))) :needs-suite-bindings
     :else nil))
 
-(defn golden! []
-  (let [cs (cases) rt (diff/runtime :bb)
+(defn golden!
+  "bb's Outcomes into corpus/golden.edn: for every case, or with LAYER only
+  for that layer's cases, keeping the others' as they were."
+  [& [layer]]
+  (let [all (cases)
+        cs (if layer (filterv #(= (keyword layer) (:layer %)) all) all)
+        old (if layer (edn/read-string (slurp "corpus/golden.edn")) {})
+        rt (diff/runtime :bb)
         a (diff/run-all rt cs) b (diff/run-all rt cs)
-        g (into (sorted-map) (for [c cs :let [id (:id c) o (strip (get a id))]]
-                               [id (if-let [why (skip-reason c (get a id) (get b id))] (assoc o :skip why) o)]))]
+        g (into (into (sorted-map) (select-keys old (map :id all)))
+                (for [c cs :let [id (:id c) o (strip (get a id))]]
+                  [id (if-let [why (skip-reason c (get a id) (get b id))] (assoc o :skip why) o)]))]
     (spit "corpus/golden.edn"
           (str ";; bb's Outcome for every case, by bb golden. A case with :skip is not counted.\n"
                (with-out-str (pp/pprint g))))
@@ -81,6 +88,6 @@
 
 (defn -main [& [cmd rt]]
   (case cmd
-    "golden" (golden!)
+    "golden" (golden! rt)
     "diff" (when-not (diff! (keyword (or rt "bb"))) (System/exit 1))
-    (do (println "usage: bb golden | bb diff [RUNTIME]") (System/exit 2))))
+    (do (println "usage: bb golden [LAYER] | bb diff [RUNTIME]") (System/exit 2))))

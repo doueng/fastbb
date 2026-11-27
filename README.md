@@ -1,10 +1,11 @@
 # fastbb
 
 A replacement for Babashka that starts in a few milliseconds and idles in a
-few MB, for this M1 under Asahi Linux. Stage 1 of 6: the formal model of bb,
-the differential harness against real bb, the benchmarks and their budgets,
-and the design. No runtime yet. The design gate chose a Zig interpreter
-(docs/design.html, step 15), which stage 2 builds.
+few MB, for this M1 under Asahi Linux. Stages 1 to 4 of 6 are done: the formal
+model of bb, the differential harness against real bb, the benchmarks and
+their budgets, the design, and the runtime build/fbb, a Zig interpreter
+(docs/design.html, step 15) with bb's built-ins, babashka.fs and
+babashka.process. docs/design.html, step 16, records each stage's numbers.
 
 ## Layout
 
@@ -17,6 +18,7 @@ and the design. No runtime yet. The design gate chose a Zig interpreter
       refs.qnt              layer (a): atoms, futures, promises
       vars.qnt              layer (a): namespaces, vars, macros
       effects.qnt           layer (c): fs, streams, *out*, processes
+      pumps.qnt             layer (c): one thread pumping a child's pipes
       generated.qnt         bb model: one test per generated program, bb's answer
       samples.qnt           bb model: TLC over a few of those runs
     corpus/                 programs and bb's golden outcomes
@@ -25,11 +27,14 @@ and the design. No runtime yet. The design gate chose a Zig interpreter
       generated.edn         built-in calls at a fixed seed (bb gen)
       model.edn             core-subset programs the model also runs (bb model)
       real.edn              the person's own namespaces, called unchanged
+      effects.edn           files, streams and processes (layer c)
       golden.edn            bb's outcome for each (bb golden)
       gates.edn             minimum compatible share per layer and runtime
       divergences.edn       where bb differs from JVM Clojure; the runtime follows bb
     usage/usage.edn         built-ins the person's code uses, counted (bb usage)
     bench/                  workloads, runtimes, budgets, bb's baseline, peakrss.c, hw/hw.c
+    runtime/                the runtime (Zig, and Clojure in runtime/clj)
+    build.zig               zig build -p build --release: build/fbb
     src/fastbb/             the harness (bb): diff, compat, bench, usage, corpus, model
     test/fastbb/gens/       generators only (test.check)
     test/fastbb/props/      properties only
