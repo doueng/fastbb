@@ -45,6 +45,8 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.tools.reader.edn", .src = @embedFile("clj/tools_reader_edn.clj") },
     .{ .name = "clojure.tools.reader.reader-types", .src = @embedFile("clj/tools_reader_types.clj") },
     .{ .name = "cheshire.generate", .src = @embedFile("clj/cheshire_generate.clj") },
+    .{ .name = "clojure.main", .src = @embedFile("clj/main.clj") },
+    .{ .name = "babashka.classes", .src = @embedFile("clj/babashka_classes.clj") },
 };
 
 var exit_code: u8 = 0;

@@ -1209,6 +1209,27 @@
   (doseq [p (keys (parse-impls* specs))
           :when (#{'clojure.lang.IBlockingDeref 'IBlockingDeref} p)]
     (throw (ex-info (str "Protocol not found: clojure.lang.IBlockingDeref") {:type :sci/error}))))
+(def ^:private map-inherent-ifaces*
+  ;; APersistentMap's interfaces and IObj's: bb's deftype allows these with
+  ;; IPersistentMap (babashka.impl.deftype).
+  #{"clojure.lang.IPersistentMap" "java.util.Map" "java.lang.Iterable" "java.io.Serializable"
+    "clojure.lang.MapEquivalence" "clojure.lang.IHashEq" "clojure.lang.IFn" "java.util.concurrent.Callable"
+    "java.lang.Runnable" "clojure.lang.Associative" "clojure.lang.ILookup" "clojure.lang.IPersistentCollection"
+    "clojure.lang.Seqable" "clojure.lang.Counted" "clojure.lang.IMeta" "clojure.lang.IObj"
+    "clojure.lang.IKVReduce" "clojure.lang.IMapIterable" "clojure.lang.Reversible"})
+(defn- check-map-type* [specs]
+  (let [names (remove #{"java.lang.Object"} (keep (fn [p] (let [r (resolve p)] (when (class? r) (.getName r)))) (keys (parse-impls* specs))))
+        has (set names)]
+    (cond (has "clojure.lang.IPersistentMap")
+          (when-let [novel (seq (remove map-inherent-ifaces* names))]
+            (throw (ex-info (str "Babashka supports deftype with map interfaces, but " (pr-str (set novel)) " is not supported.") {:type :sci/error})))
+          (or (has "clojure.lang.ILookup") (has "clojure.lang.Associative"))
+          (let [reifiable (filter #{"clojure.lang.ILookup" "clojure.lang.Associative" "clojure.lang.IFn" "clojure.lang.Seqable" "clojure.lang.Counted" "clojure.lang.IDeref" "java.lang.Iterable" "clojure.lang.IPersistentCollection" "clojure.lang.IMeta" "clojure.lang.IObj" "java.lang.Comparable"} names)]
+            (throw (ex-info (str "Babashka's deftype supports full map types (add IPersistentMap to the interface list)."
+                                 (when (seq reifiable)
+                                   (str " Alternatively, use reify for individual interfaces like "
+                                        (clojure.string/join ", " (map #(subs % (inc (clojure.string/last-index-of % "."))) reifiable)) ".")))
+                            {:type :sci/error}))))))
 (defn- iface-classes* [specs]
   (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) (keys (parse-impls* specs)))))
 (defmacro defrecord [rname fields & specs]
@@ -1223,6 +1244,7 @@
        ~rname)))
 (defmacro deftype [tname fields & specs]
   (check-impls* specs)
+  (check-map-type* specs)
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." tname))
         fields (vec (map #(with-meta % nil) fields))]
     `(do
@@ -1235,6 +1257,10 @@
   ;; methods, protocol and interface alike, since they close over locals.
   (let [impls (parse-impls* specs)
         ifaces (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) (keys impls)))
+        ;; bb's reify implements one Java interface; IDeref and IAtom are
+        ;; protocols in SCI, so they do not count.
+        _ (when (< 1 (count (remove #{clojure.lang.IDeref clojure.lang.IAtom} ifaces)))
+            (throw (UnsupportedOperationException. "babashka reify only supports implementing a single interface")))
         cls (fastbb.impl/make-reify-class* (gensym (str (munge-ns* (ns-name *ns*)) "$reify__")) ifaces)
         ms (mapcat val impls)]
     (doseq [p (keys impls) :when (protocol-sym?* p)]

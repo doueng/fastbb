@@ -179,7 +179,10 @@
         (if off (parse-offset off) 0)
         (or (first (region-offset id sec)) 0)))))
 
-(defn- system-zone [] (zone-of (fastbb.impl/tz-default*)))
+(defn- system-zone []
+  ;; user.timezone wins when set, as Java reads it for the default zone.
+  (let [p (System/getProperty "user.timezone")]
+    (zone-of (if (seq p) p (fastbb.impl/tz-default*)))))
 
 (fastbb.impl/host-statics!* ZoneId {"of" (fn ([s] (zone-of s)) ([s _aliases] (zone-of s)))
                                     "systemDefault" system-zone
@@ -404,8 +407,73 @@
 
 (declare format-temporal adjust)
 
+
+;; ---------------------------------------------------------------- ChronoField
+
+(def ^:private chrono-fields
+  ;; [constant toString getter-on-a-temporal]
+  [["NANO_OF_SECOND" "NanoOfSecond" #(.getNano %)]
+   ["NANO_OF_DAY" "NanoOfDay" #(.toNanoOfDay (.toLocalTime %))]
+   ["MICRO_OF_SECOND" "MicroOfSecond" #(quot (.getNano %) 1000)]
+   ["MICRO_OF_DAY" "MicroOfDay" #(quot (.toNanoOfDay (.toLocalTime %)) 1000)]
+   ["MILLI_OF_SECOND" "MilliOfSecond" #(quot (.getNano %) 1000000)]
+   ["MILLI_OF_DAY" "MilliOfDay" #(quot (.toNanoOfDay (.toLocalTime %)) 1000000)]
+   ["SECOND_OF_MINUTE" "SecondOfMinute" #(.getSecond %)]
+   ["SECOND_OF_DAY" "SecondOfDay" #(.toSecondOfDay (.toLocalTime %))]
+   ["MINUTE_OF_HOUR" "MinuteOfHour" #(.getMinute %)]
+   ["MINUTE_OF_DAY" "MinuteOfDay" #(+ (* 60 (.getHour %)) (.getMinute %))]
+   ["HOUR_OF_AMPM" "HourOfAmPm" #(mod (.getHour %) 12)]
+   ["CLOCK_HOUR_OF_AMPM" "ClockHourOfAmPm" #(let [h (mod (.getHour %) 12)] (if (zero? h) 12 h))]
+   ["HOUR_OF_DAY" "HourOfDay" #(.getHour %)]
+   ["CLOCK_HOUR_OF_DAY" "ClockHourOfDay" #(let [h (.getHour %)] (if (zero? h) 24 h))]
+   ["AMPM_OF_DAY" "AmPmOfDay" #(quot (.getHour %) 12)]
+   ["DAY_OF_WEEK" "DayOfWeek" #(.getValue (.getDayOfWeek %))]
+   ["ALIGNED_DAY_OF_WEEK_IN_MONTH" "AlignedDayOfWeekInMonth" #(inc (mod (dec (.getDayOfMonth %)) 7))]
+   ["ALIGNED_DAY_OF_WEEK_IN_YEAR" "AlignedDayOfWeekInYear" #(inc (mod (dec (.getDayOfYear %)) 7))]
+   ["DAY_OF_MONTH" "DayOfMonth" #(.getDayOfMonth %)]
+   ["DAY_OF_YEAR" "DayOfYear" #(.getDayOfYear %)]
+   ["EPOCH_DAY" "EpochDay" #(.toEpochDay (.toLocalDate %))]
+   ["ALIGNED_WEEK_OF_MONTH" "AlignedWeekOfMonth" #(inc (quot (dec (.getDayOfMonth %)) 7))]
+   ["ALIGNED_WEEK_OF_YEAR" "AlignedWeekOfYear" #(inc (quot (dec (.getDayOfYear %)) 7))]
+   ["MONTH_OF_YEAR" "MonthOfYear" #(.getMonthValue %)]
+   ["PROLEPTIC_MONTH" "ProlepticMonth" #(+ (* 12 (.getYear %)) (dec (.getMonthValue %)))]
+   ["YEAR_OF_ERA" "YearOfEra" #(let [y (.getYear %)] (if (pos? y) y (- 1 y)))]
+   ["YEAR" "Year" #(.getYear %)]
+   ["ERA" "Era" #(if (pos? (.getYear %)) 1 0)]
+   ["INSTANT_SECONDS" "InstantSeconds" #(.toEpochSecond %)]
+   ["OFFSET_SECONDS" "OffsetSeconds" #(.getTotalSeconds (.getOffset %))]])
+
+(defenum ChronoField "java.time.temporal.ChronoField"
+  (mapv first chrono-fields)
+  {:toString (fn [this] (nth (nth chrono-fields (.ordinal this)) 1))
+   :isDateBased (fn [this] (<= 15 (.ordinal this) 27))
+   :isTimeBased (fn [this] (< (.ordinal this) 15))})
+
+(def ^:private date-fields (set (map first (subvec chrono-fields 15 28))))
+(def ^:private time-fields (set (map first (subvec chrono-fields 0 15))))
+
+(defn- field-supported? [kind field]
+  (let [n (.name field)]
+    (case kind
+      :date (contains? date-fields n)
+      :time (contains? time-fields n)
+      :date-time (or (contains? date-fields n) (contains? time-fields n))
+      :zoned true)))
+
+(defn- field-get [kind t field]
+  (when-not (field-supported? kind field)
+    (throw (java.time.temporal.UnsupportedTemporalTypeException. (str "Unsupported field: " field))))
+  ((nth (nth chrono-fields (.ordinal field)) 2) t))
+
+(defn- temporal-query [t q] (if (fn? q) (q t) (.queryFrom q t)))
+
 (defhost LocalDate "java.time.LocalDate" [y m d]
   {:ifaces [Comparable]}
+  (toLocalDate [this] this)
+  (get [this f] (field-get :date this f))
+  (getLong [this f] (long (field-get :date this f)))
+  (isSupported [_ f] (if (instance? ChronoField f) (field-supported? :date f) (contains? #{"Days" "Weeks" "Months" "Years" "Decades" "Centuries" "Millennia" "Eras"} (str f))))
+  (query [this q] (temporal-query this q))
   (getYear [_] y)
   (getMonthValue [_] m)
   (getMonth [_] (Month/of m))
@@ -470,6 +538,11 @@
 
 (defhost LocalTime "java.time.LocalTime" [h mi s n]
   {:ifaces [Comparable]}
+  (toLocalTime [this] this)
+  (get [this f] (field-get :time this f))
+  (getLong [this f] (long (field-get :time this f)))
+  (isSupported [_ f] (if (instance? ChronoField f) (field-supported? :time f) (contains? #{"Nanos" "Micros" "Millis" "Seconds" "Minutes" "Hours" "HalfDays"} (str f))))
+  (query [this q] (temporal-query this q))
   (getHour [_] h)
   (getMinute [_] mi)
   (getSecond [_] s)
@@ -531,6 +604,10 @@
 
 (defhost LocalDateTime "java.time.LocalDateTime" [date time]
   {:ifaces [Comparable]}
+  (get [this f] (field-get :date-time this f))
+  (getLong [this f] (long (field-get :date-time this f)))
+  (isSupported [_ f] (if (instance? ChronoField f) (field-supported? :date-time f) (not= "Forever" (str f))))
+  (query [this q] (temporal-query this q))
   (toLocalDate [_] date)
   (toLocalTime [_] time)
   (getYear [_] (.getYear date))
@@ -621,6 +698,10 @@
 
 (defhost ZonedDateTime "java.time.ZonedDateTime" [ldt off zone]
   {:ifaces [Comparable]}
+  (get [this f] (field-get :zoned this f))
+  (getLong [this f] (long (field-get :zoned this f)))
+  (isSupported [_ f] true)
+  (query [this q] (temporal-query this q))
   (toLocalDateTime [_] ldt)
   (toLocalDate [_] (.toLocalDate ldt))
   (toLocalTime [_] (.toLocalTime ldt))
@@ -1078,3 +1159,49 @@
   "ofLocal" (fn [ldt z _pref] (zdt-of-local ldt z))
   "parse" (fn ([s] (parse-zdt (str s))) ([s f] (parse-by (str s) f :zdt)))
   "from" (fn [t] t)})
+
+;; ---------------------------------------------------------------- ProcessHandle
+;; This process, from /proc: its pid and start time (clock ticks since
+;; boot, at Linux's 100 per second, after btime).
+
+(defn- proc-stat [pid]
+  (when-let [s (try (slurp (str "/proc/" pid "/stat")) (catch Exception _ nil))]
+    ;; Fields after the command, which is in parentheses and may hold spaces.
+    (let [rest-fields (clojure.string/split (clojure.string/trim (subs s (+ 2 (clojure.string/last-index-of s ")")))) #" ")]
+      {:pid (parse-long (first (clojure.string/split s #" ")))
+       :ppid (parse-long (nth rest-fields 1))
+       :start-ticks (parse-long (nth rest-fields 19))})))
+
+(defn- boot-time []
+  (some->> (slurp "/proc/stat") (re-find #"(?m)^btime (\d+)") second parse-long))
+
+(defn- proc-file [pid f] (try (slurp (str "/proc/" pid "/" f)) (catch Exception _ nil)))
+
+(defhost ProcessHandleInfo "java.lang.ProcessHandleImpl$Info" [pid]
+  {}
+  (startInstant [_]
+    (java.util.Optional/ofNullable
+     (when-let [{:keys [start-ticks]} (proc-stat pid)]
+       (when-let [bt (boot-time)]
+         (java.time.Instant/ofEpochMilli (+ (* 1000 bt) (* 10 start-ticks)))))))
+  (command [_] (java.util.Optional/ofNullable (fastbb.impl/file-realpath* (str "/proc/" pid "/exe"))))
+  (arguments [_] (java.util.Optional/ofNullable (some-> (proc-file pid "cmdline") (clojure.string/split #"\x00") rest (->> (into-array String)))))
+  (user [_] (java.util.Optional/ofNullable (System/getProperty "user.name"))))
+
+(defhost ProcessHandleImpl "java.lang.ProcessHandleImpl" [pid]
+  {:ifaces [Comparable]}
+  (pid [_] pid)
+  (info [_] (new* ProcessHandleInfo pid))
+  (isAlive [_] (some? (proc-stat pid)))
+  (parent [_] (java.util.Optional/ofNullable (some->> (proc-stat pid) :ppid (new* ProcessHandleImpl))))
+  (compareTo [_ o] (compare pid (.pid o)))
+  (equals [_ o] (and (instance? ProcessHandleImpl o) (= pid (.pid o))))
+  (hashCode [_] (hash pid))
+  (toString [_] (str pid)))
+
+(def ProcessHandle (fastbb.host/interface* "java.lang.ProcessHandle"))
+
+(fastbb.impl/host-statics!*
+ ProcessHandle
+ {"current" (fn [] (new* ProcessHandleImpl (:pid (proc-stat "self"))))
+  "of" (fn [pid] (java.util.Optional/ofNullable (when (proc-stat pid) (new* ProcessHandleImpl pid))))})

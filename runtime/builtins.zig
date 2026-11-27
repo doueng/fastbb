@@ -1535,6 +1535,16 @@ fn recordFromMap(args: []Value) E!Value {
     return Value.fromObj(r);
 }
 
+/// (all-classes*): the built-in classes, then the host classes, for
+/// babashka.classes/all-classes.
+fn allClasses(args: []Value) E!Value {
+    try arity(args, 0, 0, "all-classes*");
+    var out = coll.empty_vector;
+    for (classes.table) |c| out = try coll.vecConj(out, Value.fromObj(c));
+    for (classes.hosts[0..classes.host_count]) |c| out = try coll.vecConj(out, Value.fromObj(c));
+    return out;
+}
+
 fn superClasses(args: []Value) E!Value {
     try arity(args, 1, 1, "class-supers*");
     // The class, its superclasses, then interfaces: protocol dispatch order.
@@ -1871,6 +1881,7 @@ pub const entries = [_]Entry{
     .{ .name = "method*", .f = methodOf, .internal = true },
     .{ .name = "field*", .f = fieldOf, .internal = true },
     .{ .name = "class-supers*", .f = superClasses, .internal = true },
+    .{ .name = "all-classes*", .f = allClasses, .internal = true },
     .{ .name = "ex-info", .f = exInfo },
     .{ .name = "ex-data", .f = exData },
     .{ .name = "ex-message", .f = exMessage },

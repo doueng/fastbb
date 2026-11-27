@@ -316,6 +316,39 @@
   (if-let [b @src] @b [])
   (connect [_ out] (vreset! src (fastbb.impl/field* out 0)) nil))
 
+;; Pushback over any InputStream: unread bytes come back first.
+(defhost PushbackInputStream "java.io.PushbackInputStream" [in back size]
+  {:super InputStream
+   :ifaces [java.io.Closeable]
+   :new (fn ([in] (new* PushbackInputStream in (volatile! ()) 1))
+          ([in n] (when-not (pos? n) (throw (IllegalArgumentException. "size <= 0")))
+                  (new* PushbackInputStream in (volatile! ()) n)))}
+  (read [_] (if-let [b (first @back)] (do (vswap! back rest) (bit-and b 0xff)) (.read in)))
+  (read [this arr] (.read this arr 0 (alength arr)))
+  (read [this arr off len]
+    (if (zero? len)
+      0
+      (loop [i 0]
+        (if (< i len)
+          (let [b (if (and (pos? i) (empty? @back) (<= (.available in) 0)) -1 (.read this))]
+            (if (neg? b)
+              (if (zero? i) -1 i)
+              (do (aset-byte arr (+ off i) (unchecked-byte b)) (recur (inc i)))))
+          i))))
+  (unread [this x]
+    (if (integer? x)
+      (do (when (>= (count @back) size) (throw (java.io.IOException. "Push back buffer is full")))
+          (vswap! back conj (unchecked-byte x)) nil)
+      (.unread this x 0 (alength x))))
+  (unread [_ arr off len]
+    (when (> (+ len (count @back)) size) (throw (java.io.IOException. "Push back buffer is full")))
+    (vswap! back #(concat (map (fn [i] (aget arr (+ off i))) (range len)) %)) nil)
+  (available [_] (+ (count @back) (.available in)))
+  (readAllBytes [_] (let [pre @back] (vreset! back ()) (byte-array (concat pre (seq (.readAllBytes in))))))
+  (skip [_ n] (let [k (min n (count @back))] (vswap! back #(drop k %)) (+ k (.skip in (- n k)))))
+  (markSupported [_] false)
+  (close [_] (.close in)))
+
 ;; ---------------------------------------------------------------- threads
 ;; fastbb runs one thread (docs/design.html): a Thread runs its body when
 ;; started, an executor when a task is submitted, so join and get find the
@@ -537,6 +570,8 @@
   (availablePermits [_] @n)
   (drainPermits [_] (let [k @n] (vreset! n 0) k)))
 
+(declare Condition)
+
 (defhost ReentrantLock "java.util.concurrent.locks.ReentrantLock" [n]
   {:new (fn ([] (new* ReentrantLock (volatile! 0))) ([_fair] (new* ReentrantLock (volatile! 0))))}
   (lock [_] (vswap! n inc) nil)
@@ -546,13 +581,38 @@
   (unlock [_] (when-not (pos? @n) (throw (IllegalStateException. "unlock of an unheld lock"))) (vswap! n dec) nil)
   (isLocked [_] (pos? @n))
   (isHeldByCurrentThread [_] (pos? @n))
-  (getHoldCount [_] @n))
+  (getHoldCount [_] @n)
+  (newCondition [_] (new* Condition (volatile! 0))))
+
+;; One thread runs everything, so a waiter cannot be woken by another: a
+;; signal given earlier lets await return at once; without one, a timed
+;; await waits its time out and an untimed one returns.
+(defhost Condition "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject" [signals]
+  {}
+  (await [_] (vreset! signals 0) nil)
+  (await [_ t unit]
+    (if (pos? @signals)
+      (do (vswap! signals dec) true)
+      (do (Thread/sleep (.toMillis unit t)) false)))
+  (awaitNanos [_ ns] (if (pos? @signals) (do (vswap! signals dec) (max 0 (dec ns))) (do (Thread/sleep (quot ns 1000000)) 0)))
+  (awaitUninterruptibly [_] (vreset! signals 0) nil)
+  (signal [_] (vswap! signals inc) nil)
+  (signalAll [_] (vswap! signals inc) nil))
+
+;; park consumes the permit unpark gave, as Java's does.
+(def ^:private permits (volatile! #{}))
+
+(defn- park! [ms]
+  (if (contains? @permits (Thread/currentThread))
+    (vswap! permits disj (Thread/currentThread))
+    (when (pos? ms) (Thread/sleep ms)))
+  nil)
 
 (defhost LockSupport "java.util.concurrent.locks.LockSupport" []
-  {:statics {"park" (fn [& _] nil)
-             "parkNanos" (fn [& args] (Thread/sleep (long (quot (last args) 1000000))))
-             "parkUntil" (fn [& _] nil)
-             "unpark" (fn [_t] nil)}})
+  {:statics {"park" (fn [& _] (park! 0))
+             "parkNanos" (fn [& args] (park! (long (quot (last args) 1000000))))
+             "parkUntil" (fn [& args] (park! (max 0 (- (long (last args)) (System/currentTimeMillis)))))
+             "unpark" (fn [t] (when t (vswap! permits conj t)) nil)}})
 
 (defhost ThreadLocal "java.lang.ThreadLocal" [v init]
   {:new (fn [] (new* ThreadLocal (volatile! ::unset) nil))

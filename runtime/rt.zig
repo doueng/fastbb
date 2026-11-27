@@ -565,6 +565,16 @@ pub fn invokeOther(f: Value, args: []Value) E!Value {
         },
         .var_ => return eval.call(try eval.deref(f.as(value.Var)), args),
         .record => {
+            // Past IFn's fixed arities (20), Clojure goes through applyTo.
+            if (args.len >= 20) if (try objMethod(f, "applyTo")) |m| {
+                var l = coll.empty_list;
+                var i = args.len;
+                while (i > 0) {
+                    i -= 1;
+                    l = try coll.cons(args[i], l);
+                }
+                return callObjMethod(m, f, &.{l});
+            };
             if (try objMethod(f, "invoke")) |m| return callObjMethod(m, f, args);
             if (!f.as(value.Record).class.record) return notFn(f);
             if (args.len == 0 or args.len > 2) return argCount(args.len, "record");
