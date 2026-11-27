@@ -1,0 +1,24 @@
+;; The benchmark workloads. Each runs on every runtime in runtimes.edn as
+;; RUNTIME [-cp CP] FILE, or as :cmd in :dir for the user's own tools, which
+;; only bb runs until stage 5. :tags say what a workload stresses.
+[{:id :hello    :file "bench/programs/hello.clj"    :tags #{:startup}}
+ {:id :libs     :file "bench/programs/libs.clj"     :tags #{:startup :builtins}}
+ {:id :sandbox  :file "bench/programs/sandbox.clj"  :tags #{:startup :eval}}
+ {:id :fib      :file "bench/programs/fib.clj"      :tags #{:calls}}
+ {:id :loop-sum :file "bench/programs/loop-sum.clj" :tags #{:loops}}
+ {:id :lazy     :file "bench/programs/lazy.clj"     :tags #{:lazy}}
+ {:id :maps     :file "bench/programs/maps.clj"     :tags #{:collections}}
+ {:id :vec      :file "bench/programs/vec.clj"      :tags #{:collections}}
+ {:id :str      :file "bench/programs/str.clj"      :tags #{:strings}}
+ {:id :regex    :file "bench/programs/regex.clj"    :tags #{:regex}}
+ {:id :edn      :file "bench/programs/edn.clj"      :tags #{:reader :printer}}
+ {:id :json     :file "bench/programs/json.clj"     :tags #{:builtins}}
+ {:id :records  :file "bench/programs/records.clj"  :tags #{:dispatch}}
+ {:id :atoms    :file "bench/programs/atoms.clj"    :tags #{:state}}
+ {:id :relay    :file "bench/programs/relay.clj"    :tags #{:regex :real}
+  :cp "/home/engstrand/guix/desktop/build/ghostty-rex/src"}
+ {:id :bbh-load :file "bench/programs/bbh-load.clj" :tags #{:reader :real}
+  :cp "/home/engstrand/guix/desktop/build/bbh/src"}
+ {:id :cljsh    :cmd ["bin/cljsh" "-c" "ls | (count)"] :dir "/home/engstrand/projects/cljsh"
+  :tags #{:real :startup} :only :bb}
+ {:id :wf-status :cmd ["wf" "status" "20261127-110007-905-change"] :tags #{:real :startup} :only :bb}]

@@ -1,0 +1,50 @@
+;; Layer (d), the person's own code: their namespaces loaded unchanged from
+;; their checkouts and called on fixed inputs. :cp is the source root.
+[{:id :real-rexg-replies,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/ghostty-rex/src",
+  :program
+  "(require '[rexg.replies :as r]) (let [l java.nio.charset.StandardCharsets/ISO_8859_1 st (r/out (r/new-state) (.getBytes \"x\\u001b[6n\\u001b]11;?\\u0007\" l) 0) [st b] (r/in st (.getBytes \"k\\u001b[3;4Rz\" l) 5)] [(:open st) (String. b l)])"}
+ {:id :real-rexg-load-model,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/ghostty-rex/src",
+  :program "(require 'rexg.model) (count (ns-publics 'rexg.model))"}
+ {:id :real-bbh-load-super-model,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.model) (sort (map str (keys (ns-publics 'bbh.super.model))))"}
+ {:id :real-bbh-id-order,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require '[bbh.super.model :as m]) (sort-by m/id-order [\"T10\" \"T9\" \"T100\"])"}
+ {:id :real-bbh-load-limits,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program "(require 'bbh.limits) (count (ns-publics 'bbh.limits))"}
+ {:id :real-bbh-load-workflow,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.workflow) (count (ns-publics 'bbh.workflow))"}
+ {:id :real-cljsh-parse,
+  :layer :real,
+  :cp "/home/engstrand/projects/cljsh/src",
+  :program
+  "(require '[cljsh.parse :as p]) (mapv p/parse [\"ls | (count)\" \"git status && echo $HOME > /tmp/x\" \"(+ 1 2)\" \"^df -k | parse df\"])"}
+ {:id :real-cljsh-tokenize,
+  :layer :real,
+  :cp "/home/engstrand/projects/cljsh/src",
+  :program
+  "(require '[cljsh.parse :as p]) (p/tokenize \"echo 'a b' \\\"c $X\\\" d*.clj 2>&1\")"}
+ {:id :real-cljsh-parinfer,
+  :layer :real,
+  :cp "/home/engstrand/projects/cljsh/src",
+  :program
+  "(require '[cljsh.parinfer :as pi]) [(pi/close \"(let [a 1\\n  (inc a\") (pi/analyze \"(a [b\")]"}
+ {:id :real-cljsh-balanced,
+  :layer :real,
+  :cp "/home/engstrand/projects/cljsh/src",
+  :program
+  "(require '[cljsh.parse :as p]) (mapv p/clj-balanced? [\"(a)\" \"(a\" \"\\\"(\\\"\" \"[{}]\"])"}]

@@ -1,0 +1,22 @@
+;; bb verify checks each model with TLC over every state. :states is the
+;; number of distinct states TLC finds; update it when you change a model's
+;; state space. generated.qnt's tests run apart, in check.sh, with one sample
+;; each, since its machine is deterministic.
+[{:file "samples.qnt" :main "samples" :states 670
+  :invariants ["envsExist" "noRecurAcrossTry"] :properties ["envsImmutable" "outGrows"]}
+ {:file "unwind.qnt" :main "small" :states 166847
+  :invariants ["bindsMatchMarkers" "catchRestoresBindings" "finallyAtMostOnce" "goneTriesRanFinally"
+               "setNeedsBinding" "emptyStackSeesRoots"]
+  :properties ["unwindingOnlyPops"]}
+ {:file "lazy.qnt" :main "unchunked" :states 14
+  :invariants ["memoOnce" "nothingPastEnd" "inOrder" "onDemand" "someStopsAtMatch"]}
+ {:file "lazy.qnt" :main "chunked" :states 13
+  :invariants ["memoOnce" "nothingPastEnd" "inOrder" "wholeChunks"]}
+ {:file "refs.qnt" :main "contention" :states 575
+  :invariants ["noLostUpdate" "validatorHolds" "watchedOnce" "fRunsEnough" "allAccounted"]}
+ {:file "refs.qnt" :main "conveyance" :states 295
+  :invariants ["futureSeesConveyed"] :properties ["deliveredOnce" "endedStays" "derefReturns"]}
+ {:file "vars.qnt" :main "small" :states 58252
+  :invariants ["mappingsLive" "ownIsHome"] :properties ["defKeepsVar" "codeFixed"]}
+ {:file "effects.qnt" :main "small" :states 195866
+  :invariants ["withinBounds" "foldersExist" "exitFlushes"] :properties ["outInOrder" "closedStaysClosed"]}]

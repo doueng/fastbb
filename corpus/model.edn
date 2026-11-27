@@ -1,0 +1,337 @@
+;; Core-subset programs from fastbb.gens.core at seed 2249, by bb model. The
+;; Quint model computes bb's answer for each (model/quint/generated.qnt).
+[{:id :model-000,
+  :layer :model,
+  :program
+  "(inc (* (if (and true false) (let [a 6] a) (if false 1 8)) (+ (if (when false true) -3 0) (let [y 4] y))))"}
+ {:id :model-001,
+  :layer :model,
+  :program "(ex-message (ex-info \"m\" {}))"}
+ {:id :model-002,
+  :layer :model,
+  :program
+  "(if (not false) (if (< (if (when true true) 4 0) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 4))) (+ (- 6 16) (if true 15 9)) (let [x (* 3 1)] (if (when true true) x 0))) (let [w -3] (do (println nil) (+ 11 14))))"}
+ {:id :model-003,
+  :layer :model,
+  :program
+  "(try (if (or (= (let [z 0] 5) (* 15 10)) (= ((fn [x v] 8) 9 17) (loop [i 0 acc 13] (if (< i 3) (recur (inc i) (+ acc 1)) acc)))) (throw (ex-info \"boom\" {})) (if (when (not (< -4 -4)) true) (let [v (loop [i 0 acc 16] (if (< i 2) (recur (inc i) (+ acc 2)) acc))] (try 9 (catch Exception e 6))) 0)) (catch Exception e (if (when (not (< 20 10)) true) (do (println \"hello\" \"abc\") (inc -3)) 0)) (finally (println :finally)))"}
+ {:id :model-004,
+  :layer :model,
+  :program
+  "(do (println (+ (inc 3) (- -5 -5))) (throw (ex-info \"top\" {})))"}
+ {:id :model-005,
+  :layer :model,
+  :program
+  "((fn [w z] (inc (try z (catch Exception e (try (if true (throw (ex-info \"boom\" {})) 0) (catch Exception e 12))) (finally (println :finally))))) (* (inc (- 5 15)) (if false (loop [i 0 acc 20] (if (< i 2) (recur (inc i) (+ acc (* i i))) acc)) (loop [i 0 acc -2] (if (< i 6) (recur (inc i) (+ acc (* i i))) acc)))) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 5)))"}
+ {:id :model-006,
+  :layer :model,
+  :program "(if (when false true) 13 0)"}
+ {:id :model-007,
+  :layer :model,
+  :program
+  "(if (when (or (or (< 2 13) (not false)) (and (and false false) (and false true))) true) (if (= (inc 0) 18) (if (not false) (if true 14 2) (if (when true true) -5 0)) (let [y 18] (loop [i 0 acc 1] (if (< i 2) (recur (inc i) (+ acc (* i i))) acc)))) 0)"}
+ {:id :model-008,
+  :layer :model,
+  :program
+  "(try (if (not true) (throw (ex-info \"boom\" {})) (loop [i 0 acc (let [w (if false 0 7)] (let [c -5] 19))] (if (< i 4) (recur (inc i) (+ acc 2)) acc))) (catch Exception e 9))"}
+ {:id :model-009,
+  :layer :model,
+  :program
+  "(if (and (not (< -5 13)) true) (* ((fn [u c] (let [z 7] 6)) -2 (do (println nil \"zed\") -5)) (- 10 (try (if true (throw (ex-info \"boom\" {})) 14) (catch Exception e 11) (finally (println :finally))))) (+ (if (= 2 8) (inc 3) (if false 5 3)) (- (if false 18 13) 16)))"}
+ {:id :model-010, :layer :model, :program ":k"}
+ {:id :model-011, :layer :model, :program "7"}
+ {:id :model-012,
+  :layer :model,
+  :program
+  "((fn [v c] (if (not false) (inc 4) (let [d 0] v))) (try (if (when true true) -1 0) (catch Exception e (loop [i 0 acc 20] (if (< i 4) (recur (inc i) (+ acc 1)) acc))) (finally (println :finally))) (if (< 5 17) 13 (+ 3 -1)))"}
+ {:id :model-013, :layer :model, :program "9"}
+ {:id :model-014, :layer :model, :program "true"}
+ {:id :model-015,
+  :layer :model,
+  :program
+  "(let [a (let [u (* 8 (if (when true true) 7 0))] ((fn [z c] (if (when false true) 19 0)) (let [x 5] x) 15))] (try (if (and (and true false) (not false)) (throw (ex-info \"boom\" {})) (+ (* a 7) (try 12 (catch Exception e 9)))) (catch Exception e (try (if true a a) (catch Exception e a) (finally (println :finally)))) (finally (println :finally))))"}
+ {:id :model-016,
+  :layer :model,
+  :program
+  "(do (println (- (- 20 5) (try (if false (throw (ex-info \"boom\" {})) -3) (catch Exception e 9) (finally (println :finally))))) (throw (ex-info \"top\" {})))"}
+ {:id :model-017,
+  :layer :model,
+  :program
+  "(let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 5))"}
+ {:id :model-018, :layer :model, :program "15"}
+ {:id :model-019,
+  :layer :model,
+  :program
+  "(+ (* ((fn [w x] (if (when false true) -2 0)) (- -1 18) 18) 13) (if (and (= 1 1) (not true)) 10 (+ (let [d 19] d) 11)))"}
+ {:id :model-020,
+  :layer :model,
+  :program "(do (println \"zed\" \"abc\") 8)"}
+ {:id :model-021,
+  :layer :model,
+  :program
+  "(if (not true) (- (- (let [v 9] 3) (loop [i 0 acc -1] (if (< i 1) (recur (inc i) (+ acc 2)) acc))) (let [b (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 6))] (let [y b] b))) (if (not (< 17 19)) (inc (loop [i 0 acc 14] (if (< i 4) (recur (inc i) (+ acc 1)) acc))) (+ (* 17 0) ((fn [a y] a) -3 0))))"}
+ {:id :model-022,
+  :layer :model,
+  :program
+  "(do (println (if (= 6 6) 13 (if false 0 17))) (throw (ex-info \"top\" {})))"}
+ {:id :model-023, :layer :model, :program "\"q\""}
+ {:id :model-024,
+  :layer :model,
+  :program
+  "(if (when (or (= (do (println :k \"zed\" (ex-message (ex-info \"m\" {}))) 0) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 0))) (or (not true) (not false))) true) (if (or (or false false) (and true false)) (+ (if (when true true) -1 0) (let [v -5] v)) (+ (let [a 3] a) 11)) 0)"}
+ {:id :model-025,
+  :layer :model,
+  :program
+  "((fn [u c] 9) (try ((fn [w u] (try (if true (throw (ex-info \"boom\" {})) -1) (catch Exception e 17))) 12 (if false -1 -5)) (catch Exception e (inc -2))) (if (when (and (< 13 4) (and true true)) true) (* (if true 14 10) (+ -3 4)) 0))"}
+ {:id :model-026,
+  :layer :model,
+  :program
+  "(+ 14 (- (try (let [y 6] y) (catch Exception e (try 5 (catch Exception e 4))) (finally (println :finally))) 9))"}
+ {:id :model-027, :layer :model, :program "18"}
+ {:id :model-028,
+  :layer :model,
+  :program
+  "(if true (let [d 1] (let [b (if (when false true) d 0)] (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 1)))) (if (when (= 7 11) true) (if (when (< -1 -3) true) (inc 17) 0) 0))"}
+ {:id :model-029,
+  :layer :model,
+  :program
+  "((fn [y u] y) (* (if (< 3 16) (+ 20 14) (if false 13 -5)) (loop [i 0 acc (- 8 3)] (if (< i 5) (recur (inc i) (+ acc 2)) acc))) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 0)))"}
+ {:id :model-030,
+  :layer :model,
+  :program
+  "(try (if (and true false) (throw (ex-info \"boom\" {})) (- ((fn [z w] (loop [i 0 acc z] (if (< i 2) (recur (inc i) (+ acc (* i i))) acc))) 6 (inc 11)) 13)) (catch Exception e (loop [i 0 acc 12] (if (< i 4) (recur (inc i) (+ acc (* i i))) acc))))"}
+ {:id :model-031,
+  :layer :model,
+  :program
+  "(do (println (try (* 13 -3) (catch Exception e (* 17 7)))) (throw (ex-info \"top\" {})))"}
+ {:id :model-032,
+  :layer :model,
+  :program
+  "(if (and (not (= -3 2)) false) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 5)) 6)"}
+ {:id :model-033, :layer :model, :program "8"}
+ {:id :model-034,
+  :layer :model,
+  :program
+  "(let [b (let [u 11] (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 2)))] 6)"}
+ {:id :model-035,
+  :layer :model,
+  :program
+  "(do (println (< 15 8)) (do (println (+ 8 12)) (do (println :k) (if (when false true) 15 0))))"}
+ {:id :model-036,
+  :layer :model,
+  :program
+  "(loop [i 0 acc (if (when (or (and false false) (and true true)) true) (if (when (< 9 6) true) (if false 1 8) 0) 0)] (if (< i 3) (recur (inc i) (+ acc 1)) acc))"}
+ {:id :model-037,
+  :layer :model,
+  :program
+  "(loop [i 0 acc (+ (let [d (do (println \"q\") -2)] (let [x d] 0)) (inc ((fn [u c] -4) -4 2)))] (if (< i 4) (recur (inc i) (+ acc 2)) acc))"}
+ {:id :model-038, :layer :model, :program ":done"}
+ {:id :model-039,
+  :layer :model,
+  :program
+  "(try (if true (throw (ex-info \"boom\" {})) (if false (do (println false \"hello\" (or true false)) (let [w -2] 1)) -3)) (catch Exception e (if (when (= (- 5 17) 13) true) (- (let [c -4] 5) 8) 0)))"}
+ {:id :model-040,
+  :layer :model,
+  :program "(do (println 7) (throw (ex-info \"top\" {})))"}
+ {:id :model-041, :layer :model, :program "14"}
+ {:id :model-042,
+  :layer :model,
+  :program "(if (when true true) (- (inc (inc 17)) 8) 0)"}
+ {:id :model-043,
+  :layer :model,
+  :program
+  "(= (try (if (and true true) (throw (ex-info \"boom\" {})) 8) (catch Exception e (let [x 11] 10)) (finally (println :finally))) (- 13 -5))"}
+ {:id :model-044,
+  :layer :model,
+  :program
+  "(let [b (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 3))] -4)"}
+ {:id :model-045, :layer :model, :program "\"abc\""}
+ {:id :model-046,
+  :layer :model,
+  :program
+  "(+ (let [z (try (inc 4) (catch Exception e (do (println false nil \"hello\") 3)) (finally (println :finally)))] (loop [i 0 acc (- -3 0)] (if (< i 6) (recur (inc i) (+ acc i)) acc))) (try (if (not (< 16 11)) (throw (ex-info \"boom\" {})) 9) (catch Exception e ((fn [d b] (if (when true true) b 0)) 1 (if true 17 18)))))"}
+ {:id :model-047,
+  :layer :model,
+  :program
+  "(+ (if (< (try 20 (catch Exception e 4) (finally (println :finally))) 20) (try (if (or true true) (throw (ex-info \"boom\" {})) (- 4 13)) (catch Exception e (* 16 11)) (finally (println :finally))) ((fn [y u] (- 4 -4)) (inc -5) 11)) (if (or (< 12 9) (= 13 -2)) (if true (if true 18 8) (do (println -2 \"q\") -2)) ((fn [d v] (do (println (ex-message (ex-info \"m\" {})) true) 13)) 5 (if (when false true) 18 0))))"}
+ {:id :model-048, :layer :model, :program "17"}
+ {:id :model-049,
+  :layer :model,
+  :program
+  "(try (do (println (ex-message (ex-info \"m\" {})) 19) (let [c (if true 20 18)] 10)) (catch Exception e (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 2))) (finally (println :finally)))"}
+ {:id :model-050, :layer :model, :program "-2"}
+ {:id :model-051,
+  :layer :model,
+  :program
+  "((fn [d b] (loop [i 0 acc 12] (if (< i 3) (recur (inc i) (+ acc 2)) acc))) (let [x (inc (loop [i 0 acc -3] (if (< i 1) (recur (inc i) (+ acc 1)) acc)))] 19) (if (and (or true false) (= -5 8)) (if (= -3 16) (- 18 11) (loop [i 0 acc 1] (if (< i 6) (recur (inc i) (+ acc (* i i))) acc))) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 0))))"}
+ {:id :model-052,
+  :layer :model,
+  :program
+  "(loop [i 0 acc (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 0))] (if (< i 1) (recur (inc i) (+ acc i)) acc))"}
+ {:id :model-053,
+  :layer :model,
+  :program
+  "(if (= 7 (if (= 16 12) 2 -4)) ((fn [a d] (do (println (= a 12)) (+ 2 a))) ((fn [x b] (try (if true (throw (ex-info \"boom\" {})) b) (catch Exception e x) (finally (println :finally)))) -2 5) (if true (* -5 13) (loop [i 0 acc 7] (if (< i 0) (recur (inc i) (+ acc (* i i))) acc)))) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 5)))"}
+ {:id :model-054,
+  :layer :model,
+  :program
+  "(if (< (try (if (< 19 9) (throw (ex-info \"boom\" {})) (* 12 9)) (catch Exception e ((fn [z y] z) 13 2))) (if (< 20 7) (if true 10 20) (if false 4 4))) (+ (try (if (= 1 18) (throw (ex-info \"boom\" {})) (inc 13)) (catch Exception e 6) (finally (println :finally))) (inc (inc 20))) (let [u (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 6))] (let [x (if (when true true) 15 0)] (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 4)))))"}
+ {:id :model-055,
+  :layer :model,
+  :program
+  "(loop [i 0 acc (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 5))] (if (< i 6) (recur (inc i) (+ acc 2)) acc))"}
+ {:id :model-056,
+  :layer :model,
+  :program
+  "(do (println ((fn [a x] (if (when false true) a 0)) (if true -1 8) (- -5 14))) (throw (ex-info \"top\" {})))"}
+ {:id :model-057,
+  :layer :model,
+  :program
+  "(if (and (= ((fn [w v] -3) -2 2) (if (when true true) 14 0)) (and (and true true) (or false true))) 10 12)"}
+ {:id :model-058, :layer :model, :program "\"zed\""}
+ {:id :model-059,
+  :layer :model,
+  :program
+  "(if (= (* (if false 0 7) -2) (inc (let [a -2] a))) ((fn [w v] 11) (loop [i 0 acc (try 8 (catch Exception e 8))] (if (< i 5) (recur (inc i) (+ acc (* i i))) acc)) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 1))) (try ((fn [y d] ((fn [w z] d) 17 d)) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 3)) (loop [i 0 acc 2] (if (< i 3) (recur (inc i) (+ acc 2)) acc))) (catch Exception e (if (= 10 11) 9 ((fn [x z] z) 11 15))) (finally (println :finally))))"}
+ {:id :model-060,
+  :layer :model,
+  :program
+  "(let [a (loop [i 0 acc (if (when false true) 15 0)] (if (< i 3) (recur (inc i) (+ acc i)) acc))] (loop [i 0 acc -2] (if (< i 5) (recur (inc i) (+ acc (* i i))) acc)))"}
+ {:id :model-061, :layer :model, :program "-3"}
+ {:id :model-062, :layer :model, :program "nil"}
+ {:id :model-063, :layer :model, :program "\"hello\""}
+ {:id :model-064,
+  :layer :model,
+  :program "(do (println (inc (- 4 5))) (throw (ex-info \"top\" {})))"}
+ {:id :model-065,
+  :layer :model,
+  :program
+  "(+ (let [b (if false -3 ((fn [b u] -1) 16 6))] (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 6))) (inc (try (if true (throw (ex-info \"boom\" {})) (let [v 9] 2)) (catch Exception e 8) (finally (println :finally)))))"}
+ {:id :model-066,
+  :layer :model,
+  :program
+  "(- (let [y (let [c (+ 0 6)] -3)] (inc (if true y y))) (if (when (or (or false false) (= 19 7)) true) 7 0))"}
+ {:id :model-067,
+  :layer :model,
+  :program
+  "(let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 1))"}
+ {:id :model-068,
+  :layer :model,
+  :program
+  "(* (try (if false -5 20) (catch Exception e 0)) (if (when (and false true) true) 6 0))"}
+ {:id :model-069,
+  :layer :model,
+  :program
+  "(if (when (= (inc 14) (let [d (let [z 14] z)] (try (if false (throw (ex-info \"boom\" {})) d) (catch Exception e 18)))) true) (do (println \"hello\" (and true true)) 10) 0)"}
+ {:id :model-070,
+  :layer :model,
+  :program
+  "(do (println (loop [i 0 acc (if (when false true) 19 0)] (if (< i 4) (recur (inc i) (+ acc 2)) acc))) (throw (ex-info \"top\" {})))"}
+ {:id :model-071,
+  :layer :model,
+  :program
+  "(do (println ((fn [z a] a) (+ 16 2) (if true 14 8))) (throw (ex-info \"top\" {})))"}
+ {:id :model-072,
+  :layer :model,
+  :program
+  "(if (when (= (if (and true true) (try (if false (throw (ex-info \"boom\" {})) 6) (catch Exception e -2)) 13) (loop [i 0 acc (inc 20)] (if (< i 3) (recur (inc i) (+ acc (* i i))) acc))) true) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 3)) 0)"}
+ {:id :model-073,
+  :layer :model,
+  :program
+  "(inc (+ ((fn [w d] ((fn [b v] 2) 10 w)) (* 3 -4) (inc 1)) 16))"}
+ {:id :model-074,
+  :layer :model,
+  :program
+  "(do (println (+ ((fn [d u] 15) 10 3) (if false 16 3))) (throw (ex-info \"top\" {})))"}
+ {:id :model-075,
+  :layer :model,
+  :program
+  "(do (println (do (println (- -3 8) true :done) (do (println 0) 13))) (throw (ex-info \"top\" {})))"}
+ {:id :model-076,
+  :layer :model,
+  :program
+  "(if (and (or true (and true false)) false) (loop [i 0 acc (* ((fn [v u] u) 12 18) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 4)))] (if (< i 2) (recur (inc i) (+ acc 2)) acc)) (inc (if (< 19 -3) (let [x 10] x) (if true 11 -2))))"}
+ {:id :model-077,
+  :layer :model,
+  :program
+  "(let [z (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 1))] (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 4)))"}
+ {:id :model-078,
+  :layer :model,
+  :program
+  "(inc (try -4 (catch Exception e (+ (if false 1 14) (* -4 5))) (finally (println :finally))))"}
+ {:id :model-079,
+  :layer :model,
+  :program
+  "((fn [d v] (loop [i 0 acc 6] (if (< i 2) (recur (inc i) (+ acc 1)) acc))) (if (when (< -2 (if false -1 -4)) true) (inc 1) 0) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 6)))"}
+ {:id :model-080,
+  :layer :model,
+  :program
+  "(loop [i 0 acc 3] (if (< i 6) (recur (inc i) (+ acc i)) acc))"}
+ {:id :model-081,
+  :layer :model,
+  :program
+  "(- (if (and true (or false true)) 20 (+ (- -4 8) 20)) ((fn [d v] (* (loop [i 0 acc 10] (if (< i 5) (recur (inc i) (+ acc (* i i))) acc)) 2)) 19 -5))"}
+ {:id :model-082, :layer :model, :program "10"}
+ {:id :model-083, :layer :model, :program "(or true true)"}
+ {:id :model-084,
+  :layer :model,
+  :program
+  "(inc ((fn [z c] (if true (if true c z) (- -1 7))) (let [u (loop [i 0 acc -2] (if (< i 3) (recur (inc i) (+ acc 2)) acc))] (if true u u)) -1))"}
+ {:id :model-085,
+  :layer :model,
+  :program
+  "((fn [c y] (- (+ (let [v c] y) ((fn [z w] 4) 15 15)) (let [u ((fn [v u] 13) 3 y)] (- c 5)))) (do (println (and true true)) 9) (if (= (if false 16 18) (let [b 13] 10)) -4 (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 5))))"}
+ {:id :model-086,
+  :layer :model,
+  :program
+  "(do (println (do (println \"zed\" nil) (try 7 (catch Exception e 13)))) (throw (ex-info \"top\" {})))"}
+ {:id :model-087, :layer :model, :program "-1"}
+ {:id :model-088,
+  :layer :model,
+  :program
+  "(try (if (< (+ 12 ((fn [d y] -4) 16 -4)) (inc -1)) (throw (ex-info \"boom\" {})) (let [b (if (when (or true true) true) ((fn [y z] 13) 2 11) 0)] 2)) (catch Exception e (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 4))) (finally (println :finally)))"}
+ {:id :model-089,
+  :layer :model,
+  :program "(do (println (+ -3 -1)) (throw (ex-info \"top\" {})))"}
+ {:id :model-090,
+  :layer :model,
+  :program
+  "(if (or (= (inc 15) (do (println nil) 12)) (= (let [b 2] b) (let [a 5] 16))) ((fn [x c] (let [y ((fn [a w] w) c c)] (do (println x \"q\") 0))) (try (if false (throw (ex-info \"boom\" {})) (let [a -4] a)) (catch Exception e (inc 9)) (finally (println :finally))) (+ 7 (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 6)))) ((fn [c b] (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 0))) (if (and true true) 3 (- 14 -5)) 19))"}
+ {:id :model-091,
+  :layer :model,
+  :program
+  "(* (if (< (if true -2 12) 11) (if true (if false -1 -5) 4) (do (println (+ 12 17) \"abc\" true) (inc 3))) (try (do (println \"hello\" 9) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 0))) (catch Exception e (if (when (= -2 1) true) (do (println true 7 \"zed\") 2) 0))))"}
+ {:id :model-092,
+  :layer :model,
+  :program
+  "(loop [i 0 acc (+ (+ 20 (if false 20 15)) -5)] (if (< i 3) (recur (inc i) (+ acc (* i i))) acc))"}
+ {:id :model-093, :layer :model, :program "false"}
+ {:id :model-094,
+  :layer :model,
+  :program
+  "(if (< (+ (if (when true true) 20 0) (loop [i 0 acc 8] (if (< i 4) (recur (inc i) (+ acc 2)) acc))) (if (when false true) (do (println \"hello\") 8) 0)) (inc (if (or true true) (let [b 14] 7) (- 5 16))) (do (println (< 3 16) 15) (do (println nil (ex-message (ex-info \"m\" {})) \"q\") (if (when true true) -2 0))))"}
+ {:id :model-095, :layer :model, :program "-4"}
+ {:id :model-096,
+  :layer :model,
+  :program
+  "(if (or (= (+ 15 6) 1) (= (do (println 16) 19) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 2)))) ((fn [z u] (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 3))) 12 (let [c 9] ((fn [a w] a) c c))) (if (when (or (= -4 12) (= 5 4)) true) (* ((fn [z u] 20) 6 3) (let [a 17] 0)) 0))"}
+ {:id :model-097,
+  :layer :model,
+  :program
+  "(+ (- 11 (try (if (not false) (throw (ex-info \"boom\" {})) (- -3 15)) (catch Exception e (let [u 0] 0)))) (+ (let [w (* 10 16)] (if (when false true) w 0)) (if (or true true) 5 11)))"}
+ {:id :model-098,
+  :layer :model,
+  :program
+  "(- (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 5)) (if (when (or false true) true) 12 0))"}
+ {:id :model-099,
+  :layer :model,
+  :program
+  "(if (< (if (not true) 7 ((fn [b v] -4) 3 20)) (+ (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 5)) (loop [i 0 acc 2] (if (< i 5) (recur (inc i) (+ acc 1)) acc)))) (if (when false true) (- (if true -5 17) (- 4 -3)) 0) (loop [i 0 acc (let [d (+ 4 4)] (let [c -1] 18))] (if (< i 0) (recur (inc i) (+ acc 1)) acc)))"}
+ {:id :model-100,
+  :layer :model,
+  :program
+  "(let [b (let [u (inc -5)] (try (if (or true true) (throw (ex-info \"boom\" {})) (if (when true true) 14 0)) (catch Exception e (inc 2))))] 15)"}
+ {:id :model-101,
+  :layer :model,
+  :program
+  "(+ (if (not (< -4 -2)) (loop [i 0 acc (* 3 7)] (if (< i 0) (recur (inc i) (+ acc i)) acc)) (try (if (when true true) 6 0) (catch Exception e (try (if false (throw (ex-info \"boom\" {})) 18) (catch Exception e 2) (finally (println :finally)))) (finally (println :finally)))) (if (= (loop [i 0 acc 17] (if (< i 5) (recur (inc i) (+ acc (* i i))) acc)) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 4))) (if (when (< 7 -1) true) (if false 3 3) 0) (let [f (fn fact [n] (if (< n 1) 1 (* n (fact (- n 1)))))] (f 3))))"}]

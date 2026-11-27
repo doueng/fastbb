@@ -1,0 +1,814 @@
+;; Built-in calls from fastbb.gens.builtins at seed 249, by bb gen. Regenerate, do not edit.
+[{:id :gen-0000, :layer :builtins, :program "(set [-15 15])"}
+ {:id :gen-0001, :layer :builtins, :program "(max 1.5 0 -0.25)"}
+ {:id :gen-0002, :layer :builtins, :program "(inc 11)"}
+ {:id :gen-0003, :layer :builtins, :program "(inc 3)"}
+ {:id :gen-0004, :layer :builtins, :program "(assoc [-17] 10 9)"}
+ {:id :gen-0005, :layer :builtins, :program "(abs 1/3)"}
+ {:id :gen-0006, :layer :builtins, :program "(subs \"hello world\" 3)"}
+ {:id :gen-0007,
+  :layer :builtins,
+  :program "(prn-str [\\a -1 's :k/x])"}
+ {:id :gen-0008,
+  :layer :builtins,
+  :program "(keyword? \"Hello, World\")"}
+ {:id :gen-0009, :layer :builtins, :program "(namespace :c)"}
+ {:id :gen-0010, :layer :builtins, :program "(seq? '(-8 13 -7 11))"}
+ {:id :gen-0011,
+  :layer :builtins,
+  :program "(->> #{} (sort) (into []))"}
+ {:id :gen-0012, :layer :builtins, :program "(flatten nil)"}
+ {:id :gen-0013,
+  :layer :builtins,
+  :program "(get-in {:a {:b [1 2 3]}} [:a :b 1])"}
+ {:id :gen-0014, :layer :builtins, :program "(inc 2.0)"}
+ {:id :gen-0015, :layer :builtins, :program "(cons :a {})"}
+ {:id :gen-0016, :layer :builtins, :program "(rem 17 -3)"}
+ {:id :gen-0017, :layer :builtins, :program "(zipmap [-1 6 10] [10])"}
+ {:id :gen-0018, :layer :builtins, :program "(get \"x.y.z\" 4)"}
+ {:id :gen-0019,
+  :layer :builtins,
+  :program
+  "(->> [0 16] (distinct) (distinct) (distinct) (distinct) (into []))"}
+ {:id :gen-0020,
+  :layer :builtins,
+  :program
+  "(->> (range 11) (drop 12) (distinct) (map (constantly 1)) (sort) (into []))"}
+ {:id :gen-0021, :layer :builtins, :program "(some even? [])"}
+ {:id :gen-0022, :layer :builtins, :program "(rem -20 2)"}
+ {:id :gen-0023,
+  :layer :builtins,
+  :program "(clojure.string/blank? nil)"}
+ {:id :gen-0024, :layer :builtins, :program "(count \"12-34\")"}
+ {:id :gen-0025,
+  :layer :builtins,
+  :program "(clojure.string/lower-case \"12-34\")"}
+ {:id :gen-0026,
+  :layer :builtins,
+  :program "(map vector (range 3) #{14 -1})"}
+ {:id :gen-0027, :layer :builtins, :program "(rest (range 5))"}
+ {:id :gen-0028, :layer :builtins, :program "(inc -6)"}
+ {:id :gen-0029, :layer :builtins, :program "(juxt first count)"}
+ {:id :gen-0030,
+  :layer :builtins,
+  :program "(drop 3 [-19 13 -9 -10 -8 2])"}
+ {:id :gen-0031, :layer :builtins, :program "(compare -10 -0.25)"}
+ {:id :gen-0032, :layer :builtins, :program "(not \"\")"}
+ {:id :gen-0033,
+  :layer :builtins,
+  :program "(format \"%s-%s\" -11 18)"}
+ {:id :gen-0034,
+  :layer :builtins,
+  :program "(not-any? integer? (range 1))"}
+ {:id :gen-0035,
+  :layer :builtins,
+  :program "(nth [-3 18 -17 5 14 -19] 8 20)"}
+ {:id :gen-0036, :layer :builtins, :program "(last #{19 0})"}
+ {:id :gen-0037,
+  :layer :builtins,
+  :program "(clojure.string/trim \"12-34\")"}
+ {:id :gen-0038, :layer :builtins, :program "(take 2 [16 -7 8 -13])"}
+ {:id :gen-0039,
+  :layer :builtins,
+  :program "(->> #{-6 7 -8 11} (map -) (take 0) (distinct) (into []))"}
+ {:id :gen-0040, :layer :builtins, :program "(name \"\")"}
+ {:id :gen-0041,
+  :layer :builtins,
+  :program "(->> [-1 18 12] (drop 5) (into []))"}
+ {:id :gen-0042,
+  :layer :builtins,
+  :program "(take-while some? '(-12 -8 2 -11 7 2))"}
+ {:id :gen-0043,
+  :layer :builtins,
+  :program "(->> #{-7} (map str) (map inc) (into []))"}
+ {:id :gen-0044,
+  :layer :builtins,
+  :program
+  "(->> '(-12 8 6) (map identity) (drop 12) (drop 5) (drop 11) (into []))"}
+ {:id :gen-0045,
+  :layer :builtins,
+  :program "(zipmap [20] [0 -14 11 1 14 7])"}
+ {:id :gen-0046,
+  :layer :builtins,
+  :program "(re-seq #\"\\w+\" \"Hello, World\")"}
+ {:id :gen-0047,
+  :layer :builtins,
+  :program "(->> (range 0) (take 1) (into []))"}
+ {:id :gen-0048,
+  :layer :builtins,
+  :program "(->> '(3) (take 4) (map #(* % 3)) (map dec) (into []))"}
+ {:id :gen-0049,
+  :layer :builtins,
+  :program "(clojure.string/join \", \" [])"}
+ {:id :gen-0050, :layer :builtins, :program "(interpose \"ab c\" [])"}
+ {:id :gen-0051,
+  :layer :builtins,
+  :program "(clojure.string/upper-case \"line1\\nline2\")"}
+ {:id :gen-0052, :layer :builtins, :program "(rest ())"}
+ {:id :gen-0053, :layer :builtins, :program "(take-while zero? #{17})"}
+ {:id :gen-0054, :layer :builtins, :program "(filter nil? #{-20 16})"}
+ {:id :gen-0055,
+  :layer :builtins,
+  :program
+  "(->> [13 13 17 -20 7 7 15] (take 9) (sort) (take 6) (filter integer?) (into []))"}
+ {:id :gen-0056,
+  :layer :builtins,
+  :program "(clojure.string/trimr \"a\")"}
+ {:id :gen-0057,
+  :layer :builtins,
+  :program
+  "(->> (range 12) (distinct) (distinct) (filter #(> % 3)) (into []))"}
+ {:id :gen-0058,
+  :layer :builtins,
+  :program "(clojure.string/index-of \"ÅÄÖ\" \"x.y.z\")"}
+ {:id :gen-0059, :layer :builtins, :program "(keys {:zz \"12-34\"})"}
+ {:id :gen-0060, :layer :builtins, :program "(every? zero? (range 3))"}
+ {:id :gen-0061, :layer :builtins, :program "(symbol \"\")"}
+ {:id :gen-0062, :layer :builtins, :program "(min 1.5 -6)"}
+ {:id :gen-0063,
+  :layer :builtins,
+  :program "(partition 2 [-8 -20 -18 -13 -12])"}
+ {:id :gen-0064,
+  :layer :builtins,
+  :program
+  "(->> '(-12 11) (take 9) (filter even?) (distinct) (into []))"}
+ {:id :gen-0065,
+  :layer :builtins,
+  :program "(dedupe #{-18 -20 0 -14 18})"}
+ {:id :gen-0066, :layer :builtins, :program "(every? odd? (range 10))"}
+ {:id :gen-0067, :layer :builtins, :program "(partition-all 1 #{})"}
+ {:id :gen-0068,
+  :layer :builtins,
+  :program "(clojure.string/index-of \" x \" \"Hello, World\")"}
+ {:id :gen-0069, :layer :builtins, :program "(format \"%x\" -7 18)"}
+ {:id :gen-0070, :layer :builtins, :program "(first [4 :c 's 12])"}
+ {:id :gen-0071, :layer :builtins, :program "(quot -4 2)"}
+ {:id :gen-0072,
+  :layer :builtins,
+  :program "(clojure.string/starts-with? \"\" \"x.y.z\")"}
+ {:id :gen-0073,
+  :layer :builtins,
+  :program "(butlast [-13 2 15 18 -11 17])"}
+ {:id :gen-0074,
+  :layer :builtins,
+  :program "(re-matches #\"a.*\" \"a,b,,c\")"}
+ {:id :gen-0075, :layer :builtins, :program "(seq? [-17 -12])"}
+ {:id :gen-0076, :layer :builtins, :program "(<= 15 0)"}
+ {:id :gen-0077,
+  :layer :builtins,
+  :program "(map str (range 9) '(-10 -10 -5 4 -7))"}
+ {:id :gen-0078, :layer :builtins, :program "(namespace :b)"}
+ {:id :gen-0079, :layer :builtins, :program "(empty? [-12 1 -18 19])"}
+ {:id :gen-0080, :layer :builtins, :program "(remove nil? '(9))"}
+ {:id :gen-0081,
+  :layer :builtins,
+  :program "(clojure.string/index-of \"Hello, World\" \"12-34\")"}
+ {:id :gen-0082,
+  :layer :builtins,
+  :program "(->> #{-20 -2 20 14 -16} (take 5) (into []))"}
+ {:id :gen-0083, :layer :builtins, :program "(hash-map :a :k/x :b 7)"}
+ {:id :gen-0084, :layer :builtins, :program "(mod 2 1)"}
+ {:id :gen-0085,
+  :layer :builtins,
+  :program "(->> [4 -7 16 -3 -19 4] (distinct) (take 11) (into []))"}
+ {:id :gen-0086, :layer :builtins, :program "(list :k/x :zz)"}
+ {:id :gen-0087, :layer :builtins, :program "(take 10 #{11})"}
+ {:id :gen-0088,
+  :layer :builtins,
+  :program
+  "(->> (range 12) (map #(quot % 2)) (sort) (take 8) (filter #(> % 3)) (into []))"}
+ {:id :gen-0089,
+  :layer :builtins,
+  :program "(->> [-19 4 -19] (sort) (drop 2) (take 1) (into []))"}
+ {:id :gen-0090,
+  :layer :builtins,
+  :program "(vector? [19 \"a,b,,c\" \"x.y.z\" \"line1\\nline2\" 's])"}
+ {:id :gen-0091,
+  :layer :builtins,
+  :program "(max-key count \"ab\" \"c\")"}
+ {:id :gen-0092,
+  :layer :builtins,
+  :program "(->> #{18 -17 -13 12} (sort) (map dec) (into []))"}
+ {:id :gen-0093, :layer :builtins, :program "(string? 11)"}
+ {:id :gen-0094,
+  :layer :builtins,
+  :program
+  "(->> #{6 -18 10 -12 -14 0} (distinct) (sort) (take 3) (sort) (into []))"}
+ {:id :gen-0095,
+  :layer :builtins,
+  :program "(interleave (range 8) (range 7))"}
+ {:id :gen-0096,
+  :layer :builtins,
+  :program "(mapcat #(vector % %) [1 2 3])"}
+ {:id :gen-0097,
+  :layer :builtins,
+  :program "(drop-while odd? '(6 -11 15 -15))"}
+ {:id :gen-0098, :layer :builtins, :program "(parse-long \"42\")"}
+ {:id :gen-0099,
+  :layer :builtins,
+  :program "(->> [11 -5 6 4 14 -8] (take 0) (into []))"}
+ {:id :gen-0100, :layer :builtins, :program "(parse-double \"NaN\")"}
+ {:id :gen-0101,
+  :layer :builtins,
+  :program "(->> [-10 -16 18 10] (map #(* % 3)) (into []))"}
+ {:id :gen-0102, :layer :builtins, :program "(hash-map :c 1 :k/x :b)"}
+ {:id :gen-0103, :layer :builtins, :program "(abs -9)"}
+ {:id :gen-0104, :layer :builtins, :program "(= -19 -11)"}
+ {:id :gen-0105,
+  :layer :builtins,
+  :program
+  "(->> '(16 0 -6) (distinct) (distinct) (distinct) (into []))"}
+ {:id :gen-0106,
+  :layer :builtins,
+  :program
+  "(->> [-10 10 17 -17 14 12] (take 9) (distinct) (filter integer?) (filter integer?) (into []))"}
+ {:id :gen-0107, :layer :builtins, :program "(map? nil)"}
+ {:id :gen-0108,
+  :layer :builtins,
+  :program "(clojure.string/trim \"a,b,,c\")"}
+ {:id :gen-0109, :layer :builtins, :program "(min 16 0)"}
+ {:id :gen-0110,
+  :layer :builtins,
+  :program "(partition-all 1 [1 6 -16 5 16])"}
+ {:id :gen-0111,
+  :layer :builtins,
+  :program "(->> #{-9 -6 4 1 0 -17} (map -) (into []))"}
+ {:id :gen-0112,
+  :layer :builtins,
+  :program "(clojure.string/escape \"\" {\\a \"A\"})"}
+ {:id :gen-0113,
+  :layer :builtins,
+  :program
+  "(->> '(-19 -1 11 -8 10) (filter some?) (drop 9) (filter some?) (into []))"}
+ {:id :gen-0114,
+  :layer :builtins,
+  :program "(->> (range 5) (drop 7) (distinct) (into []))"}
+ {:id :gen-0115,
+  :layer :builtins,
+  :program "(subs \"hello world\" 2 5)"}
+ {:id :gen-0116, :layer :builtins, :program "(pr-str \"a\" 4)"}
+ {:id :gen-0117,
+  :layer :builtins,
+  :program "(clojure.string/capitalize \" x \")"}
+ {:id :gen-0118,
+  :layer :builtins,
+  :program "(concat [-14 -8 8 -12 -14 12] '() #{-15})"}
+ {:id :gen-0119,
+  :layer :builtins,
+  :program "(reverse [18 -20 -16 -10 -12 0 -16])"}
+ {:id :gen-0120,
+  :layer :builtins,
+  :program "(clojure.string/upper-case \"x.y.z\")"}
+ {:id :gen-0121,
+  :layer :builtins,
+  :program "(clojure.string/includes? \" x \" \"a\")"}
+ {:id :gen-0122, :layer :builtins, :program "(namespace :k/x)"}
+ {:id :gen-0123,
+  :layer :builtins,
+  :program "(->> '(12) (filter neg?) (map (constantly 1)) (into []))"}
+ {:id :gen-0124,
+  :layer :builtins,
+  :program "(sort-by - [-17 9 11 19 -12 -15 -20])"}
+ {:id :gen-0125, :layer :builtins, :program "(dec 0)"}
+ {:id :gen-0126,
+  :layer :builtins,
+  :program "(->> (range 10) (sort) (into []))"}
+ {:id :gen-0127,
+  :layer :builtins,
+  :program "(partition-all 3 '(-19 20 1 3 -5 12))"}
+ {:id :gen-0128, :layer :builtins, :program "(abs -2)"}
+ {:id :gen-0129, :layer :builtins, :program "(inc -3)"}
+ {:id :gen-0130,
+  :layer :builtins,
+  :program "(set [\\a \"x.y.z\" \" x \" \"ab c\" \"ÅÄÖ\"])"}
+ {:id :gen-0131,
+  :layer :builtins,
+  :program
+  "(->> '(8 18 9 -17 12 -7) (filter integer?) (filter #(> % 3)) (take 6) (take 11) (into []))"}
+ {:id :gen-0132, :layer :builtins, :program "(keyword \"a\" \" x \")"}
+ {:id :gen-0133, :layer :builtins, :program "(rem 16 2)"}
+ {:id :gen-0134,
+  :layer :builtins,
+  :program "(->> [4 -9] (map str) (take 0) (sort) (into []))"}
+ {:id :gen-0135,
+  :layer :builtins,
+  :program "(prn-str [\"12-34\" nil \"ÅÄÖ\" \"x.y.z\" :k/x])"}
+ {:id :gen-0136,
+  :layer :builtins,
+  :program "(clojure.string/blank? \"a,b,,c\")"}
+ {:id :gen-0137, :layer :builtins, :program "(range 10)"}
+ {:id :gen-0138,
+  :layer :builtins,
+  :program "(->> '() (map str) (take 0) (take 8) (take 8) (into []))"}
+ {:id :gen-0139, :layer :builtins, :program "(count [-17 -18])"}
+ {:id :gen-0140, :layer :builtins, :program "(prn-str {:b :a})"}
+ {:id :gen-0141, :layer :builtins, :program "(take-last 3 '(-2 12 1))"}
+ {:id :gen-0142, :layer :builtins, :program "(dec 20)"}
+ {:id :gen-0143,
+  :layer :builtins,
+  :program "(->> '(0 5 8 -17 -19) (sort) (into []))"}
+ {:id :gen-0144,
+  :layer :builtins,
+  :program "(sort [\"b\" \"a\" \"C\"])"}
+ {:id :gen-0145, :layer :builtins, :program "(rem 18 -3)"}
+ {:id :gen-0146,
+  :layer :builtins,
+  :program "(take-while nil? '(-2 5))"}
+ {:id :gen-0147, :layer :builtins, :program "(seq? nil)"}
+ {:id :gen-0148,
+  :layer :builtins,
+  :program "(assoc [9 19 0 -14 4 0 -11] 1 15)"}
+ {:id :gen-0149, :layer :builtins, :program "(inc 1/3)"}
+ {:id :gen-0150,
+  :layer :builtins,
+  :program "(clojure.string/capitalize \"\")"}
+ {:id :gen-0151, :layer :builtins, :program "(compare 1/3 18)"}
+ {:id :gen-0152,
+  :layer :builtins,
+  :program "(keys {:a \"ÅÄÖ\" :k/x -2 :zz :c})"}
+ {:id :gen-0153, :layer :builtins, :program "(list -2 false)"}
+ {:id :gen-0154,
+  :layer :builtins,
+  :program "(seq? {:a true :b 's :c -11})"}
+ {:id :gen-0155, :layer :builtins, :program "(dedupe [15])"}
+ {:id :gen-0156,
+  :layer :builtins,
+  :program "(re-matches #\"a.*\" \"ab c\")"}
+ {:id :gen-0157,
+  :layer :builtins,
+  :program "(->> (range 5) (drop 0) (into []))"}
+ {:id :gen-0158,
+  :layer :builtins,
+  :program "(partition-all 2 #{1 -16 -10 3 -18 18})"}
+ {:id :gen-0159, :layer :builtins, :program "(not nil)"}
+ {:id :gen-0160, :layer :builtins, :program "(hash-set -5 -17 9)"}
+ {:id :gen-0161,
+  :layer :builtins,
+  :program "(keyword? \"line1\\nline2\")"}
+ {:id :gen-0162,
+  :layer :builtins,
+  :program "(->> (range 7) (map -) (into []))"}
+ {:id :gen-0163, :layer :builtins, :program "(some? \"Hello, World\")"}
+ {:id :gen-0164, :layer :builtins, :program "(reduce * 7 [0])"}
+ {:id :gen-0165,
+  :layer :builtins,
+  :program
+  "(merge {:a :a :b \" x \" :c :c :k/x \"ÅÄÖ\" :zz :b} {:b -2 :c :a :k/x true})"}
+ {:id :gen-0166,
+  :layer :builtins,
+  :program "(identity #{16 4 -5 -13 -16})"}
+ {:id :gen-0167,
+  :layer :builtins,
+  :program
+  "(->> #{7} (take 9) (filter pos?) (distinct) (filter pos?) (into []))"}
+ {:id :gen-0168, :layer :builtins, :program "(not-any? even? [6])"}
+ {:id :gen-0169,
+  :layer :builtins,
+  :program "(not-empty {:a 5 :zz :a})"}
+ {:id :gen-0170,
+  :layer :builtins,
+  :program "(interleave (range 8) '(9 -7 10 -18 -3 18))"}
+ {:id :gen-0171, :layer :builtins, :program "(abs 15)"}
+ {:id :gen-0172,
+  :layer :builtins,
+  :program "(pr-str [5 \\a \"ab c\" \"ab c\" -6 false])"}
+ {:id :gen-0173,
+  :layer :builtins,
+  :program "(->> '(-4 10 15 -15) (distinct) (map #(* % 3)) (into []))"}
+ {:id :gen-0174,
+  :layer :builtins,
+  :program "(into [15 -19 20 18 3 -5 3] [])"}
+ {:id :gen-0175, :layer :builtins, :program "(= -14 2.0)"}
+ {:id :gen-0176,
+  :layer :builtins,
+  :program "(vector? [:zz false 0 -6])"}
+ {:id :gen-0177,
+  :layer :builtins,
+  :program
+  "(->> [-4] (distinct) (drop 11) (take 2) (drop 0) (into []))"}
+ {:id :gen-0178, :layer :builtins, :program "(name :a)"}
+ {:id :gen-0179, :layer :builtins, :program "(coll? 's)"}
+ {:id :gen-0180, :layer :builtins, :program "(range 18 -6 3)"}
+ {:id :gen-0181,
+  :layer :builtins,
+  :program "(rest {:a :zz :c \\a :zz :a})"}
+ {:id :gen-0182, :layer :builtins, :program "(vec [])"}
+ {:id :gen-0183,
+  :layer :builtins,
+  :program "(keys {:a :b :c -16 :zz false})"}
+ {:id :gen-0184, :layer :builtins, :program "(nil? 's)"}
+ {:id :gen-0185,
+  :layer :builtins,
+  :program "(filter nil? [-8 9 -20 6])"}
+ {:id :gen-0186, :layer :builtins, :program "(seq? #{-4 -15})"}
+ {:id :gen-0187, :layer :builtins, :program "(rest '(18 -6 13 -11))"}
+ {:id :gen-0188, :layer :builtins, :program "(repeat 1 \"\")"}
+ {:id :gen-0189,
+  :layer :builtins,
+  :program "(mapcat #(range %) [1 2 3])"}
+ {:id :gen-0190,
+  :layer :builtins,
+  :program
+  "(->> #{-20 1 -14 -13 -6 8} (sort) (distinct) (take 8) (filter #(> % 3)) (into []))"}
+ {:id :gen-0191,
+  :layer :builtins,
+  :program "(format \"%-4s|\" -3 -19)"}
+ {:id :gen-0192,
+  :layer :builtins,
+  :program "(keep #(when (even? %) %) (range 5))"}
+ {:id :gen-0193,
+  :layer :builtins,
+  :program "(clojure.string/trim \"\")"}
+ {:id :gen-0194,
+  :layer :builtins,
+  :program "(not-empty [10 -12 -9 -3 -9])"}
+ {:id :gen-0195, :layer :builtins, :program "(butlast #{-1 -20 -7})"}
+ {:id :gen-0196, :layer :builtins, :program "(vec \"a\")"}
+ {:id :gen-0197, :layer :builtins, :program "(some neg? (range 11))"}
+ {:id :gen-0198, :layer :builtins, :program "(+ 15 18 0)"}
+ {:id :gen-0199, :layer :builtins, :program "(some nil? [12 1 -8])"}
+ {:id :gen-0200, :layer :builtins, :program "(sort-by str (range 12))"}
+ {:id :gen-0201,
+  :layer :builtins,
+  :program "(->> [] (map dec) (distinct) (into []))"}
+ {:id :gen-0202, :layer :builtins, :program "(* 4 4)"}
+ {:id :gen-0203, :layer :builtins, :program "(boolean nil)"}
+ {:id :gen-0204, :layer :builtins, :program "(compare 100N 1.5)"}
+ {:id :gen-0205,
+  :layer :builtins,
+  :program "(zipmap [19 -3 -7] [0 -5])"}
+ {:id :gen-0206, :layer :builtins, :program "(subs \"hello world\" 0)"}
+ {:id :gen-0207,
+  :layer :builtins,
+  :program "(clojure.string/starts-with? \" x \" \"line1\\nline2\")"}
+ {:id :gen-0208,
+  :layer :builtins,
+  :program "(->> '() (distinct) (drop 5) (take 5) (sort) (into []))"}
+ {:id :gen-0209,
+  :layer :builtins,
+  :program "(clojure.string/replace \"a,b,,c\" \"a\" \"X\")"}
+ {:id :gen-0210,
+  :layer :builtins,
+  :program "(apply list [-7 13 12 5])"}
+ {:id :gen-0211,
+  :layer :builtins,
+  :program "(->> '(10 5 -11 12 12) (take 9) (into []))"}
+ {:id :gen-0212, :layer :builtins, :program "(/ -11 2.0)"}
+ {:id :gen-0213,
+  :layer :builtins,
+  :program "(flatten [1 [2 [3 [4]] 5] '(6)])"}
+ {:id :gen-0214, :layer :builtins, :program "(set [-6 1])"}
+ {:id :gen-0215, :layer :builtins, :program "(zipmap [-7] [17])"}
+ {:id :gen-0216, :layer :builtins, :program "(take 10 (range 5))"}
+ {:id :gen-0217, :layer :builtins, :program "(parse-double \"1.5\")"}
+ {:id :gen-0218, :layer :builtins, :program "(coll? \"a\")"}
+ {:id :gen-0219, :layer :builtins, :program "(name :k/x)"}
+ {:id :gen-0220,
+  :layer :builtins,
+  :program "(->> #{-6 -9 5} (distinct) (take 10) (into []))"}
+ {:id :gen-0221,
+  :layer :builtins,
+  :program "(merge {} {:a 's :k/x false :zz true})"}
+ {:id :gen-0222, :layer :builtins, :program "(format \"%-4s|\" 18 18)"}
+ {:id :gen-0223, :layer :builtins, :program "(symbol \" x \")"}
+ {:id :gen-0224, :layer :builtins, :program "(partition 3 '())"}
+ {:id :gen-0225,
+  :layer :builtins,
+  :program "(clojure.string/capitalize \"line1\\nline2\")"}
+ {:id :gen-0226, :layer :builtins, :program "(next {})"}
+ {:id :gen-0227, :layer :builtins, :program "(get [] 2)"}
+ {:id :gen-0228,
+  :layer :builtins,
+  :program "(second #{-17 12 10 -13 -3})"}
+ {:id :gen-0229,
+  :layer :builtins,
+  :program "(clojure.string/reverse \"\")"}
+ {:id :gen-0230, :layer :builtins, :program "(zipmap [16] [15])"}
+ {:id :gen-0231,
+  :layer :builtins,
+  :program "(->> '(6) (map #(* % 3)) (sort) (sort) (into []))"}
+ {:id :gen-0232, :layer :builtins, :program "(mod -7 2)"}
+ {:id :gen-0233,
+  :layer :builtins,
+  :program
+  "(clojure.string/starts-with? \"line1\\nline2\" \"Hello, World\")"}
+ {:id :gen-0234, :layer :builtins, :program "(hash-set -2 -8 7)"}
+ {:id :gen-0235,
+  :layer :builtins,
+  :program "(->> '(-9) (distinct) (into []))"}
+ {:id :gen-0236, :layer :builtins, :program "(identity {})"}
+ {:id :gen-0237,
+  :layer :builtins,
+  :program "(clojure.string/split \"ab c\" #\"-\")"}
+ {:id :gen-0238, :layer :builtins, :program "(count nil)"}
+ {:id :gen-0239,
+  :layer :builtins,
+  :program "(->> '() (distinct) (filter zero?) (into []))"}
+ {:id :gen-0240, :layer :builtins, :program "(nth [6 2 -7] 9)"}
+ {:id :gen-0241,
+  :layer :builtins,
+  :program "(some zero? #{-1 16 19 -13 11})"}
+ {:id :gen-0242,
+  :layer :builtins,
+  :program "(->> (range 8) (take 9) (into []))"}
+ {:id :gen-0243, :layer :builtins, :program "(distinct (range 8))"}
+ {:id :gen-0244,
+  :layer :builtins,
+  :program "(clojure.string/reverse \"Hello, World\")"}
+ {:id :gen-0245,
+  :layer :builtins,
+  :program "(clojure.string/replace \" x \" #\"(\\w)(\\w)\" \"$2$1\")"}
+ {:id :gen-0246, :layer :builtins, :program "(- -0.25 2.0)"}
+ {:id :gen-0247,
+  :layer :builtins,
+  :program "(take-while integer? '())"}
+ {:id :gen-0248,
+  :layer :builtins,
+  :program "(clojure.string/reverse \"12-34\")"}
+ {:id :gen-0249, :layer :builtins, :program "(distinct #{-4 -17 15})"}
+ {:id :gen-0250, :layer :builtins, :program "(nil? \"ab c\")"}
+ {:id :gen-0251, :layer :builtins, :program "(set [11 -17 3 -9 2 1])"}
+ {:id :gen-0252,
+  :layer :builtins,
+  :program
+  "(->> '(4 -11 -13) (map #(quot % 2)) (map str) (map #(quot % 2)) (drop 1) (into []))"}
+ {:id :gen-0253,
+  :layer :builtins,
+  :program "(clojure.string/escape \"line1\\nline2\" {\\a \"A\"})"}
+ {:id :gen-0254, :layer :builtins, :program "(keyword \"x.y.z\")"}
+ {:id :gen-0255,
+  :layer :builtins,
+  :program "(set [\"\" true :zz \" x \" true 3])"}
+ {:id :gen-0256, :layer :builtins, :program "(hash-map :c :zz :c -19)"}
+ {:id :gen-0257,
+  :layer :builtins,
+  :program "(->> (range 9) (filter #(> % 3)) (into []))"}
+ {:id :gen-0258, :layer :builtins, :program "(into '(-12 17 -12) {})"}
+ {:id :gen-0259,
+  :layer :builtins,
+  :program
+  "(->> [9 -2 7 0 -3 -18 -13] (drop 4) (filter neg?) (into []))"}
+ {:id :gen-0260,
+  :layer :builtins,
+  :program
+  "(->> #{-4 20 -2 7 -3 -17} (map str) (filter neg?) (filter odd?) (distinct) (into []))"}
+ {:id :gen-0261,
+  :layer :builtins,
+  :program
+  "(->> '(5 6 18) (take 8) (sort) (distinct) (take 2) (into []))"}
+ {:id :gen-0262, :layer :builtins, :program "(rest {})"}
+ {:id :gen-0263, :layer :builtins, :program "(some? 13)"}
+ {:id :gen-0264,
+  :layer :builtins,
+  :program
+  "(->> #{-12 11 1 -19} (sort) (drop 6) (distinct) (into []))"}
+ {:id :gen-0265,
+  :layer :builtins,
+  :program "(->> [1 -11 -14 -11] (map inc) (into []))"}
+ {:id :gen-0266, :layer :builtins, :program "(zipmap [] [-13 13 -1])"}
+ {:id :gen-0267,
+  :layer :builtins,
+  :program
+  "(clojure.string/replace \"a,b,,c\" #\"(\\w)(\\w)\" \"$2$1\")"}
+ {:id :gen-0268,
+  :layer :builtins,
+  :program "(rest [:a 10 \"x.y.z\" \"ab c\" \"\" false])"}
+ {:id :gen-0269,
+  :layer :builtins,
+  :program "(vector? #{-3 -20 15 17})"}
+ {:id :gen-0270, :layer :builtins, :program "(mod 9 7)"}
+ {:id :gen-0271,
+  :layer :builtins,
+  :program "(update {:a \"ÅÄÖ\" :zz -5} :a vector)"}
+ {:id :gen-0272, :layer :builtins, :program "(inc -15)"}
+ {:id :gen-0273,
+  :layer :builtins,
+  :program "(not-any? some? #{-13 10})"}
+ {:id :gen-0274,
+  :layer :builtins,
+  :program
+  "(->> '(-13 -14 -16 15) (drop 2) (drop 7) (sort) (into []))"}
+ {:id :gen-0275, :layer :builtins, :program "(symbol \"a,b,,c\")"}
+ {:id :gen-0276,
+  :layer :builtins,
+  :program "(->> '(13 -18) (map dec) (drop 6) (into []))"}
+ {:id :gen-0277,
+  :layer :builtins,
+  :program "(->> (range 11) (take 0) (into []))"}
+ {:id :gen-0278, :layer :builtins, :program "(interpose :c #{-18})"}
+ {:id :gen-0279,
+  :layer :builtins,
+  :program "(clojure.string/split \"a,b,,c\" #\",\")"}
+ {:id :gen-0280,
+  :layer :builtins,
+  :program "(coll? \"line1\\nline2\")"}
+ {:id :gen-0281,
+  :layer :builtins,
+  :program "(sort-by even? #{7 -1 15 -18 13})"}
+ {:id :gen-0282,
+  :layer :builtins,
+  :program "(clojure.string/split-lines \" x \")"}
+ {:id :gen-0283, :layer :builtins, :program "(last ['s 20])"}
+ {:id :gen-0284,
+  :layer :builtins,
+  :program "(->> [20 7] (map identity) (sort) (drop 11) (into []))"}
+ {:id :gen-0285, :layer :builtins, :program "(parse-long \" 3\")"}
+ {:id :gen-0286, :layer :builtins, :program "(+ 1.5 1.5)"}
+ {:id :gen-0287,
+  :layer :builtins,
+  :program "(sort [2 -7 -5 2 -16 4 0])"}
+ {:id :gen-0288, :layer :builtins, :program "(= -13 's)"}
+ {:id :gen-0289, :layer :builtins, :program "(partition 2 '())"}
+ {:id :gen-0290,
+  :layer :builtins,
+  :program "(select-keys {:a true :b :c :zz :a} [:a :b])"}
+ {:id :gen-0291, :layer :builtins, :program "(max 1/3 -15 -7)"}
+ {:id :gen-0292,
+  :layer :builtins,
+  :program "(->> #{-2 -14 3} (map inc) (take 1) (sort) (into []))"}
+ {:id :gen-0293,
+  :layer :builtins,
+  :program "(->> '(-19 7) (sort) (drop 11) (into []))"}
+ {:id :gen-0294,
+  :layer :builtins,
+  :program "(vals {:a \"ÅÄÖ\" :b 's :c \"\" :zz \"a\"})"}
+ {:id :gen-0295,
+  :layer :builtins,
+  :program "(->> (range 9) (map str) (drop 12) (into []))"}
+ {:id :gen-0296, :layer :builtins, :program "(map str '(-8))"}
+ {:id :gen-0297,
+  :layer :builtins,
+  :program "(->> '() (distinct) (distinct) (distinct) (into []))"}
+ {:id :gen-0298,
+  :layer :builtins,
+  :program "(map? [false :k/x -20 false -12 's])"}
+ {:id :gen-0299,
+  :layer :builtins,
+  :program "(concat [-8 15 -16 19 13 0 -3] [5 9])"}
+ {:id :gen-0300, :layer :builtins, :program "(* -9 1.5)"}
+ {:id :gen-0301,
+  :layer :builtins,
+  :program "(->> [-17 3] (drop 0) (sort) (drop 2) (into []))"}
+ {:id :gen-0302, :layer :builtins, :program "(parse-long \"\")"}
+ {:id :gen-0303,
+  :layer :builtins,
+  :program "(drop-while integer? (range 4))"}
+ {:id :gen-0304, :layer :builtins, :program "(frequencies \"\")"}
+ {:id :gen-0305,
+  :layer :builtins,
+  :program "(drop-while integer? [12 -13 -9])"}
+ {:id :gen-0306,
+  :layer :builtins,
+  :program
+  "(->> #{-8 -2 14} (take 2) (filter odd?) (map #(* % 3)) (take 1) (into []))"}
+ {:id :gen-0307, :layer :builtins, :program "(string? :a)"}
+ {:id :gen-0308,
+  :layer :builtins,
+  :program "(clojure.string/join \", \" [:b -10 :a -19])"}
+ {:id :gen-0309,
+  :layer :builtins,
+  :program "(flatten #{3 -8 -20 -6 -17})"}
+ {:id :gen-0310, :layer :builtins, :program "(max 2.0 -0.25)"}
+ {:id :gen-0311, :layer :builtins, :program "(min -19 0)"}
+ {:id :gen-0312, :layer :builtins, :program "(vals {:k/x 14})"}
+ {:id :gen-0313,
+  :layer :builtins,
+  :program "(conj [-9 -13 -11 -11 11] -12 -9)"}
+ {:id :gen-0314,
+  :layer :builtins,
+  :program "(partition-all 3 (range 5))"}
+ {:id :gen-0315,
+  :layer :builtins,
+  :program "(clojure.string/capitalize \"ab c\")"}
+ {:id :gen-0316,
+  :layer :builtins,
+  :program "(clojure.string/includes? \"a,b,,c\" \"a,b,,c\")"}
+ {:id :gen-0317,
+  :layer :builtins,
+  :program "(clojure.string/reverse \"a\")"}
+ {:id :gen-0318, :layer :builtins, :program "(contains? {:zz -7} :zz)"}
+ {:id :gen-0319,
+  :layer :builtins,
+  :program "(interpose false #{18 -18 -7 -17 -20 -1})"}
+ {:id :gen-0320, :layer :builtins, :program "(parse-long \"x\")"}
+ {:id :gen-0321,
+  :layer :builtins,
+  :program "(clojure.string/index-of \"12-34\" \"x.y.z\")"}
+ {:id :gen-0322,
+  :layer :builtins,
+  :program "(clojure.string/triml \"line1\\nline2\")"}
+ {:id :gen-0323, :layer :builtins, :program "(dissoc {} :k/x :b)"}
+ {:id :gen-0324,
+  :layer :builtins,
+  :program "(clojure.string/join \", \" [\"ÅÄÖ\" :c \"a\" \\a -16])"}
+ {:id :gen-0325,
+  :layer :builtins,
+  :program "(assoc {:a false :b false :c \\a} :c -6)"}
+ {:id :gen-0326, :layer :builtins, :program "(range 2 -3)"}
+ {:id :gen-0327, :layer :builtins, :program "(min 16 -10)"}
+ {:id :gen-0328, :layer :builtins, :program "(some neg? #{})"}
+ {:id :gen-0329,
+  :layer :builtins,
+  :program "(clojure.string/join \", \" [\"x.y.z\" true \"ÅÄÖ\"])"}
+ {:id :gen-0330,
+  :layer :builtins,
+  :program
+  "(->> [1 -7 3] (sort) (filter some?) (drop 6) (drop 1) (into []))"}
+ {:id :gen-0331,
+  :layer :builtins,
+  :program
+  "(->> [9 16 -14 -3 6 8 1] (distinct) (sort) (filter nil?) (into []))"}
+ {:id :gen-0332,
+  :layer :builtins,
+  :program "(->> #{12 -4 0} (take 3) (into []))"}
+ {:id :gen-0333, :layer :builtins, :program "(max -19 15)"}
+ {:id :gen-0334, :layer :builtins, :program "(seq? #{0 9})"}
+ {:id :gen-0335,
+  :layer :builtins,
+  :program "(partition 3 '(18 17 -8 -16 1 -11))"}
+ {:id :gen-0336,
+  :layer :builtins,
+  :program "(clojure.string/split \" x \" #\"\")"}
+ {:id :gen-0337,
+  :layer :builtins,
+  :program "(clojure.string/upper-case \" x \")"}
+ {:id :gen-0338, :layer :builtins, :program "(dissoc {:c true} :b)"}
+ {:id :gen-0339, :layer :builtins, :program "(count \"ÅÄÖ\")"}
+ {:id :gen-0340,
+  :layer :builtins,
+  :program "(->> (range 9) (distinct) (distinct) (take 2) (into []))"}
+ {:id :gen-0341,
+  :layer :builtins,
+  :program "(vector? #{12 -19 -14 -7 15})"}
+ {:id :gen-0342, :layer :builtins, :program "(seq '(-1 -13))"}
+ {:id :gen-0343,
+  :layer :builtins,
+  :program
+  "(update {:a \"ÅÄÖ\" :b nil :c \"a,b,,c\" :k/x true} :c str)"}
+ {:id :gen-0344,
+  :layer :builtins,
+  :program "(->> (range 2) (distinct) (drop 1) (into []))"}
+ {:id :gen-0345, :layer :builtins, :program "(identity [])"}
+ {:id :gen-0346, :layer :builtins, :program "(nth [9 9 9 -5] 4)"}
+ {:id :gen-0347, :layer :builtins, :program "(boolean :a)"}
+ {:id :gen-0348, :layer :builtins, :program "(min -5 -20)"}
+ {:id :gen-0349,
+  :layer :builtins,
+  :program "(reduce list -20 #{17 -5})"}
+ {:id :gen-0350,
+  :layer :builtins,
+  :program "(not-any? #(> % 3) [15 2 -15 2 -8])"}
+ {:id :gen-0351,
+  :layer :builtins,
+  :program "(some nil? '(-15 18 -6 -7))"}
+ {:id :gen-0352,
+  :layer :builtins,
+  :program "(rest [true \"ÅÄÖ\" nil 11 3 :b])"}
+ {:id :gen-0353, :layer :builtins, :program "(last (range 5))"}
+ {:id :gen-0354, :layer :builtins, :program "(prn-str [-14 16])"}
+ {:id :gen-0355,
+  :layer :builtins,
+  :program "(->> (range 5) (map #(* % 3)) (into []))"}
+ {:id :gen-0356, :layer :builtins, :program "(empty [:a])"}
+ {:id :gen-0357, :layer :builtins, :program "(compare :a :b)"}
+ {:id :gen-0358,
+  :layer :builtins,
+  :program "(clojure.string/index-of \"line1\\nline2\" \" x \")"}
+ {:id :gen-0359, :layer :builtins, :program "(/ 2.0 -4)"}
+ {:id :gen-0360, :layer :builtins, :program "(hash-set -4 20 9)"}
+ {:id :gen-0361, :layer :builtins, :program "(repeat 8 \"a,b,,c\")"}
+ {:id :gen-0362,
+  :layer :builtins,
+  :program "(re-matches #\"(\\d+)-(\\d+)\" \"a,b,,c\")"}
+ {:id :gen-0363,
+  :layer :builtins,
+  :program "(interleave #{-14 0 2 10 3} '(9 12))"}
+ {:id :gen-0364,
+  :layer :builtins,
+  :program "(re-find #\"^a\" \"12-34\")"}
+ {:id :gen-0365, :layer :builtins, :program "(distinct (range 11))"}
+ {:id :gen-0366,
+  :layer :builtins,
+  :program "(contains? {:b 7 :c true} :zz)"}
+ {:id :gen-0367, :layer :builtins, :program "(max 2.0 100N 2)"}
+ {:id :gen-0368,
+  :layer :builtins,
+  :program "(zipmap [10 8 -5 -15 6 -9] [4 5])"}
+ {:id :gen-0369,
+  :layer :builtins,
+  :program "(zipmap [-10 -10 -17 9] [9 -7 15 -7])"}
+ {:id :gen-0370,
+  :layer :builtins,
+  :program "(clojure.string/replace \"\" #\"(\\w)(\\w)\" \"$2$1\")"}
+ {:id :gen-0371,
+  :layer :builtins,
+  :program "(->> [12] (filter #(> % 3)) (into []))"}
+ {:id :gen-0372,
+  :layer :builtins,
+  :program
+  "(->> [] (map (constantly 1)) (map (constantly 1)) (into []))"}
+ {:id :gen-0373, :layer :builtins, :program "(min 2.0 100N)"}
+ {:id :gen-0374, :layer :builtins, :program "(some? -19)"}
+ {:id :gen-0375,
+  :layer :builtins,
+  :program "(filter neg? [-11 20 -3 3 -3])"}]

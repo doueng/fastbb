@@ -1,0 +1,54 @@
+;; bb's numbers on this machine, from bb bench baseline. Times in ms, memory in MB.
+{:atoms
+ {:median-ms 96.399122, :min-ms 84.069328, :peak-rss-mb 110.4375},
+ :bb-version "babashka v1.13.229",
+ :bbh-load
+ {:median-ms 41.179271, :min-ms 39.614021, :peak-rss-mb 95.140625},
+ :cljsh
+ {:median-ms 54.636909,
+  :min-ms 49.689333000000005,
+  :peak-rss-mb 99.15625},
+ :edn
+ {:median-ms 205.28495200000003,
+  :min-ms 199.32407100000003,
+  :peak-rss-mb 138.859375},
+ :fib
+ {:median-ms 31.639943000000002,
+  :min-ms 28.788019000000002,
+  :peak-rss-mb 66.9375},
+ :hello
+ {:median-ms 9.658492,
+  :min-ms 8.071784000000001,
+  :peak-rss-mb 61.890625},
+ :idle {:rss-mb 64.40625, :private-mb 19.5625},
+ :json {:median-ms 59.644858, :min-ms 54.6647, :peak-rss-mb 111.9375},
+ :lazy
+ {:median-ms 157.390154,
+  :min-ms 151.39860600000003,
+  :peak-rss-mb 144.21875},
+ :libs {:median-ms 9.783404, :min-ms 8.788347, :peak-rss-mb 62.0},
+ :loop-sum
+ {:median-ms 209.87212300000002,
+  :min-ms 202.821687,
+  :peak-rss-mb 110.4375},
+ :maps
+ {:median-ms 114.475722, :min-ms 109.785847, :peak-rss-mb 123.046875},
+ :measured-at "2026-11-27",
+ :records
+ {:median-ms 129.382696,
+  :min-ms 126.17128199999999,
+  :peak-rss-mb 113.5},
+ :regex
+ {:median-ms 51.20429300000001,
+  :min-ms 45.841104,
+  :peak-rss-mb 95.890625},
+ :relay
+ {:median-ms 374.44041300000004,
+  :min-ms 369.56350100000003,
+  :peak-rss-mb 114.59375},
+ :sandbox
+ {:median-ms 12.075718, :min-ms 10.569591, :peak-rss-mb 65.421875},
+ :str {:median-ms 67.624228, :min-ms 64.465354, :peak-rss-mb 113.625},
+ :vec {:median-ms 80.172516, :min-ms 75.901965, :peak-rss-mb 128.9375},
+ :wf-status
+ {:median-ms 70.404653, :min-ms 64.414355, :peak-rss-mb 113.640625}}

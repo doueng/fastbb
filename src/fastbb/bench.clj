@@ -1,0 +1,147 @@
+(ns fastbb.bench
+  "Benchmarks: wall time with hyperfine, peak RSS with bench/bin/peakrss, and
+  private memory of an idle process from /proc. Results are EDN maps keyed by
+  workload id. Budgets (bench/budgets.edn) are checked against them."
+  (:require [babashka.fs :as fs]
+            [babashka.process :as p]
+            [cheshire.core :as json]
+            [clojure.edn :as edn]
+            [clojure.pprint]
+            [clojure.string :as str]))
+
+(def runs-max 50)
+
+(defn read-edn [path] (edn/read-string (slurp path)))
+
+(defn runtimes [] (read-edn "bench/runtimes.edn"))
+
+(defn available?
+  [{:keys [bin]}]
+  (or (fs/exists? bin) (some? (fs/which bin))))
+
+(defn argv
+  "The command that runs WORKLOAD on RUNTIME, or nil when this runtime does
+  not run it."
+  [runtime-id runtime {:keys [file cp cmd only]}]
+  (cond
+    (and only (not= only runtime-id)) nil
+    cmd cmd
+    :else (vec (concat (:cmd runtime) (when cp ["-cp" cp]) [file]))))
+
+(defn- quote-arg [s] (str "'" (str/replace s "'" "'\\''") "'"))
+
+(defn- median [xs]
+  (assert (seq xs))
+  (let [v (vec (sort xs))] (nth v (quot (count v) 2))))
+
+(defn wall-ms
+  "Median wall time of ARGV over RUNS runs after one warmup, in ms."
+  [argv dir runs]
+  (assert (<= 1 runs runs-max))
+  (let [out (str (fs/create-temp-file {:prefix "fastbb-hf" :suffix ".json"}))
+        cmd (str/join " " (map quote-arg argv))
+        r (p/shell {:dir dir :out :string :err :string :continue true}
+                   "hyperfine" "-N" "--warmup" "1" "--runs" (str runs)
+                   "--export-json" out cmd)]
+    (assert (zero? (:exit r)) (str "hyperfine failed: " (:err r)))
+    (let [res (-> (slurp out) (json/parse-string true) :results first)
+          ;; hyperfine 2 (schema 2) lists each measurement; 1.x had :times.
+          times (or (seq (map #(get-in % [:time_wall_clock :value]) (:measurements res))) (:times res))]
+      (fs/delete out)
+      (assert (= runs (count times)))
+      {:median-ms (* 1000.0 (median times)) :min-ms (* 1000.0 (apply min times))})))
+
+(defn peak-rss-mb
+  "Median peak RSS of ARGV over three runs, in MB."
+  [argv dir]
+  (median
+   (for [_ (range 3)]
+     (let [r (apply p/shell {:dir dir :out :string :err :string :continue true}
+                    (str (fs/absolutize "bench/bin/peakrss")) argv)
+           m (edn/read-string (last (str/split-lines (:err r))))]
+       (assert (zero? (:exit m)) (str "workload failed: " argv " " (:err r)))
+       (/ (:maxrss-kb m) 1024.0)))))
+
+(defn- private-kb [pid]
+  (let [rollup (String. (java.nio.file.Files/readAllBytes (fs/path (str "/proc/" pid "/smaps_rollup"))))
+        field (fn [k] (some-> (re-find (re-pattern (str k ":\\s+(\\d+)")) rollup) second parse-long))]
+    {:rss-kb (field "Rss") :private-kb (+ (field "Private_Clean") (field "Private_Dirty"))}))
+
+(defn idle-memory
+  "RSS and private memory of RUNTIME idling in bench/programs/idle.clj, read
+  after 600 ms, in MB."
+  [runtime]
+  (let [proc (apply p/process {:out :discard :err :discard} (concat (:cmd runtime) ["bench/programs/idle.clj"]))]
+    (Thread/sleep 600)
+    (let [m (private-kb (.pid (:proc proc)))]
+      (p/destroy-tree proc)
+      {:rss-mb (/ (:rss-kb m) 1024.0) :private-mb (/ (:private-kb m) 1024.0)})))
+
+(defn measure
+  "Results for RUNTIME-ID over WORKLOADS, keyed by workload id."
+  [runtime-id workloads {:keys [runs] :or {runs 10}}]
+  (let [rt (get (runtimes) runtime-id)]
+    (assert rt (str "unknown runtime " runtime-id))
+    (assert (available? rt) (str "runtime not built: " runtime-id))
+    (into {:idle (idle-memory rt)}
+          (for [w workloads
+                :let [a (argv runtime-id rt w)]
+                :when a
+                :let [dir (or (:dir w) ".")]]
+            (do (binding [*out* *err*] (println "bench" (name runtime-id) (name (:id w))))
+                [(:id w) (merge (wall-ms a dir runs) {:peak-rss-mb (peak-rss-mb a dir)})])))))
+
+(defn- load-factor
+  "How much slower than idle the machine is now: hello on bb against the
+  baseline's hello, never below 1. Budgets for wall time scale by it."
+  [baseline]
+  (let [now (:median-ms (wall-ms ["bb" "bench/programs/hello.clj"] "." 10))]
+    (max 1.0 (/ now (get-in baseline [:hello :median-ms])))))
+
+(defn check-budgets
+  "Problems where RESULTS break BUDGETS, a map of workload id to
+  {:max-ms :max-rss-mb}; :idle takes {:max-private-mb}. Wall times scale by
+  FACTOR."
+  [results budgets factor]
+  (vec
+   (for [[id b] budgets
+         :let [r (get results id)]
+         problem [(when-not r (str (name id) ": no result"))
+                  (when (and r (:max-ms b) (> (:median-ms r) (* factor (:max-ms b))))
+                    (format "%s: %.1f ms over %.1f ms (x%.2f load)" (name id) (:median-ms r) (* factor (:max-ms b)) factor))
+                  (when (and r (:max-rss-mb b) (> (:peak-rss-mb r) (:max-rss-mb b)))
+                    (format "%s: peak RSS %.1f MB over %.1f MB" (name id) (:peak-rss-mb r) (double (:max-rss-mb b))))
+                  (when (and r (:max-private-mb b) (> (:private-mb r) (:max-private-mb b)))
+                    (format "%s: private %.1f MB over %.1f MB" (name id) (:private-mb r) (double (:max-private-mb b))))]
+         :when problem]
+     problem)))
+
+(defn -main [& args]
+  (let [[cmd & more] args
+        workloads (read-edn "bench/workloads.edn")]
+    (case cmd
+      "baseline"
+      (let [res (measure :bb workloads {:runs 15})]
+        (spit "bench/baseline-bb.edn"
+              (str ";; bb's numbers on this machine, from bb bench baseline. Times in ms, memory in MB.\n"
+                   (with-out-str (clojure.pprint/pprint (into (sorted-map) (assoc res :measured-at (str (java.time.LocalDate/now)) :bb-version (str/trim (:out (p/shell {:out :string} "bb" "--version")))))))))
+        (println "wrote bench/baseline-bb.edn"))
+
+      "check"
+      ;; Each available runtime against its budgets; a runtime not built yet is skipped.
+      (let [budgets (read-edn "bench/budgets.edn")
+            baseline (read-edn "bench/baseline-bb.edn")
+            factor (load-factor baseline)
+            problems (vec (for [[rt-id b] (:runtimes budgets)
+                                :let [rt (get (runtimes) rt-id)]
+                                :when (available? rt)
+                                :let [ids (set (keys b))
+                                      res (measure rt-id (filter #(ids (:id %)) workloads) {:runs 5})]
+                                p (check-budgets res b factor)]
+                            (str (name rt-id) " " p)))]
+        (println (format "bench: load factor %.2f" factor))
+        (doseq [p problems] (println "bench FAIL" p))
+        (when (seq problems) (System/exit 1))
+        (println "bench: budgets hold"))
+
+      (do (println "usage: bb bench baseline|check") (System/exit 2)))))

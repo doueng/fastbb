@@ -1,0 +1,86 @@
+(ns fastbb.compat
+  "Compatibility runs over the corpora. bb golden records bb's Outcome for
+  every case, twice, and marks cases whose two runs differ as
+  nondeterministic. bb diff RUNTIME runs every case on RUNTIME, compares with
+  the golden Outcomes and reports a percentage per layer, checked against
+  the stage's minimums in corpus/gates.edn."
+  (:require [babashka.fs :as fs]
+            [clojure.edn :as edn]
+            [clojure.pprint :as pp]
+            [clojure.string :as str]
+            [fastbb.diff :as diff]))
+
+(def corpora ["corpus/core.edn" "corpus/mined.edn" "corpus/generated.edn" "corpus/real.edn" "corpus/model.edn"])
+
+(def sci-core-files
+  #{"test/sci/core_test.cljc" "test/sci/destructure_test.cljc" "test/sci/vars_test.cljc"
+    "test/sci/namespaces_test.cljc" "test/sci/multimethods_test.cljc" "test/sci/protocols_test.cljc"
+    "test/sci/core_protocols_test.cljc" "test/sci/hierarchies_test.cljc" "test/sci/defrecords_and_deftype_test.cljc"
+    "test/sci/read_test.cljc" "test/sci/impl/binding_array_refactor_test.cljc" "test/sci/repl_test.cljc"})
+
+(defn- layer-of [c]
+  (or (:layer c)
+      (cond (sci-core-files (:from c)) :core
+            (str/includes? (str (:from c)) "test/sci/") :interop
+            :else :builtins)))
+
+(defn cases []
+  (vec (for [f corpora :when (fs/exists? f) c (edn/read-string (slurp f))] (assoc c :layer (layer-of c)))))
+
+(defn- strip [o] (dissoc o :ms))
+
+(defn- skip-reason
+  "Why bb's own Outcome makes a case useless as a test, or nil."
+  [c o1 o2]
+  (cond
+    (:crash o1) :bb-crashed
+    (not= (diff/normalize (pr-str (strip o1))) (diff/normalize (pr-str (strip o2)))) :nondeterministic
+    (and (:expect-src c) (not (str/starts-with? (:expect-src c) "thrown"))
+         (re-find #"Unable to resolve|Could not resolve" (str (:err-msg o1)))) :needs-suite-bindings
+    :else nil))
+
+(defn golden! []
+  (let [cs (cases) rt (diff/runtime :bb)
+        a (diff/run-all rt cs) b (diff/run-all rt cs)
+        g (into (sorted-map) (for [c cs :let [id (:id c) o (strip (get a id))]]
+                               [id (if-let [why (skip-reason c (get a id) (get b id))] (assoc o :skip why) o)]))]
+    (spit "corpus/golden.edn"
+          (str ";; bb's Outcome for every case, by bb golden. A case with :skip is not counted.\n"
+               (with-out-str (pp/pprint g))))
+    (println "golden:" (count g) "cases," (count (filter :skip (vals g))) "skipped"
+             (frequencies (keep :skip (vals g))))))
+
+(defn report
+  "Verdict counts and the compatible share per layer."
+  [cs golden outcomes]
+  (let [rows (for [c cs :let [g (get golden (:id c))] :when (and g (not (:skip g)))]
+               {:id (:id c) :layer (:layer c) :verdict (diff/verdict g (get outcomes (:id c)))})]
+    {:layers (into (sorted-map)
+                   (for [[layer rs] (group-by :layer rows)
+                         :let [n (count rs) same (count (filter #(= :same (:verdict %)) rs))]]
+                     [layer {:cases n :same same :pct (if (pos? n) (/ (Math/round (* 1000.0 (/ same n))) 10.0) 0.0)
+                             :verdicts (frequencies (map :verdict rs))}]))
+     :failing (vec (sort (map :id (remove #(= :same (:verdict %)) rows))))}))
+
+(defn diff! [runtime-id]
+  (let [cs (cases)
+        golden (edn/read-string (slurp "corpus/golden.edn"))
+        gates (edn/read-string (slurp "corpus/gates.edn"))
+        outcomes (diff/run-all (diff/runtime runtime-id) cs)
+        r (report cs golden outcomes)
+        mins (get-in gates [:min runtime-id] {})
+        below (for [[layer pct] mins :let [got (get-in r [:layers layer :pct] 0.0)] :when (< got pct)]
+                (format "%s %s: %.1f%% compatible, gate is %s%%" (name runtime-id) (name layer) got pct))]
+    (fs/create-dirs "results")
+    (spit (str "results/diff-" (name runtime-id) ".edn") (with-out-str (pp/pprint (assoc r :outcomes (into (sorted-map) (map (fn [[k v]] [k (strip v)])) outcomes)))))
+    (doseq [[layer {:keys [cases same pct]}] (:layers r)]
+      (println (format "diff %-7s %-9s %4d/%-4d %5.1f%%" (name runtime-id) (name layer) same cases pct)))
+    (doseq [b below] (println "diff FAIL" b))
+    (when (seq (:failing r)) (println "failing:" (str/join " " (map name (take 20 (:failing r))))))
+    (empty? below)))
+
+(defn -main [& [cmd rt]]
+  (case cmd
+    "golden" (golden!)
+    "diff" (when-not (diff! (keyword (or rt "bb"))) (System/exit 1))
+    (do (println "usage: bb golden | bb diff [RUNTIME]") (System/exit 2))))

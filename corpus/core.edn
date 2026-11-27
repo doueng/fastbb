@@ -1,0 +1,672 @@
+;; Layer (a), hand-written: one program per semantic point of SCI's core, chosen so
+;; the answer depends on that point (evaluation order, realisation counts, unwinding).
+;; bb's outcome is the oracle (corpus/golden.edn).
+[{:id :core-reader-literals,
+  :layer :core,
+  :tags #{:reader},
+  :program
+  "[1 -2 3.5 1/2 22N 1.5M \\a \"s\\n\" :k ::k :a/b 'sym nil true #\"r+\" ##Inf]"}
+ {:id :core-reader-colls,
+  :layer :core,
+  :tags #{:reader},
+  :program "[{:a 1} #{1} '(1 2) [] #:p{:a 1 :b 2}]"}
+ {:id :core-reader-dispatch,
+  :layer :core,
+  :tags #{:reader},
+  :program
+  "[#_ ignored 1 #?(:clj 2 :cljs 3) '#(+ % %2) '@a '^:m x (meta '^:m x)]"}
+ {:id :core-reader-syntax-quote,
+  :layer :core,
+  :tags #{:macros :reader},
+  :program "(let [x 1 xs [2 3]] `(a ~x ~@xs b/c))"}
+ {:id :core-reader-chars,
+  :layer :core,
+  :tags #{:reader},
+  :program "[\\space \\newline \\u0041 \\o101 (int \\a)]"}
+ {:id :core-reader-numbers,
+  :layer :core,
+  :tags #{:reader},
+  :program "[0x1F 017 2r1010 36rZZ 1e3 -0.0 9223372036854775807]"}
+ {:id :core-read-string,
+  :layer :core,
+  :tags #{:reader},
+  :program "(read-string \"(a #_b c)\")"}
+ {:id :core-special-if,
+  :layer :core,
+  :tags #{:specials},
+  :program
+  "[(if nil 1 2) (if false 1 2) (if 0 1 2) (if \"\" 1 2) (if [] 1)]"}
+ {:id :core-special-do,
+  :layer :core,
+  :tags #{:specials},
+  :program "(do (println 1) (println 2) 3)"}
+ {:id :core-special-let-seq,
+  :layer :core,
+  :tags #{:specials},
+  :program "(let [a 1 b (+ a 1) a (* b 10)] [a b])"}
+ {:id :core-special-quote,
+  :layer :core,
+  :tags #{:specials},
+  :program "['(+ 1 2) (quote x) (first '(quote y))]"}
+ {:id :core-special-var,
+  :layer :core,
+  :tags #{:specials :vars},
+  :program "(def x 1) [(var x) (= #'x (var user/x)) @#'x]"}
+ {:id :core-special-letfn,
+  :layer :core,
+  :tags #{:specials},
+  :program
+  "(letfn [(ev? [n] (if (zero? n) true (od? (dec n)))) (od? [n] (if (zero? n) false (ev? (dec n))))] [(ev? 10) (od? 7)])"}
+ {:id :core-special-case,
+  :layer :core,
+  :tags #{:specials},
+  :program
+  "(map #(case % 1 :one (2 3) :two-three \"s\" :str [1 2] :vec :default) [1 3 \"s\" [1 2] 9])"}
+ {:id :core-special-case-nomatch,
+  :layer :core,
+  :tags #{:specials :exceptions},
+  :program "(case 5 1 :one)"}
+ {:id :core-special-set!,
+  :layer :core,
+  :tags #{:binding :specials},
+  :program "(def ^:dynamic *d* 1) (binding [*d* 2] (set! *d* 3) *d*)"}
+ {:id :core-special-set!-unbound,
+  :layer :core,
+  :tags #{:binding :specials :exceptions},
+  :program "(def ^:dynamic *d* 1) (set! *d* 3)"}
+ {:id :core-eval-order-args,
+  :layer :core,
+  :tags #{:specials},
+  :program
+  "(let [log (atom [])] [(vector (do (swap! log conj 1) :a) (do (swap! log conj 2) :b)) @log])"}
+ {:id :core-eval-order-map-literal,
+  :layer :core,
+  :tags #{:specials},
+  :program "(let [log (atom [])] {:x (do (swap! log conj 1) 1)} @log)"}
+ {:id :core-fn-arities,
+  :layer :core,
+  :tags #{:fns},
+  :program
+  "(let [f (fn ([] 0) ([a] a) ([a & r] [a r]))] [(f) (f 1) (f 1 2 3)])"}
+ {:id :core-fn-wrong-arity,
+  :layer :core,
+  :tags #{:fns :exceptions},
+  :program "((fn [a] a))"}
+ {:id :core-fn-named-recursion,
+  :layer :core,
+  :tags #{:fns},
+  :program "((fn fact [n] (if (< n 2) 1 (* n (fact (dec n))))) 20)"}
+ {:id :core-fn-closure-capture,
+  :layer :core,
+  :tags #{:fns :closures},
+  :program "(let [fs (for [i (range 3)] (fn [] i))] (map #(%) fs))"}
+ {:id :core-fn-closure-shadow,
+  :layer :core,
+  :tags #{:closures},
+  :program "(let [x 1 f (fn [] x) x 2] [(f) x])"}
+ {:id :core-fn-anon-lit,
+  :layer :core,
+  :tags #{:fns :reader},
+  :program "(map #(+ %1 %2 (count %&)) [1 2] [3 4] [5 6])"}
+ {:id :core-fn-apply,
+  :layer :core,
+  :tags #{:fns},
+  :program
+  "[(apply + 1 2 [3 4]) (apply str (range 5)) (apply max [3 9 2])]"}
+ {:id :core-fn-comp-partial,
+  :layer :core,
+  :tags #{:fns},
+  :program
+  "[((comp inc *) 2 3) ((partial + 10) 1) ((juxt first last) [1 2 3]) ((complement odd?) 2)]"}
+ {:id :core-loop-recur,
+  :layer :core,
+  :tags #{:loop},
+  :program
+  "(loop [i 0 acc []] (if (< i 5) (recur (inc i) (conj acc (* i i))) acc))"}
+ {:id :core-fn-recur,
+  :layer :core,
+  :tags #{:fns :loop},
+  :program
+  "((fn [n acc] (if (zero? n) acc (recur (dec n) (+ acc n)))) 100000 0)"}
+ {:id :core-recur-varargs,
+  :layer :core,
+  :tags #{:fns :loop},
+  :program
+  "((fn [n & xs] (if (zero? n) xs (recur (dec n) (cons n xs)))) 3 :z)"}
+ {:id :core-recur-not-tail,
+  :layer :core,
+  :tags #{:loop :exceptions},
+  :program "(loop [i 0] (inc (recur i)))"}
+ {:id :core-destructure-vec,
+  :layer :core,
+  :tags #{:destructuring},
+  :program "(let [[a b & r :as all] [1 2 3 4]] [a b r all])"}
+ {:id :core-destructure-map,
+  :layer :core,
+  :tags #{:destructuring},
+  :program "(let [{:keys [a b] :or {b 9} :as m} {:a 1}] [a b m])"}
+ {:id :core-destructure-nested,
+  :layer :core,
+  :tags #{:destructuring},
+  :program "(let [{[x {:keys [y]}] :p} {:p [1 {:y 2}]}] [x y])"}
+ {:id :core-destructure-strs-syms,
+  :layer :core,
+  :tags #{:destructuring},
+  :program "(let [{:strs [a] :syms [b]} {\"a\" 1 'b 2}] [a b])"}
+ {:id :core-destructure-kwargs,
+  :layer :core,
+  :tags #{:destructuring},
+  :program "((fn [& {:keys [a b]}] [a b]) :a 1 :b 2)"}
+ {:id :core-destructure-ns-keys,
+  :layer :core,
+  :tags #{:destructuring},
+  :program "(let [{:keys [x/a] :x/keys [b]} {:x/a 1 :x/b 2}] [a b])"}
+ {:id :core-destructure-fn-args,
+  :layer :core,
+  :tags #{:fns :destructuring},
+  :program "(map (fn [[k v]] (str k v)) {:a 1 :b 2})"}
+ {:id :core-destructure-seq-of-nil,
+  :layer :core,
+  :tags #{:destructuring},
+  :program "(let [[a b] nil {:keys [c]} nil] [a b c])"}
+ {:id :core-vars-def-returns-var,
+  :layer :core,
+  :tags #{:vars},
+  :program "(def a 1)"}
+ {:id :core-vars-redef-identity,
+  :layer :core,
+  :tags #{:vars},
+  :program "(def a 1) (def v #'a) (def a 2) [(identical? v #'a) @v]"}
+ {:id :core-vars-defonce,
+  :layer :core,
+  :tags #{:vars},
+  :program "(defonce a 1) (defonce a 2) a"}
+ {:id :core-vars-declare-unbound,
+  :layer :core,
+  :tags #{:exceptions :vars},
+  :program "(declare z) (str z)"}
+ {:id :core-vars-meta,
+  :layer :core,
+  :tags #{:vars},
+  :program
+  "(defn ^:private f \"doc\" [x] x) (select-keys (meta #'f) [:private :doc :name :arglists])"}
+ {:id :core-vars-alter-root,
+  :layer :core,
+  :tags #{:vars},
+  :program "(def n 1) (alter-var-root #'n + 10) n"}
+ {:id :core-vars-fn-sees-redef,
+  :layer :core,
+  :tags #{:closures :vars},
+  :program "(defn g [] 1) (defn h [] (g)) (defn g [] 2) (h)"}
+ {:id :core-ns-in-ns,
+  :layer :core,
+  :tags #{:namespaces},
+  :program
+  "(ns foo.bar) (def x 1) (ns user) [foo.bar/x (str (ns-name (the-ns 'foo.bar)))]"}
+ {:id :core-ns-alias-refer,
+  :layer :core,
+  :tags #{:namespaces},
+  :program
+  "(require '[clojure.string :as s :refer [upper-case]]) [(s/lower-case \"A\") (upper-case \"b\")]"}
+ {:id :core-ns-publics,
+  :layer :core,
+  :tags #{:namespaces},
+  :program
+  "(ns a.b) (def x 1) (defn- y []) (ns user) (sort (keys (ns-publics 'a.b)))"}
+ {:id :core-ns-resolve,
+  :layer :core,
+  :tags #{:namespaces},
+  :program
+  "[(resolve 'inc) (resolve 'nope) (ns-resolve 'clojure.core 'map)]"}
+ {:id :core-ns-unmap,
+  :layer :core,
+  :tags #{:namespaces :exceptions},
+  :program "(def q 1) (ns-unmap *ns* 'q) q"}
+ {:id :core-ns-current,
+  :layer :core,
+  :tags #{:namespaces},
+  :program "[(str *ns*) (do (ns x.y) (str *ns*))]"}
+ {:id :core-macro-defmacro,
+  :layer :core,
+  :tags #{:macros},
+  :program
+  "(defmacro unless [c & body] `(if ~c nil (do ~@body))) [(unless false 1) (unless true 1)]"}
+ {:id :core-macro-expand,
+  :layer :core,
+  :tags #{:macros},
+  :program
+  "(defmacro m [x] `(+ ~x 1)) [(macroexpand-1 '(m 2)) (macroexpand '(when a b))]"}
+ {:id :core-macro-gensym,
+  :layer :core,
+  :tags #{:macros},
+  :program
+  "(defmacro twice [e] `(let [v# ~e] (+ v# v#))) (twice (do (println :once) 2))"}
+ {:id :core-macro-env,
+  :layer :core,
+  :tags #{:macros},
+  :program
+  "(defmacro locals [] (vec (keys &env))) (let [a 1 b 2] (count (locals)))"}
+ {:id :core-macro-local-shadow,
+  :layer :core,
+  :tags #{:macros},
+  :program "(let [when (fn [& xs] :fn)] (when false 1))"}
+ {:id :core-macro-threading,
+  :layer :core,
+  :tags #{:macros},
+  :program
+  "[(-> 1 inc (* 2)) (->> [1 2] (map inc)) (some-> {:a 1} :a inc) (cond-> 1 true inc false dec) (as-> 2 x (* x x))]"}
+ {:id :core-macro-cond-condp,
+  :layer :core,
+  :tags #{:macros},
+  :program
+  "[(cond false 1 :else 2) (condp = 2 1 :a 2 :b) (if-let [x nil] x :no) (when-some [x false] x)]"}
+ {:id :core-exc-try-catch,
+  :layer :core,
+  :tags #{:exceptions},
+  :program
+  "(try (throw (ex-info \"m\" {:a 1})) (catch clojure.lang.ExceptionInfo e [(ex-message e) (ex-data e)]))"}
+ {:id :core-exc-catch-order,
+  :layer :core,
+  :tags #{:exceptions},
+  :program
+  "(try (/ 1 0) (catch IllegalStateException _ :ise) (catch ArithmeticException e (ex-message e)) (catch Exception _ :ex))"}
+ {:id :core-exc-finally-order,
+  :layer :core,
+  :tags #{:exceptions},
+  :program
+  "(let [log (atom [])] (try (try (throw (ex-info \"x\" {})) (finally (swap! log conj :inner))) (catch Exception _ (swap! log conj :catch)) (finally (swap! log conj :outer))) @log)"}
+ {:id :core-exc-finally-value-discarded,
+  :layer :core,
+  :tags #{:exceptions},
+  :program "(try 1 (finally 2))"}
+ {:id :core-exc-finally-replaces,
+  :layer :core,
+  :tags #{:exceptions},
+  :program
+  "(try (try (throw (ex-info \"a\" {})) (finally (throw (ex-info \"b\" {})))) (catch Exception e (ex-message e)))"}
+ {:id :core-exc-uncaught,
+  :layer :core,
+  :tags #{:exceptions},
+  :program "(throw (ex-info \"top\" {:k 1}))"}
+ {:id :core-exc-cause,
+  :layer :core,
+  :tags #{:exceptions},
+  :program
+  "(try (throw (ex-info \"outer\" {} (ex-info \"inner\" {}))) (catch Exception e (ex-message (ex-cause e))))"}
+ {:id :core-exc-throw-non-throwable,
+  :layer :core,
+  :tags #{:exceptions},
+  :program "(throw 1)"}
+ {:id :core-exc-npe,
+  :layer :core,
+  :tags #{:exceptions},
+  :program "(.length nil)"}
+ {:id :core-exc-class-cast,
+  :layer :core,
+  :tags #{:exceptions},
+  :program "(+ 1 \"a\")"}
+ {:id :core-exc-overflow,
+  :layer :core,
+  :tags #{:numbers :exceptions},
+  :program "(+ Long/MAX_VALUE 1)"}
+ {:id :core-exc-in-lazy,
+  :layer :core,
+  :tags #{:lazy :exceptions},
+  :program
+  "(def s (map #(/ 10 %) [1 0])) (try (doall s) (catch ArithmeticException e :caught))"}
+ {:id :core-binding-basic,
+  :layer :core,
+  :tags #{:binding},
+  :program
+  "(def ^:dynamic *x* 1) (defn f [] *x*) [(f) (binding [*x* 2] (f)) (f)]"}
+ {:id :core-binding-nested,
+  :layer :core,
+  :tags #{:binding},
+  :program
+  "(def ^:dynamic *x* 0) (binding [*x* 1] (binding [*x* 2] (println *x*)) *x*)"}
+ {:id :core-binding-unwind-on-throw,
+  :layer :core,
+  :tags #{:binding :exceptions},
+  :program
+  "(def ^:dynamic *x* 0) (try (binding [*x* 1] (throw (ex-info \"e\" {}))) (catch Exception _ *x*))"}
+ {:id :core-binding-lazy-escape,
+  :layer :core,
+  :tags #{:binding :lazy},
+  :program
+  "(def ^:dynamic *x* 0) (def s (binding [*x* 1] (map (fn [_] *x*) [1 2]))) (vec s)"}
+ {:id :core-binding-future-conveys,
+  :layer :core,
+  :tags #{:concurrency :binding},
+  :program "(def ^:dynamic *x* 0) (binding [*x* 5] @(future *x*))"}
+ {:id :core-binding-bound-fn,
+  :layer :core,
+  :tags #{:binding},
+  :program
+  "(def ^:dynamic *x* 0) (def f (binding [*x* 7] (bound-fn [] *x*))) (f)"}
+ {:id :core-binding-non-dynamic,
+  :layer :core,
+  :tags #{:binding :exceptions},
+  :program "(def x 0) (binding [x 1] x)"}
+ {:id :core-binding-with-redefs,
+  :layer :core,
+  :tags #{:binding :vars},
+  :program "(defn f [] 1) [(with-redefs [f (fn [] 2)] (f)) (f)]"}
+ {:id :core-lazy-chunked-map,
+  :layer :core,
+  :tags #{:lazy},
+  :program
+  "(let [n (atom 0)] (first (map #(do (swap! n inc) %) (range 100))) @n)"}
+ {:id :core-lazy-unchunked,
+  :layer :core,
+  :tags #{:lazy},
+  :program
+  "(let [n (atom 0)] (first (map #(do (swap! n inc) %) (iterate inc 0))) @n)"}
+ {:id :core-lazy-rest-vs-next,
+  :layer :core,
+  :tags #{:lazy},
+  :program
+  "(let [n (atom 0) s (fn s [i] (lazy-seq (swap! n inc) (cons i (s (inc i)))))] (rest (s 0)) (let [a @n] (next (s 0)) [a (- @n a)]))"}
+ {:id :core-lazy-some-stops,
+  :layer :core,
+  :tags #{:lazy},
+  :program
+  "(let [seen (atom []) s (fn s [i] (lazy-seq (swap! seen conj i) (when (< i 10) (cons i (s (inc i))))))] (some #(when (= % 1) %) (s 0)) @seen)"}
+ {:id :core-lazy-memoized,
+  :layer :core,
+  :tags #{:lazy},
+  :program
+  "(let [n (atom 0) s (map (fn [x] (swap! n inc) x) [1 2 3])] (doall s) (doall s) @n)"}
+ {:id :core-lazy-take-iterate,
+  :layer :core,
+  :tags #{:lazy},
+  :program "(take 5 (iterate #(* 2 %) 1))"}
+ {:id :core-lazy-cycle-repeat,
+  :layer :core,
+  :tags #{:lazy},
+  :program
+  "[(take 5 (cycle [1 2])) (take 3 (repeat :x)) (take 3 (repeatedly (constantly 1)))]"}
+ {:id :core-lazy-self-ref,
+  :layer :core,
+  :tags #{:lazy},
+  :program
+  "(def fibs (lazy-cat [0 1] (map + fibs (rest fibs)))) (nth fibs 30)"}
+ {:id :core-lazy-realized,
+  :layer :core,
+  :tags #{:lazy},
+  :program
+  "(let [s (lazy-seq [1])] [(realized? s) (do (seq s) (realized? s))])"}
+ {:id :core-lazy-for,
+  :layer :core,
+  :tags #{:macros :lazy},
+  :program
+  "(for [x (range 4) y (range x) :when (odd? (+ x y)) :let [z (* x y)]] [x y z])"}
+ {:id :core-lazy-doseq,
+  :layer :core,
+  :tags #{:macros :lazy},
+  :program "(doseq [x [1 2] y [:a :b]] (print x y \"\")) (println)"}
+ {:id :core-lazy-line-seq,
+  :layer :core,
+  :tags #{:io :lazy},
+  :program
+  "(with-open [r (java.io.BufferedReader. (java.io.StringReader. \"a\\nb\\nc\"))] (vec (line-seq r)))"}
+ {:id :core-coll-equality,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "[(= [1 2] '(1 2)) (= [1 2] #{1 2}) (= {:a 1} {:a 1}) (= 1 1.0) (== 1 1.0) (= nil '()) (= [] '())]"}
+ {:id :core-coll-hash-equal,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "[(= (hash [1 2]) (hash '(1 2))) (= (hash 1) (hash (long 1)))]"}
+ {:id :core-coll-map-order-small,
+  :layer :core,
+  :tags #{:printing :collections},
+  :program "(assoc {:z 1 :a 2} :m 3)"}
+ {:id :core-coll-map-order-large,
+  :layer :core,
+  :tags #{:printing :collections},
+  :program
+  "(zipmap (map #(keyword (str \"k\" %)) (range 20)) (range 20))"}
+ {:id :core-coll-set-order,
+  :layer :core,
+  :tags #{:printing :collections},
+  :program "(set (range 40))"}
+ {:id :core-coll-sorted,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "[(sorted-map :b 1 :a 2) (sorted-set 3 1 2) (sorted-map-by > 1 :a 2 :b)]"}
+ {:id :core-coll-conj-semantics,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "[(conj [1] 2) (conj '(1) 2) (conj #{1} 2) (conj {:a 1} [:b 2]) (conj nil 1)]"}
+ {:id :core-coll-assoc-vector,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "[(assoc [1 2] 2 3) (try (assoc [1] 5 1) (catch Exception e (.getName (class e))))]"}
+ {:id :core-coll-persistence,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "(let [a [1 2] b (conj a 3) m {:x 1} n (assoc m :y 2)] [a b m n])"}
+ {:id :core-coll-transient,
+  :layer :core,
+  :tags #{:collections},
+  :program "(persistent! (reduce conj! (transient []) (range 5)))"}
+ {:id :core-coll-seq-fns,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "[(seq []) (seq {:a 1}) (first {:a 1}) (rest [1]) (next [1]) (count \"abc\") (nth [1 2] 5 :nf)]"}
+ {:id :core-coll-get-in-update-in,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "(-> {} (assoc-in [:a :b] 1) (update-in [:a :b] inc) (update :c (fnil conj []) 1))"}
+ {:id :core-coll-keys-vals-nil,
+  :layer :core,
+  :tags #{:collections},
+  :program "[(keys {}) (vals {}) (keys nil)]"}
+ {:id :core-coll-subvec,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "(let [v (subvec [0 1 2 3 4] 1 4)] [v (conj v 9) (count v)])"}
+ {:id :core-coll-into-xform,
+  :layer :core,
+  :tags #{:transducers :collections},
+  :program
+  "[(into [] (comp (map inc) (filter even?)) (range 10)) (transduce (map inc) + (range 5)) (sequence (take 2) [1 2 3])]"}
+ {:id :core-coll-reduce-reduced,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "(reduce (fn [a x] (if (> a 10) (reduced a) (+ a x))) (range))"}
+ {:id :core-coll-group-freq,
+  :layer :core,
+  :tags #{:collections},
+  :program
+  "[(group-by odd? (range 6)) (frequencies \"abca\") (partition-by odd? [1 3 2 4 5])]"}
+ {:id :core-coll-records,
+  :layer :core,
+  :tags #{:collections :records},
+  :program
+  "(defrecord P [x y]) (let [p (->P 1 2)] [p (:x p) (assoc p :z 3) (map->P {:x 1}) (= p {:x 1 :y 2}) (record? p)])"}
+ {:id :core-coll-meta-with,
+  :layer :core,
+  :tags #{:collections},
+  :program "(meta (with-meta [1] {:m 1}))"}
+ {:id :core-num-arith,
+  :layer :core,
+  :tags #{:numbers},
+  :program
+  "[(/ 1 3) (/ 6 3) (quot 7 2) (rem -7 2) (mod -7 2) (* 1.0 1/3) (+ 1N 1) (inc 1.5) (Math/abs -2)]"}
+ {:id :core-num-promote,
+  :layer :core,
+  :tags #{:numbers},
+  :program
+  "[(+' Long/MAX_VALUE 1) (*' 99999999999 99999999999) (bigint 5) (int 3.9) (long 2.5) (double 1/4)]"}
+ {:id :core-num-compare,
+  :layer :core,
+  :tags #{:numbers},
+  :program
+  "[(< 1 2 3) (max 1 2.0) (min-key count \"aa\" \"b\") (compare 1 2) (compare \"b\" \"a\") (zero? 0.0) (pos? -1)]"}
+ {:id :core-num-format,
+  :layer :core,
+  :tags #{:numbers :printing},
+  :program
+  "[(str 1.0) (str 1e21) (str 0.1) (pr-str 1/2) (format \"%.3f %5d %s %x\" 3.14159 42 :k 255)]"}
+ {:id :core-print-fns,
+  :layer :core,
+  :tags #{:printing},
+  :program
+  "(prn \"s\" :k) (println \"s\" :k) (print [1 \"a\"]) (newline) (pr {:a \"b\"}) (println) [(pr-str \"q\") (str \"q\" nil 1)]"}
+ {:id :core-print-special,
+  :layer :core,
+  :tags #{:printing},
+  :program
+  "[(pr-str 'a) (pr-str #{}) (pr-str (list)) (pr-str (lazy-seq [])) (pr-str \\a) (pr-str nil) (str nil) (pr-str (java.util.UUID/fromString \"00000000-0000-0000-0000-000000000001\"))]"}
+ {:id :core-print-meta-length,
+  :layer :core,
+  :tags #{:printing},
+  :program "(binding [*print-length* 3] (pr-str (range 10)))"}
+ {:id :core-atom-swap,
+  :layer :core,
+  :tags #{:atoms},
+  :program
+  "(let [a (atom 0)] [(swap! a inc) (swap! a + 10) (reset! a 5) (swap-vals! a inc) (reset-vals! a 0) @a])"}
+ {:id :core-atom-cas,
+  :layer :core,
+  :tags #{:atoms},
+  :program
+  "(let [a (atom 1)] [(compare-and-set! a 2 3) (compare-and-set! a 1 3) @a])"}
+ {:id :core-atom-validator,
+  :layer :core,
+  :tags #{:atoms :exceptions},
+  :program
+  "(let [a (atom 1 :validator pos?)] [(try (swap! a - 5) (catch IllegalStateException e (ex-message e))) @a])"}
+ {:id :core-atom-watch,
+  :layer :core,
+  :tags #{:atoms},
+  :program
+  "(let [a (atom 0) log (atom [])] (add-watch a :w (fn [k r o n] (swap! log conj [k o n]))) (swap! a inc) (reset! a 1) (remove-watch a :w) (swap! a inc) @log)"}
+ {:id :core-atom-contention,
+  :layer :core,
+  :tags #{:concurrency :atoms},
+  :program
+  "(let [a (atom 0)] (run! deref (doall (for [_ (range 8)] (future (dotimes [_ 1000] (swap! a inc)))))) @a)"}
+ {:id :core-future-basic,
+  :layer :core,
+  :tags #{:concurrency},
+  :program
+  "(let [f (future (+ 1 2))] [@f (realized? f) (future-done? f)])"}
+ {:id :core-future-exception,
+  :layer :core,
+  :tags #{:concurrency :exceptions},
+  :program
+  "(try @(future (throw (ex-info \"in-future\" {}))) (catch Exception e [(.getName (class e)) (ex-message (ex-cause e))]))"}
+ {:id :core-future-deref-timeout,
+  :layer :core,
+  :tags #{:concurrency},
+  :program "(deref (future (Thread/sleep 500) 1) 10 :timeout)"}
+ {:id :core-promise-deliver,
+  :layer :core,
+  :tags #{:concurrency},
+  :program
+  "(let [p (promise)] [(realized? p) (deliver p 1) (deliver p 2) @p (realized? p)])"}
+ {:id :core-promise-across-threads,
+  :layer :core,
+  :tags #{:concurrency},
+  :program
+  "(let [p (promise)] (future (Thread/sleep 20) (deliver p :done)) (deref p 2000 :timeout))"}
+ {:id :core-delay-once,
+  :layer :core,
+  :tags #{:concurrency :lazy},
+  :program
+  "(let [n (atom 0) d (delay (swap! n inc) :v)] [(realized? d) @d @d @n (realized? d)])"}
+ {:id :core-volatile,
+  :layer :core,
+  :tags #{:atoms},
+  :program "(let [v (volatile! 1)] (vswap! v inc) [@v (vreset! v 9)])"}
+ {:id :core-multimethod,
+  :layer :core,
+  :tags #{:dispatch},
+  :program
+  "(defmulti area :shape) (defmethod area :sq [{:keys [a]}] (* a a)) (defmethod area :default [_] :unknown) [(area {:shape :sq :a 3}) (area {:shape :x})]"}
+ {:id :core-multimethod-hierarchy,
+  :layer :core,
+  :tags #{:dispatch},
+  :program
+  "(derive ::cat ::animal) (defmulti speak identity) (defmethod speak ::animal [_] :generic) [(speak ::cat) (isa? ::cat ::animal)]"}
+ {:id :core-protocol-extend,
+  :layer :core,
+  :tags #{:dispatch},
+  :program
+  "(defprotocol Sz (sz [x])) (extend-protocol Sz String (sz [s] (count s)) clojure.lang.IPersistentVector (sz [v] (count v)) nil (sz [_] 0)) [(sz \"abc\") (sz [1 2]) (sz nil) (satisfies? Sz 1)]"}
+ {:id :core-protocol-no-impl,
+  :layer :core,
+  :tags #{:dispatch :exceptions},
+  :program "(defprotocol Q (q [x])) (q 1)"}
+ {:id :core-deftype-reify,
+  :layer :core,
+  :tags #{:dispatch},
+  :program
+  "(deftype T [a] Object (toString [_] (str \"T\" a))) (str (T. 1) (reify Object (toString [_] \"R\")))"}
+ {:id :core-string-fns,
+  :layer :core,
+  :tags #{:strings},
+  :program
+  "(require '[clojure.string :as s]) [(s/split \"a,b,,c\" #\",\") (s/join \"-\" [1 2]) (s/replace \"aXbX\" \"X\" \"_\") (s/trim \"  x \") (s/blank? \" \") (s/starts-with? \"abc\" \"ab\") (subs \"hello\" 1 3)]"}
+ {:id :core-regex-fns,
+  :layer :core,
+  :tags #{:strings :regex},
+  :program
+  "[(re-find #\"(\\d+)-(\\d+)\" \"a 12-34 b\") (re-seq #\"\\w+\" \"a bc d\") (re-matches #\"a(b)?\" \"a\") (clojure.string/replace \"a1b22\" #\"\\d+\" #(str \"<\" % \">\"))]"}
+ {:id :core-eval-eval,
+  :layer :core,
+  :tags #{:specials},
+  :program
+  "[(eval '(+ 1 2)) (eval (list 'let ['x 3] 'x)) (load-string \"(def zz 5) (* zz 2)\")]"}
+ {:id :core-dynamic-out,
+  :layer :core,
+  :tags #{:io :binding},
+  :program
+  "[(with-out-str (println \"a\") (print 1)) (with-in-str \"line\" (read-line))]"}
+ {:id :core-keyword-invoke,
+  :layer :core,
+  :tags #{:fns :collections},
+  :program
+  "[(:a {:a 1}) (:b {:a 1} 9) ({:a 1} :a) (#{1 2} 2) ([5 6] 1) ('a {'a 3})]"}
+ {:id :core-vars-unmap-redef,
+  :layer :core,
+  :tags #{:namespaces :vars},
+  :program
+  "(defn f [] 1) (defn g [] (f)) (ns-unmap *ns* 'f) (defn f [] 2) [(g) (f)]"}
+ {:id :core-macro-redef-after-use,
+  :layer :core,
+  :tags #{:macros :vars},
+  :program
+  "(defmacro m [] 1) (defn g [] (m)) (defmacro m [] 2) [(g) (m)]"}
+ {:id :core-refer-clash,
+  :layer :core,
+  :tags #{:namespaces :exceptions},
+  :program
+  "(ns lib) (defn f [] 1) (ns user) (defn f [] 2) (refer 'lib :only '[f]) [(f) (str (resolve 'f))]"}
+ {:id :core-atom-watch-validator-order,
+  :layer :core,
+  :tags #{:atoms},
+  :program
+  "(let [log (atom []) a (atom 0 :validator #(< % 2))] (add-watch a :w (fn [_ _ o n] (swap! log conj [o n]))) (swap! a inc) (try (swap! a inc) (catch IllegalStateException _ (swap! log conj :rejected))) [@a @log])"}
+ {:id :core-lazy-throw-ends,
+  :layer :core,
+  :tags #{:lazy :exceptions},
+  :program
+  "(let [n (atom 0) s ((fn g [i] (lazy-seq (swap! n inc) (if (= i 2) (throw (ex-info \"x\" {})) (cons i (g (inc i)))))) 0)] [(try (doall s) (catch Exception e :threw)) (try (doall s) (catch Exception e :threw)) @n (vec s)])"}
+ {:id :core-lazy-throw-chunk,
+  :layer :core,
+  :tags #{:lazy :exceptions},
+  :program
+  "(let [n (atom 0) s (map #(do (swap! n inc) (if (= % 2) (throw (ex-info \"x\" {})) %)) (range 5))] [(try (doall s) (catch Exception e :threw)) (try (doall s) (catch Exception e :threw)) @n])"}]
