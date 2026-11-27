@@ -27,6 +27,9 @@ const Bind = struct { sym: *value.Symbol, slot: u32 };
 /// Local bindings of every fn being analysed, innermost last: analysis of
 /// a fn nests inside its parent's, so one stack serves them all.
 var bind_stack: [limits.frame_locals_max * 4]Bind = undefined;
+/// One past the highest slot of bind_stack in use. A form evaluated while
+/// another is being analysed (a require that loads a namespace on first
+/// use) starts its root above it, so the outer analysis keeps its locals.
 var bind_top: u32 = 0;
 
 pub const FnCtx = struct {
@@ -42,7 +45,8 @@ pub const FnCtx = struct {
 
     pub fn new(parent: ?*FnCtx) E!*FnCtx {
         const c = try heap.codeOne(FnCtx);
-        const base = if (parent) |p| (@intFromPtr(p.binds) - @intFromPtr(&bind_stack)) / @sizeOf(Bind) + p.nbinds else 0;
+        const base = if (parent) |p| (@intFromPtr(p.binds) - @intFromPtr(&bind_stack)) / @sizeOf(Bind) + p.nbinds else bind_top;
+        if (base >= bind_stack.len) return err.exInfo("Too many locals in nested fns (limits.frame_locals_max)", .{}, .nil);
         c.* = .{
             .parent = parent,
             .binds = @ptrCast(&bind_stack[base]),
@@ -88,6 +92,8 @@ pub const FnCtx = struct {
         if (self.nbinds + 1 >= self.room()) return err.exInfo("Too many locals in nested fns (limits.frame_locals_max)", .{}, .nil);
         self.binds[self.nbinds] = .{ .sym = s.base, .slot = sl };
         self.nbinds += 1;
+        const top: u32 = @intCast((@intFromPtr(self.binds) - @intFromPtr(&bind_stack)) / @sizeOf(Bind) + self.nbinds);
+        bind_top = @max(bind_top, top);
     }
 
     /// &env for a macro: every local in scope, innermost fn first, each
@@ -855,9 +861,11 @@ fn analyzeCase(items: []Value, ctx: *FnCtx) E!*Node {
 pub fn evalForm(form: Value) E!Value {
     const saved_line = cur_line;
     const saved_col = cur_col;
+    const saved_top = bind_top;
     defer {
         cur_line = saved_line;
         cur_col = saved_col;
+        bind_top = saved_top;
     }
     var f = form;
     var steps: u32 = 0;

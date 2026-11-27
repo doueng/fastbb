@@ -1331,7 +1331,6 @@
     (if (symbol? s) (symbol r) r)))
 (defn namespace-munge [ns] (.replace (str ns) \- \_))
 (defn test [v] (let [f (:test (meta v))] (if f (do (f) :ok) :no-test)))
-(defn uri? [x] (instance? java.net.URI x))
 (defn requiring-resolve [sym]
   (if (qualified-symbol? sym)
     (or (resolve sym) (do (require (symbol (namespace sym))) (resolve sym)))

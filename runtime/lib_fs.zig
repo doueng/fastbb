@@ -1,0 +1,201 @@
+//! The file system calls behind java.io.File and java.nio.file (clj/host.clj):
+//! each native is one system call on a path string, and the classes around
+//! them are Clojure. Names are fastbb.impl/file-*.
+const std = @import("std");
+const value = @import("value.zig");
+const err = @import("err.zig");
+const coll = @import("coll.zig");
+const num = @import("num.zig");
+const str = @import("str.zig");
+const Entry = @import("builtins.zig").Entry;
+const Value = value.Value;
+const E = err.Error;
+const posix = std.posix;
+
+fn arity(args: []Value, n: usize, name: []const u8) E!void {
+    if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.impl/{s}", .{ args.len, name });
+}
+
+/// A path argument as a NUL-terminated copy, for the C calls.
+fn cpath(v: Value, buf: *[posix.PATH_MAX + 1]u8) E![:0]const u8 {
+    if (!v.is(.string)) return err.throwf(.IllegalArgumentException, "path must be a string", .{});
+    const s = str.bytesOf(v);
+    if (s.len > posix.PATH_MAX) return err.throwf(.IOException, "path too long", .{});
+    @memcpy(buf[0..s.len], s);
+    buf[s.len] = 0;
+    return buf[0..s.len :0];
+}
+
+/// (file-stat* path follow?) -> [type size mtime-ms mode] or nil, type
+/// :file, :dir, :link or :other.
+fn statF(args: []Value) E!Value {
+    try arity(args, 2, "file-stat*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    const flags: u32 = if (args[1].truthy()) 0 else posix.AT.SYMLINK_NOFOLLOW;
+    const st = posix.fstatatZ(posix.AT.FDCWD, p, flags) catch return .nil;
+    const kind: []const u8 = switch (st.mode & posix.S.IFMT) {
+        posix.S.IFREG => "file",
+        posix.S.IFDIR => "dir",
+        posix.S.IFLNK => "link",
+        else => "other",
+    };
+    const ns = @import("ns.zig");
+    const mt = st.mtime();
+    const ms = mt.sec * 1000 + @divTrunc(mt.nsec, 1_000_000);
+    return coll.vectorFrom(&.{ try ns.kw(kind), try num.makeLong(st.size), try num.makeLong(ms), try num.makeLong(st.mode & 0o7777) });
+}
+
+/// (file-access* path mode): access(2), mode 4 read, 2 write, 1 execute.
+fn accessF(args: []Value) E!Value {
+    try arity(args, 2, "file-access*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    const mode: u32 = @intCast(try num.toLong(args[1]));
+    posix.accessZ(p, mode) catch return .false;
+    return .true;
+}
+
+/// (file-list* path) -> the names in a directory, unsorted, or nil.
+fn listF(args: []Value) E!Value {
+    try arity(args, 1, "file-list*");
+    const path = str.bytesOf(args[0]);
+    var d = std.fs.cwd().openDir(if (path.len == 0) "." else path, .{ .iterate = true }) catch return .nil;
+    defer d.close();
+    var out = coll.empty_vector;
+    var it = d.iterate();
+    var n: u32 = 0;
+    while (it.next() catch return .nil) |e| : (n += 1) {
+        if (n >= 1 << 24) return err.throwf(.IOException, "directory too large: {s}", .{path});
+        out = try coll.vecConj(out, try str.fromBytes(e.name));
+    }
+    return out;
+}
+
+/// (file-mkdir* path) -> true when made.
+fn mkdirF(args: []Value) E!Value {
+    try arity(args, 1, "file-mkdir*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    posix.mkdirZ(p, 0o777) catch return .false;
+    return .true;
+}
+
+/// (file-delete* path) -> true when the file or empty directory went.
+fn deleteF(args: []Value) E!Value {
+    try arity(args, 1, "file-delete*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    posix.unlinkZ(p) catch {
+        posix.rmdirZ(p) catch return .false;
+    };
+    return .true;
+}
+
+/// (file-rename* from to) -> true when moved.
+fn renameF(args: []Value) E!Value {
+    try arity(args, 2, "file-rename*");
+    var a: [posix.PATH_MAX + 1]u8 = undefined;
+    var b: [posix.PATH_MAX + 1]u8 = undefined;
+    posix.renameZ(try cpath(args[0], &a), try cpath(args[1], &b)) catch return .false;
+    return .true;
+}
+
+/// (file-create* path) -> true when a new empty file was made (O_EXCL).
+fn createF(args: []Value) E!Value {
+    try arity(args, 1, "file-create*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, 0o666) catch |e| switch (e) {
+        error.PathAlreadyExists => return .false,
+        else => return err.throwf(.IOException, "{s}", .{@errorName(e)}),
+    };
+    posix.close(fd);
+    return .true;
+}
+
+/// (file-realpath* path) -> the canonical path, or nil when it does not exist.
+fn realpathF(args: []Value) E!Value {
+    try arity(args, 1, "file-realpath*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    var out: [posix.PATH_MAX]u8 = undefined;
+    const r = posix.realpathZ(p, &out) catch return .nil;
+    return str.fromBytes(r);
+}
+
+/// (file-writer* path append?) -> a writer on the file (lib_str.writeTo).
+fn writerF(args: []Value) E!Value {
+    try arity(args, 2, "file-writer*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = !args[1].truthy(), .APPEND = args[1].truthy(), .CLOEXEC = true }, 0o666) catch |e| {
+        const why = switch (e) {
+            error.FileNotFound => "No such file or directory",
+            error.AccessDenied, error.PermissionDenied => "Permission denied",
+            error.IsDir => "Is a directory",
+            else => @errorName(e),
+        };
+        return err.throwf(.FileNotFoundException, "{s} ({s})", .{ str.bytesOf(args[0]), why });
+    };
+    if (fd < 3 or fd >= @import("lib_str.zig").closed_writer) {
+        posix.close(fd);
+        return err.throwf(.IOException, "too many open files", .{});
+    }
+    return @import("lib_str.zig").makeWriter(@intCast(fd));
+}
+
+/// (classpath*) -> the -cp entries, in order.
+fn classpathF(args: []Value) E!Value {
+    try arity(args, 0, "classpath*");
+    const rt = @import("rt.zig");
+    var out = coll.empty_vector;
+    for (rt.classpath[0..rt.classpath_len]) |p| out = try coll.vecConj(out, try str.fromBytes(p));
+    return out;
+}
+
+/// (file-cwd*) -> the working directory (Java's user.dir).
+fn cwdF(args: []Value) E!Value {
+    try arity(args, 0, "file-cwd*");
+    var out: [posix.PATH_MAX]u8 = undefined;
+    const r = posix.getcwd(&out) catch return err.throwf(.IOException, "getcwd failed", .{});
+    return str.fromBytes(r);
+}
+
+/// (file-set-mtime* path ms) -> true when set.
+fn setMtimeF(args: []Value) E!Value {
+    try arity(args, 2, "file-set-mtime*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    const ms = try num.toLong(args[1]);
+    const t = posix.timespec{ .sec = @divFloor(ms, 1000), .nsec = @mod(ms, 1000) * 1_000_000 };
+    var times = [2]posix.timespec{ t, t };
+    if (std.c.utimensat(posix.AT.FDCWD, p, &times, 0) != 0) return .false;
+    return .true;
+}
+
+/// (file-chmod* path mode) -> true when set.
+fn chmodF(args: []Value) E!Value {
+    try arity(args, 2, "file-chmod*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    const mode: posix.mode_t = @intCast(try num.toLong(args[1]));
+    posix.fchmodat(posix.AT.FDCWD, p, mode, 0) catch return .false;
+    return .true;
+}
+
+pub const entries = [_]Entry{
+    .{ .name = "file-stat*", .f = statF, .internal = true },
+    .{ .name = "file-access*", .f = accessF, .internal = true },
+    .{ .name = "file-list*", .f = listF, .internal = true },
+    .{ .name = "file-mkdir*", .f = mkdirF, .internal = true },
+    .{ .name = "file-delete*", .f = deleteF, .internal = true },
+    .{ .name = "file-rename*", .f = renameF, .internal = true },
+    .{ .name = "file-create*", .f = createF, .internal = true },
+    .{ .name = "file-realpath*", .f = realpathF, .internal = true },
+    .{ .name = "file-cwd*", .f = cwdF, .internal = true },
+    .{ .name = "file-writer*", .f = writerF, .internal = true },
+    .{ .name = "classpath*", .f = classpathF, .internal = true },
+    .{ .name = "file-set-mtime*", .f = setMtimeF, .internal = true },
+    .{ .name = "file-chmod*", .f = chmodF, .internal = true },
+};

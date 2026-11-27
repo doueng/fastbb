@@ -23,7 +23,7 @@ const E = err.Error;
 
 pub var in_var: *value.Var = undefined;
 
-const reader_ids = [_]classes.Id{ .StringReader, .BufferedReader, .PushbackReader, .LineNumberingPushbackReader, .InputStreamReader };
+const reader_ids = [_]classes.Id{ .StringReader, .BufferedReader, .PushbackReader, .LineNumberingPushbackReader, .InputStreamReader, .FileReader, .LineNumberReader };
 
 pub fn isReader(v: Value) bool {
     if (!v.is(.record)) return false;
@@ -245,7 +245,19 @@ fn ednRead(args: []Value) E!Value {
     return readFormWith(args[1], o.eof, o.cfg);
 }
 
+/// (reader-rest* r): the text left in reader r, which is then at its end.
+fn readerRest(args: []Value) E!Value {
+    try arity(args, 1, 1, "reader-rest*");
+    if (!isReader(args[0])) return err.throwf(.IllegalArgumentException, "Cannot open <{s}> as a Reader.", .{"value"});
+    const r = try src(args[0]);
+    const t = text(r);
+    const p = pos(r);
+    setPos(r, t.len);
+    return str.fromBytes(t[p..]);
+}
+
 pub const entries = [_]Entry{
+    .{ .name = "reader-rest*", .f = readerRest, .internal = true },
     .{ .name = "edn-read-string*", .f = ednReadString, .internal = true },
     .{ .name = "edn-read*", .f = ednRead, .internal = true },
     .{ .name = "read-line", .f = readLineF },

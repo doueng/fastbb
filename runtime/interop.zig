@@ -37,6 +37,12 @@ pub fn knownClassName(name: []const u8) bool {
 
 /// Class/member: a constant field or a native fn, or null if unknown.
 pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
+    if (classes.byName(class_name)) |hc| {
+        if (try builtins.hostEntry(hc, "statics")) |m| {
+            const x = try coll.mapGet(m, try str.fromBytes(member), .unbound);
+            if (x != .unbound) return x;
+        }
+    }
     const c = shortName(class_name);
     if (is(member, "TYPE")) {
         // The primitive classes, which make-array and into-array take.
@@ -105,14 +111,30 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
     return null;
 }
 
+/// A path from a string or a java.io.File (clj/host.clj).
+pub fn pathArg(v: Value) E![]const u8 {
+    if (v.is(.string)) return str.bytesOf(v);
+    if (try rt.objMethod(v, "getPath")) |f| {
+        const p = try rt.callObjMethod(f, v, &.{});
+        if (p.is(.string)) return str.bytesOf(p);
+    }
+    return err.throwf(.IllegalArgumentException, "Cannot open <{s}> as a Reader.", .{try builtins.showValue(v)});
+}
+
 pub fn construct(class: Value, args: []Value) E!Value {
     if (class.is(.class)) {
         const c = class.as(value.Class);
+        if (try builtins.hostEntry(c, "new")) |f| return eval.call(f, args);
         if (c.record or c.kind == 1) return builtins.newRecord(class, args);
         if (c == classes.get(.Date)) return @import("lib_host.zig").newDate(args);
         const io = @import("lib_io.zig");
         if (c == classes.get(.StringReader) and args.len == 1 and args[0].is(.string)) return io.source(.StringReader, args[0]);
-        inline for (.{ classes.Id.BufferedReader, classes.Id.PushbackReader, classes.Id.LineNumberingPushbackReader, classes.Id.InputStreamReader }) |id| {
+        if (c == classes.get(.FileReader) and args.len >= 1) {
+            const p = try pathArg(args[0]);
+            const text = rt.readFile(p) orelse return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
+            return io.source(.FileReader, try str.fromBytes(text));
+        }
+        inline for (.{ classes.Id.BufferedReader, classes.Id.PushbackReader, classes.Id.LineNumberingPushbackReader, classes.Id.InputStreamReader, classes.Id.LineNumberReader }) |id| {
             if (c == classes.get(id) and args.len >= 1) return io.wrap(id, args[0]);
         }
         if (classes.isa(c, classes.get(.Throwable))) {

@@ -47,7 +47,8 @@ const roots = .{
     &rt.print_level_var,    &rt.out_var,              &rt.file_var,
     &rt.unbound_class,      &rt.data_readers_var,     &rt.default_reader_var,
     &rt.builtin_meta,       &rt.record_classes,       &rt.record_count,
-    &rt.unbound_cls,        &rt.loaded,
+    &rt.unbound_cls,        &rt.loaded,               &classes.hosts,
+    &classes.host_count,
 };
 
 fn globalsLen() usize {

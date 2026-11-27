@@ -64,6 +64,10 @@ pub const recur_args_max: u32 = 64;
 /// Arguments of one Java method or constructor call.
 pub const host_args_max: u32 = 16;
 
+/// Java classes written in Clojure (clj/host.clj, classes.hosts). The
+/// shim has about a hundred; scripts cannot add more.
+pub const host_classes_max: u32 = 256;
+
 /// Elements of one Java array.
 pub const array_len_max: usize = 1 << 28;
 

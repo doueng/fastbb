@@ -1,0 +1,342 @@
+;; Java classes written in Clojure: the part of the JDK scripts call, as
+;; deftype-like classes under their Java names (classes.hosts). A class
+;; resolves by its full name and, as fastbb's built-in classes do, by its
+;; short name. System calls are the natives of lib_fs.zig.
+(ns fastbb.host)
+
+(declare new-uri* new-url*)
+
+(defn- method-fns* [fields specs]
+  ;; {:name (fn ([this ...] body) ...)}, every arity of a name in one fn,
+  ;; with the fields bound as in deftype.
+  (into {} (map (fn [[mname arities]]
+                  [(keyword (name mname))
+                   `(fn ~@(map (fn [[_ params & body]]
+                                 (let [this (first params)]
+                                   `([~this ~@(rest params)]
+                                     (let [~@(mapcat (fn [f i] [f `(fastbb.impl/field* ~this ~i)]) fields (range))]
+                                       ~@body))))
+                               arities))])
+                (group-by first specs))))
+
+(defmacro defhost
+  "(defhost Var \"java.Name\" [fields] {:super :ifaces :new :statics} methods...)
+  defines a host class in Var. :new takes the constructor's arguments and
+  returns an instance, made with (new* Var field ...)."
+  [vname cname fields opts & methods]
+  `(do (declare ~vname)
+       (def ~vname
+         (fastbb.impl/host-class* ~cname ~(:super opts) ~(vec (:ifaces opts)) '~fields
+                                  (merge ~(method-fns* fields methods)
+                                         ~(when (:new opts) {:fastbb/new (:new opts)})
+                                         ~(when (:statics opts) {:fastbb/statics (:statics opts)}))))))
+
+(defn new* [c & fields] (apply fastbb.impl/host-new* c fields))
+
+(defn interface* [cname] (fastbb.impl/host-class* cname nil [] [] {}))
+
+;; ---------------------------------------------------------------- paths
+
+(defn normalize-path*
+  "Java's File normalization: no repeated or trailing separators."
+  [^String p]
+  (if (= "" p)
+    p
+    (let [s (clojure.string/replace p #"/+" "/")]
+      (if (and (> (count s) 1) (clojure.string/ends-with? s "/")) (subs s 0 (dec (count s))) s))))
+
+(defn- last-slash [p] (clojure.string/last-index-of p "/"))
+
+(defn path-name* [p] (if-let [i (last-slash p)] (subs p (inc i)) p))
+
+(defn path-parent* [p]
+  (when-let [i (last-slash p)]
+    (if (zero? i) (when (> (count p) 1) "/") (subs p 0 i))))
+
+(defn absolute* [p]
+  (cond (clojure.string/starts-with? p "/") p
+        (= "" p) (fastbb.impl/file-cwd*)
+        :else (str (fastbb.impl/file-cwd*) "/" p)))
+
+(defn lexical-normalize*
+  "An absolute path without . and .. segments."
+  [abs]
+  (let [parts (reduce (fn [acc s]
+                        (case s
+                          ("" ".") acc
+                          ".." (if (seq acc) (pop acc) acc)
+                          (conj acc s)))
+                      [] (clojure.string/split abs #"/"))]
+    (str "/" (clojure.string/join "/" parts))))
+
+(defn canonical* [p]
+  (let [a (absolute* p)]
+    (or (fastbb.impl/file-realpath* a)
+        ;; A missing file: its parent's real path, if that exists, then the name.
+        (let [n (lexical-normalize* a)
+              parent (path-parent* n)]
+          (if-let [rp (and parent (fastbb.impl/file-realpath* parent))]
+            (str (if (= "/" rp) "" rp) "/" (path-name* n))
+            n)))))
+
+;; ---------------------------------------------------------------- java.io.File
+
+(declare File Path)
+
+(defn- path-of [x]
+  (cond (string? x) x
+        (instance? File x) (fastbb.impl/field* x 0)
+        (instance? Path x) (fastbb.impl/field* x 0)
+        :else (throw (IllegalArgumentException. (str "Not a path: " x)))))
+
+(defn file* [p] (new* File (normalize-path* p)))
+
+(defn child-file* [parent child]
+  (file* (if (= "" parent) (str "/" child) (str parent "/" child))))
+
+(defn- stat [p] (fastbb.impl/file-stat* (absolute* p) true))
+
+(defn- java-string-hash [^String s]
+  (reduce (fn [h c] (unchecked-int (+ (unchecked-multiply-int 31 h) (int c)))) 0 s))
+
+(defn make-temp-file* [prefix suffix dir]
+  (let [dir (or (some-> dir path-of) (System/getProperty "java.io.tmpdir") "/tmp")]
+    (loop [i 0]
+      (let [p (str dir "/" prefix (Math/abs (long (rand-int Integer/MAX_VALUE))) (or suffix ".tmp"))]
+        (cond (fastbb.impl/file-create* p) (file* p)
+              (< i 100) (recur (inc i))
+              :else (throw (java.io.IOException. "Could not create a temp file")))))))
+
+(defhost File "java.io.File" [path]
+  {:ifaces [Comparable]
+   :new (fn
+          ([p] (if (nil? p)
+                 (throw (NullPointerException.))
+                 (file* (path-of p))))
+          ([parent child]
+           (cond (nil? parent) (file* (path-of child))
+                 :else (child-file* (path-of parent) (path-of child)))))
+   :statics {"separator" "/"
+             "separatorChar" \/
+             "pathSeparator" ":"
+             "pathSeparatorChar" \:
+             "createTempFile" (fn ([prefix suffix] (make-temp-file* prefix suffix nil))
+                                 ([prefix suffix dir] (make-temp-file* prefix suffix dir)))
+             "listRoots" (fn [] (into-array [(file* "/")]))}}
+  (toString [_] path)
+  (getPath [_] path)
+  (getName [_] (path-name* path))
+  (getParent [_] (path-parent* path))
+  (getParentFile [_] (some-> (path-parent* path) file*))
+  (isAbsolute [_] (clojure.string/starts-with? path "/"))
+  (getAbsolutePath [_] (absolute* path))
+  (getAbsoluteFile [_] (file* (absolute* path)))
+  (getCanonicalPath [_] (canonical* path))
+  (getCanonicalFile [_] (file* (canonical* path)))
+  (exists [_] (some? (stat path)))
+  (isFile [_] (= :file (first (stat path))))
+  (isDirectory [_] (= :dir (first (stat path))))
+  (isHidden [_] (clojure.string/starts-with? (path-name* path) "."))
+  (length [_] (let [s (stat path)] (if s (nth s 1) 0)))
+  (lastModified [_] (let [s (stat path)] (if s (nth s 2) 0)))
+  (setLastModified [_ ms] (fastbb.impl/file-set-mtime* (absolute* path) ms))
+  (canRead [_] (fastbb.impl/file-access* (absolute* path) 4))
+  (canWrite [_] (fastbb.impl/file-access* (absolute* path) 2))
+  (canExecute [_] (fastbb.impl/file-access* (absolute* path) 1))
+  (setExecutable [this b] (.setExecutable this b true))
+  (setExecutable [_ b owner-only]
+    (if-let [s (stat path)]
+      (let [m (nth s 3) bits (if owner-only 64 73)]
+        (fastbb.impl/file-chmod* (absolute* path) (if b (bit-or m bits) (bit-and m (bit-not bits)))))
+      false))
+  (setReadable [_ b]
+    (if-let [s (stat path)]
+      (fastbb.impl/file-chmod* (absolute* path) (if b (bit-or (nth s 3) 256) (bit-and (nth s 3) (bit-not 256))))
+      false))
+  (setWritable [_ b]
+    (if-let [s (stat path)]
+      (fastbb.impl/file-chmod* (absolute* path) (if b (bit-or (nth s 3) 128) (bit-and (nth s 3) (bit-not 128))))
+      false))
+  (list [_] (some-> (fastbb.impl/file-list* (absolute* path)) (->> (into-array String))))
+  (list [this filt]
+    (some->> (fastbb.impl/file-list* (absolute* path))
+             (filter #(.accept filt this %))
+             (into-array String)))
+  (listFiles [this]
+    (some->> (fastbb.impl/file-list* (absolute* path))
+             (map #(child-file* path %))
+             (into-array)))
+  (listFiles [this filt]
+    (some->> (fastbb.impl/file-list* (absolute* path))
+             (map #(child-file* path %))
+             (filter #(.accept filt %))
+             (into-array)))
+  (mkdir [_] (fastbb.impl/file-mkdir* (absolute* path)))
+  (mkdirs [this]
+    (cond (.exists this) false
+          (.mkdir this) true
+          :else (let [parent (.getParentFile (.getCanonicalFile this))]
+                  (and (some? parent)
+                       (or (.mkdirs parent) (.exists parent))
+                       (.mkdir this)))))
+  (delete [_] (fastbb.impl/file-delete* (absolute* path)))
+  (deleteOnExit [_] nil)
+  (renameTo [_ dest] (fastbb.impl/file-rename* (absolute* path) (absolute* (path-of dest))))
+  (createNewFile [_] (fastbb.impl/file-create* (absolute* path)))
+  (toPath [_] (new* Path path))
+  (toURI [this] (new-uri* (str "file:" (.getAbsolutePath this) (when (.isDirectory this) "/"))))
+  (compareTo [_ other] (compare path (path-of other)))
+  (equals [_ other] (and (instance? File other) (= path (path-of other))))
+  (hashCode [_] (bit-xor (java-string-hash path) 1234321)))
+
+;; ---------------------------------------------------------------- java.nio.file.Path
+
+(defn path* [p] (new* Path (normalize-path* p)))
+
+(defn- path-names [p] (remove #{""} (clojure.string/split p #"/")))
+
+(declare paths-get)
+
+(defhost PathIface "java.nio.file.Path" []
+  {:statics {"of" (fn [p & more] (apply paths-get p more))}})
+
+(defhost Path "sun.nio.fs.UnixPath" [path]
+  {:ifaces [PathIface Comparable]}
+  (toString [_] path)
+  (toFile [_] (file* path))
+  (getFileName [_] (when-not (= "/" path) (path* (path-name* path))))
+  (getParent [_] (some-> (path-parent* path) path*))
+  (getRoot [_] (when (clojure.string/starts-with? path "/") (path* "/")))
+  (isAbsolute [_] (clojure.string/starts-with? path "/"))
+  (toAbsolutePath [_] (path* (absolute* path)))
+  (toRealPath [_ & _] (if-let [r (fastbb.impl/file-realpath* (absolute* path))]
+                        (path* r)
+                        (throw (java.nio.file.NoSuchFileException. path))))
+  (normalize [_]
+    (let [abs? (clojure.string/starts-with? path "/")
+          parts (reduce (fn [acc s]
+                          (case s
+                            "." acc
+                            ".." (if (and (seq acc) (not= ".." (peek acc))) (pop acc) (if abs? acc (conj acc s)))
+                            (conj acc s)))
+                        [] (path-names path))]
+      (path* (str (when abs? "/") (clojure.string/join "/" parts)))))
+  (resolve [this other]
+    (let [o (path-of other)]
+      (cond (clojure.string/starts-with? o "/") (path* o)
+            (= "" o) this
+            (= "" path) (path* o)
+            :else (path* (str path "/" o)))))
+  (resolveSibling [this other]
+    (if-let [p (.getParent this)] (.resolve p other) (path* (path-of other))))
+  (relativize [_ other]
+    (let [a (vec (path-names path))
+          b (vec (path-names (path-of other)))
+          common (count (take-while true? (map = a b)))]
+      (path* (clojure.string/join "/" (concat (repeat (- (count a) common) "..") (drop common b))))))
+  (startsWith [_ other]
+    (let [o (path-of other)
+          a (path-names path) b (path-names o)]
+      (and (= (clojure.string/starts-with? path "/") (clojure.string/starts-with? o "/"))
+           (<= (count b) (count a))
+           (= b (take (count b) a)))))
+  (endsWith [_ other]
+    (let [o (path-of other)
+          a (path-names path) b (path-names o)]
+      (if (clojure.string/starts-with? o "/")
+        (= path o)
+        (and (<= (count b) (count a)) (= b (take-last (count b) a))))))
+  (getNameCount [_] (if (= "" path) 1 (count (path-names path))))
+  (getName [_ i] (path* (nth (vec (path-names path)) i)))
+  (subpath [_ i j] (path* (clojure.string/join "/" (subvec (vec (path-names path)) i j))))
+  (iterator [_] (.iterator ^Iterable (map path* (path-names path))))
+  (toUri [this] (.toURI (.toFile this)))
+  (compareTo [_ other] (compare path (path-of other)))
+  (equals [_ other] (and (instance? Path other) (= path (path-of other))))
+  (hashCode [_] (java-string-hash path)))
+
+(defn get-path* [first-part & more]
+  (path* (clojure.string/join "/" (remove #(= "" %) (cons first-part more)))))
+
+(defn- paths-get [p & more]
+  ;; Java varargs: (Paths/get "a" (into-array String ["b"])) or plain strings.
+  (let [more (if (and (= 1 (count more)) (not (string? (first more))) (not (instance? Path (first more)))) (seq (first more)) more)]
+    (apply get-path* (path-of p) (map path-of more))))
+
+(defhost Paths "java.nio.file.Paths" []
+  {:statics {"get" paths-get}})
+
+;; ---------------------------------------------------------------- java.net
+
+(def ^:private uri-re #"^(?:([a-zA-Z][a-zA-Z0-9+.-]*):)?(?://([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$")
+
+(defn parse-uri*
+  "[scheme user-info host port path query fragment], port -1 when absent."
+  [^String s]
+  (let [[_ scheme auth path query frag] (re-matches uri-re s)
+        [_ ui hostport] (when auth (re-matches #"(?:([^@]*)@)?(.*)" auth))
+        [_ host port] (when hostport (re-matches #"(\[[^\]]*\]|[^:]*)(?::(\d*))?" hostport))]
+    [scheme ui (when (seq host) host) (if (seq port) (parse-long port) -1) path query frag auth]))
+
+(declare URL new-uri* new-url*)
+
+(defhost URI "java.net.URI" [s parts]
+  {:ifaces [Comparable]
+   :new (fn [s]
+          (when (re-find #"\s" s)
+            (throw (java.net.URISyntaxException. (str "Illegal character at index " (count (re-find #"^\S*" s)) ": " s))))
+          (new* URI s (parse-uri* s)))
+   :statics {"create" (fn [s] (new-uri* s))}}
+  (toString [_] s)
+  (getScheme [_] (nth parts 0))
+  (getUserInfo [_] (nth parts 1))
+  (getHost [_] (nth parts 2))
+  (getPort [_] (nth parts 3))
+  (getPath [_] (nth parts 4))
+  (getRawPath [_] (nth parts 4))
+  (getQuery [_] (nth parts 5))
+  (getRawQuery [_] (nth parts 5))
+  (getFragment [_] (nth parts 6))
+  (getAuthority [_] (nth parts 7))
+  (isAbsolute [_] (some? (nth parts 0)))
+  (toURL [_] (new-url* s))
+  (resolve [this other]
+    (let [o (str other)]
+      (if (re-find #"^[a-zA-Z][a-zA-Z0-9+.-]*:" o)
+        (new-uri* o)
+        (let [base (nth parts 4)
+              dir (subs base 0 (inc (or (clojure.string/last-index-of base "/") -1)))
+              path (if (clojure.string/starts-with? o "/") o (str dir o))]
+          (new-uri* (str (when (nth parts 0) (str (nth parts 0) ":"))
+                     (when (nth parts 7) (str "//" (nth parts 7)))
+                     path))))))
+  (compareTo [_ other] (compare s (str other)))
+  (equals [_ other] (and (instance? URI other) (= s (str other))))
+  (hashCode [_] (java-string-hash s)))
+
+(defhost URL "java.net.URL" [s parts]
+  {:new (fn [s]
+          (let [p (parse-uri* s)]
+            (when-not (#{"http" "https" "file" "jar" "ftp"} (first p))
+              (throw (java.net.MalformedURLException. (if (first p) (str "unknown protocol: " (first p)) (str "no protocol: " s)))))
+            (new* URL s p)))}
+  (toString [_] s)
+  (toExternalForm [_] s)
+  (getProtocol [_] (nth parts 0))
+  (getUserInfo [_] (nth parts 1))
+  (getHost [_] (or (nth parts 2) ""))
+  (getPort [_] (nth parts 3))
+  (getDefaultPort [_] (case (nth parts 0) "http" 80 "https" 443 "ftp" 21 -1))
+  (getPath [_] (nth parts 4))
+  (getFile [_] (str (nth parts 4) (when (nth parts 5) (str "?" (nth parts 5)))))
+  (getQuery [_] (nth parts 5))
+  (getRef [_] (nth parts 6))
+  (getAuthority [_] (nth parts 7))
+  (toURI [_] (new-uri* s))
+  (equals [_ other] (and (instance? URL other) (= s (str other))))
+  (hashCode [_] (java-string-hash s)))
+
+(defn new-uri* [s] (URI. s))
+(defn new-url* [s] (URL. s))
+
+(intern 'clojure.core 'uri? (fn uri? [x] (instance? URI x)))

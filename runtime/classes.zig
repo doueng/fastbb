@@ -5,6 +5,7 @@ const std = @import("std");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
 const str = @import("str.zig");
+const limits = @import("limits.zig");
 const Value = value.Value;
 
 pub const Id = enum(u16) {
@@ -36,6 +37,8 @@ pub const Id = enum(u16) {
     ExecutionException,
     ClassNotFoundException,
     IllegalAccessError,
+    URISyntaxException,
+    MalformedURLException,
     // value classes
     Number,
     Long,
@@ -98,7 +101,6 @@ pub const Id = enum(u16) {
     ArrayStoreException,
     UUID,
     Date,
-    URI,
     NegativeArraySizeException,
     Iterate,
     Reader,
@@ -107,6 +109,8 @@ pub const Id = enum(u16) {
     PushbackReader,
     LineNumberingPushbackReader,
     InputStreamReader,
+    FileReader,
+    LineNumberReader,
     TaggedLiteral,
     // interfaces
     IFn,
@@ -192,6 +196,8 @@ const defs = [_]Def{
     .{ .id = .ExecutionException, .name = "java.util.concurrent.ExecutionException", .super = .Exception },
     .{ .id = .ClassNotFoundException, .name = "java.lang.ClassNotFoundException", .super = .Exception },
     .{ .id = .IllegalAccessError, .name = "java.lang.IllegalAccessError", .super = .Error },
+    .{ .id = .URISyntaxException, .name = "java.net.URISyntaxException", .super = .Exception },
+    .{ .id = .MalformedURLException, .name = "java.net.MalformedURLException", .super = .IOException },
     .{ .id = .Number, .name = "java.lang.Number", .super = .Object },
     .{ .id = .Long, .name = "java.lang.Long", .super = .Number, .ifaces = &.{.Comparable} },
     .{ .id = .Integer, .name = "java.lang.Integer", .super = .Number, .ifaces = &.{.Comparable} },
@@ -253,7 +259,6 @@ const defs = [_]Def{
     .{ .id = .ArrayStoreException, .name = "java.lang.ArrayStoreException", .super = .RuntimeException },
     .{ .id = .UUID, .name = "java.util.UUID", .super = .Object },
     .{ .id = .Date, .name = "java.util.Date", .super = .Object },
-    .{ .id = .URI, .name = "java.net.URI", .super = .Object },
     .{ .id = .NegativeArraySizeException, .name = "java.lang.NegativeArraySizeException", .super = .RuntimeException },
     .{ .id = .Iterate, .name = "clojure.lang.Iterate", .super = .Object, .ifaces = &seq_ifaces },
     .{ .id = .Reader, .name = "java.io.Reader", .super = .Object },
@@ -262,6 +267,8 @@ const defs = [_]Def{
     .{ .id = .PushbackReader, .name = "java.io.PushbackReader", .super = .Reader },
     .{ .id = .LineNumberingPushbackReader, .name = "clojure.lang.LineNumberingPushbackReader", .super = .PushbackReader },
     .{ .id = .InputStreamReader, .name = "java.io.InputStreamReader", .super = .Reader },
+    .{ .id = .FileReader, .name = "java.io.FileReader", .super = .InputStreamReader },
+    .{ .id = .LineNumberReader, .name = "java.io.LineNumberReader", .super = .BufferedReader },
     .{ .id = .TaggedLiteral, .name = "clojure.lang.TaggedLiteral", .super = .Object },
     .{ .id = .IFn, .name = "clojure.lang.IFn", .super = null },
     .{ .id = .ISeq, .name = "clojure.lang.ISeq", .super = null },
@@ -346,14 +353,44 @@ pub fn init() !void {
     }
 }
 
+/// Java classes written in Clojure (clj/host.clj): deftypes under their
+/// Java names, made by host-class*. byName finds them after the built-ins.
+pub var hosts: [limits.host_classes_max]*value.Class = undefined;
+pub var host_count: u32 = 0;
+
+/// Add or, on reload, replace the host class of c's name.
+pub fn addHost(c: *value.Class) error{TooManyHostClasses}!void {
+    const name = c.name.as(value.Str).bytes();
+    for (hosts[0..host_count]) |*h| {
+        if (std.mem.eql(u8, h.*.name.as(value.Str).bytes(), name)) {
+            h.* = c;
+            return;
+        }
+    }
+    if (host_count == hosts.len) return error.TooManyHostClasses;
+    hosts[host_count] = c;
+    host_count += 1;
+}
+
+fn shortOf(full: []const u8) []const u8 {
+    const dot = std.mem.lastIndexOfScalar(u8, full, '.') orelse return full;
+    return full[dot + 1 ..];
+}
+
 /// Find a class by its full name or its short name (catch Exception).
 pub fn byName(name: []const u8) ?*value.Class {
     for (defs, 0..) |d, i| {
         if (std.mem.eql(u8, d.name, name)) return table[i];
     }
+    for (hosts[0..host_count]) |h| {
+        if (std.mem.eql(u8, h.name.as(value.Str).bytes(), name)) return h;
+    }
     for (defs, 0..) |d, i| {
-        const dot = std.mem.lastIndexOfScalar(u8, d.name, '.') orelse continue;
-        if (std.mem.eql(u8, d.name[dot + 1 ..], name)) return table[i];
+        if (std.mem.indexOfScalar(u8, d.name, '.') == null) continue;
+        if (std.mem.eql(u8, shortOf(d.name), name)) return table[i];
+    }
+    for (hosts[0..host_count]) |h| {
+        if (std.mem.eql(u8, shortOf(h.name.as(value.Str).bytes()), name)) return h;
     }
     return null;
 }

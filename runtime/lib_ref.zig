@@ -755,15 +755,20 @@ fn specialSymbolP(args: []Value) E!Value {
 
 fn slurpF(args: []Value) E!Value {
     try arity(args, 1, std.math.maxInt(usize), "slurp");
-    if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "Cannot open <{s}> as a Reader.", .{try builtins.showValue(args[0])});
-    const path = str.bytesOf(args[0]);
+    if (@import("lib_io.zig").isReader(args[0])) return builtins.callNative("reader-rest*", &.{args[0]});
+    const path = try @import("interop.zig").pathArg(args[0]);
     const src = rt.readFile(path) orelse return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{path});
     return str.fromBytes(src);
 }
 
 fn spitF(args: []Value) E!Value {
     try arity(args, 2, std.math.maxInt(usize), "spit");
-    const path = str.bytesOf(args[0]);
+    if (args[0].is(.string_builder)) {
+        try @import("lib_str.zig").writeTo(args[0], (try builtins.callNative("str", &.{args[1]})).as(value.Str).bytes());
+        _ = try @import("lib_str.zig").stringMethod(args[0], "close", &.{});
+        return .nil;
+    }
+    const path = try @import("interop.zig").pathArg(args[0]);
     var append = false;
     var i: usize = 2;
     while (i + 1 < args.len) : (i += 2) {

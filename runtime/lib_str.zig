@@ -58,7 +58,9 @@ fn writeFd(fd: i32, b: []const u8) void {
 }
 
 /// A writer value: a StringBuilder whose aux is 1 for stdout, 2 for
-/// stderr, 0 for an in-memory writer (with-out-str, StringWriter).
+/// stderr, 0 for an in-memory writer (with-out-str, StringWriter), and a
+/// file's descriptor (3 and up) for a file writer (io/writer), unbuffered;
+/// closed_writer once closed.
 pub fn makeWriter(fd: u16) E!Value {
     const sb = try heap.alloc(value.StringBuilder, 0);
     sb.buf = null;
@@ -68,13 +70,24 @@ pub fn makeWriter(fd: u16) E!Value {
     return Value.fromObj(sb);
 }
 
+pub const closed_writer: u16 = 0xffff;
+
 pub fn writeTo(w: Value, b: []const u8) E!void {
     if (!w.is(.string_builder)) return err.throwf(.ClassCastException, "*out* is not a writer", .{});
     const sb = w.as(value.StringBuilder);
     switch (sb.h.aux) {
+        0 => try sbAppend(sb, b),
         1 => writeFd(1, b),
         2 => writeFd(2, b),
-        else => try sbAppend(sb, b),
+        closed_writer => return err.throwf(.IOException, "Stream closed", .{}),
+        else => |fd| {
+            var off: usize = 0;
+            while (off < b.len) {
+                const n = std.posix.write(fd, b[off..]) catch |e| return err.throwf(.IOException, "{s}", .{@errorName(e)});
+                if (n == 0) return err.throwf(.IOException, "write returned 0", .{});
+                off += n;
+            }
+        },
     }
 }
 
@@ -668,6 +681,26 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
         if (is(method, "flush")) {
             if (sb.h.aux == 1) flushStdout();
             return .nil;
+        }
+        if (is(method, "close") and args.len == 0) {
+            if (sb.h.aux == 1) flushStdout();
+            if (sb.h.aux > 2 and sb.h.aux != closed_writer) {
+                std.posix.close(sb.h.aux);
+                sb.h.aux = closed_writer;
+            }
+            return .nil;
+        }
+        if (is(method, "newLine") and args.len == 0) {
+            try writeTo(target, "\n");
+            return .nil;
+        }
+        if ((is(method, "write") or is(method, "append")) and args.len == 3 and args[0].is(.string)) {
+            const s = str.bytesOf(args[0]);
+            const off: usize = @intCast(try num.toLong(args[1]));
+            const len: usize = @intCast(try num.toLong(args[2]));
+            if (off > s.len or len > s.len - off) return err.throwf(.StringIndexOutOfBoundsException, "offset {d}, count {d}, length {d}", .{ off, len, s.len });
+            try writeTo(target, s[off .. off + len]);
+            return if (is(method, "append")) target else .nil;
         }
         if (is(method, "reverse")) {
             const r = try reverseStr(@constCast(&[_]Value{try str.fromBytes(sbString(target))}));

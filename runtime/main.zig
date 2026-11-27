@@ -20,11 +20,13 @@ const limits = @import("limits.zig");
 const Value = value.Value;
 
 const core_src = @embedFile("core.clj");
+const host_src = @embedFile("clj/host.clj");
 
 pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.set", .src = @embedFile("clj/set.clj") },
     .{ .name = "clojure.walk", .src = @embedFile("clj/walk.clj") },
     .{ .name = "clojure.edn", .src = @embedFile("clj/edn.clj") },
+    .{ .name = "clojure.java.io", .src = @embedFile("clj/io.clj") },
 };
 
 var exit_code: u8 = 0;
@@ -73,12 +75,13 @@ fn boot() !void {
     rt.booting = true;
     _ = try rt.loadString(core_src, try str.fromBytes("clojure/core.clj"));
     rt.booting = false;
+    _ = try rt.loadString(host_src, try str.fromBytes("fastbb/host.clj"));
     eval.popBindings();
     // bb preloads its libraries; fastbb creates their namespaces empty and
     // fills one on first use (rt.ensureLoaded). The user namespace starts
     // with bb's default aliases for the ones fastbb has.
     for (embedded_libs) |l| _ = try ns.findOrCreateNs(try ns.intern(null, l.name));
-    const aliases = [_][2][]const u8{ .{ "str", "clojure.string" }, .{ "set", "clojure.set" }, .{ "edn", "clojure.edn" } };
+    const aliases = [_][2][]const u8{ .{ "str", "clojure.string" }, .{ "set", "clojure.set" }, .{ "edn", "clojure.edn" }, .{ "io", "clojure.java.io" } };
     for (aliases) |a| {
         const target = ns.findNs(try ns.intern(null, a[1])) orelse continue;
         try ns.data(ns.user).aliases.put(try ns.intern(null, a[0]), Value.fromObj(target));

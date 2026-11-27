@@ -18,6 +18,7 @@ const printer = @import("printer.zig");
 const lib_seq = @import("lib_seq.zig");
 const lib_str = @import("lib_str.zig");
 const lib_ref = @import("lib_ref.zig");
+const limits = @import("limits.zig");
 const Value = value.Value;
 const E = err.Error;
 
@@ -37,7 +38,7 @@ pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     return Value.fromObj(n);
 }
 
-const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries };
+const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries };
 
 fn findEntry(name: []const u8) ?*const Entry {
     inline for (all_tables) |t| {
@@ -1318,6 +1319,39 @@ fn makeRecordClass(args: []Value) E!Value {
     return v;
 }
 
+/// (host-class* "java.io.File" super [iface ...] [field ...] {kw fn}): a
+/// Java class written in Clojure (clj/host.clj). The method map may hold
+/// :fastbb/new, the constructor, which takes the call's arguments and makes
+/// the instance with host-new*, and :fastbb/statics, a map of member name
+/// to value for Class/member.
+fn hostClassF(args: []Value) E!Value {
+    try arity(args, 5, 5, "host-class*");
+    const c = try heap.alloc(value.Class, 0);
+    c.name = try str.fromBytes(str.bytesOf(args[0]));
+    c.super = if (args[1].is(.class)) args[1] else classes.val(.Object);
+    c.ifaces = if (args[2] == .nil or coll.vecCount(args[2]) == 0) .nil else args[2];
+    c.fields = args[3];
+    c.methods = args[4];
+    c.record = false;
+    c.kind = 1;
+    classes.addHost(c) catch return err.throwf(.IllegalStateException, "more than {d} host classes (limits.host_classes_max)", .{limits.host_classes_max});
+    return Value.fromObj(c);
+}
+
+/// (host-new* class field ...): an instance with its fields, no constructor.
+fn hostNewF(args: []Value) E!Value {
+    if (args.len < 1 or !args[0].is(.class)) return err.throwf(.IllegalArgumentException, "host-new* needs a class", .{});
+    return newRecord(args[0], args[1..]);
+}
+
+/// A host class's :fastbb/... entry (new, statics), or null.
+pub fn hostEntry(c: *value.Class, key: []const u8) E!?Value {
+    if (c.kind != 1 or c.methods == .nil) return null;
+    const k = try ns.keyword(try str.fromBytes("fastbb"), try str.fromBytes(key));
+    const f = try coll.mapGet(c.methods, k, .unbound);
+    return if (f == .unbound) null else f;
+}
+
 /// (set-methods* class {kw fn}): the interface methods of a deftype or defrecord.
 fn setMethods(args: []Value) E!Value {
     try arity(args, 2, 2, "set-methods*");
@@ -1714,6 +1748,8 @@ pub const entries = [_]Entry{
     .{ .name = "subvec", .f = subvecF },
     .{ .name = "rseq", .f = rseqF },
     .{ .name = "make-record-class*", .f = makeRecordClass, .internal = true },
+    .{ .name = "host-class*", .f = hostClassF, .internal = true },
+    .{ .name = "host-new*", .f = hostNewF, .internal = true },
     .{ .name = "record-from-map*", .f = recordFromMap, .internal = true },
     .{ .name = "set-methods*", .f = setMethods, .internal = true },
     .{ .name = "make-reify-class*", .f = makeReifyClass, .internal = true },
