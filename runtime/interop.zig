@@ -71,6 +71,14 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
         if (is(member, "NaN")) return try num.makeDouble(std.math.nan(f64));
         if (is(member, "parseDouble") or is(member, "valueOf")) return try builtins.nativeByName("parse-double*");
         if (is(member, "isNaN")) return try builtins.nativeByName("NaN?");
+        var buf: [64]u8 = undefined;
+        const n = std.fmt.bufPrint(&buf, "double-{s}", .{member}) catch return null;
+        if (try builtins.nativeByNameOpt(n)) |f| return f;
+    }
+    if (is(c, "Float")) {
+        var buf: [64]u8 = undefined;
+        const n = std.fmt.bufPrint(&buf, "float-{s}", .{member}) catch return null;
+        if (try builtins.nativeByNameOpt(n)) |f| return f;
     }
     if (is(c, "Math") or is(c, "StrictMath")) {
         if (is(member, "PI")) return try num.makeDouble(std.math.pi);
@@ -285,6 +293,8 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
         const e = target.as(value.Exception);
         if (is(method, "getMessage") or is(method, "getLocalizedMessage")) return e.msg;
         if (is(method, "getCause")) return e.cause;
+        // FileSystemException(file): the message is the file.
+        if (is(method, "getFile") and classes.isa(e.class, classes.get(.FileSystemException))) return e.msg;
         if (is(method, "getData")) return e.data;
         if (is(method, "getStackTrace")) return coll.empty_vector;
         if (is(method, "printStackTrace")) return .nil;

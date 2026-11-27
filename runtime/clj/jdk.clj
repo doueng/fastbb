@@ -833,6 +833,37 @@
  {"of" (fn [] (new* HexFormat false))
   "fromHexDigits" (fn [s] (Long/parseLong (str s) 16))})
 
+;; ---------------------------------------------------------------- reflection
+;; java.lang.reflect as far as scripts look: a class's methods are Object's,
+;; and String's constructors are the JDK's, by parameter count only.
+
+(def Executable (fastbb.host/interface* "java.lang.reflect.Executable"))
+(def Member (fastbb.host/interface* "java.lang.reflect.Member"))
+
+(defhost Method "java.lang.reflect.Method" [cls nm n]
+  {:ifaces [Executable Member]}
+  (getName [_] nm)
+  (getParameterCount [_] n)
+  (getDeclaringClass [_] cls)
+  (toString [_] (str "public " (.getName cls) "." nm "(" n ")")))
+
+(defhost Constructor "java.lang.reflect.Constructor" [cls n]
+  {:ifaces [Executable Member]}
+  (getName [_] (.getName cls))
+  (getParameterCount [_] n)
+  (getDeclaringClass [_] cls)
+  (toString [_] (str "public " (.getName cls) "(" n ")")))
+
+(def ^:private object-methods [["equals" 1] ["toString" 0] ["hashCode" 0] ["getClass" 0] ["notify" 0] ["notifyAll" 0] ["wait" 0] ["wait" 1] ["wait" 2]])
+
+(def ^:private string-methods [["equals" 1] ["length" 0] ["toString" 0] ["hashCode" 0] ["getChars" 4] ["compareTo" 1] ["indexOf" 1] ["indexOf" 2] ["charAt" 1] ["substring" 1] ["substring" 2] ["isEmpty" 0] ["getBytes" 0] ["trim" 0] ["toUpperCase" 0] ["toLowerCase" 0]])
+
+(defn- class-methods [c]
+  (to-array (map (fn [[nm n]] (new* Method c nm n)) (if (= c String) string-methods object-methods))))
+
+(defn- class-constructors [c]
+  (to-array (map #(new* Constructor c %) (if (= c String) [1 4 2 2 3 1 1 3 1 1 0 4 2 4 3] [0]))))
+
 ;; ---------------------------------------------------------------- built-in classes
 ;; Methods of fastbb's built-in classes that are simplest in Clojure, found
 ;; by interop after its own (interop.zig, builtinMethod).
@@ -846,6 +877,14 @@
    "getPreferTable" (fn [mf] (prefers mf))
    "preferMethod" (fn [mf a b] (prefer-method mf a b) mf)
    "reset" (fn [mf] (remove-all-methods mf) mf)}
+  java.lang.Class
+  {"getMethods" class-methods
+   "getConstructors" class-constructors}
+  clojure.lang.Var
+  {"sym" (fn [v] (:name (meta v)))
+   "ns" (fn [v] (:ns (meta v)))
+   "isDynamic" (fn [v] (boolean (:dynamic (meta v))))
+   "toSymbol" (fn [v] (symbol (str (ns-name (:ns (meta v)))) (str (:name (meta v)))))}
   clojure.lang.Atom
   {"getWatches" (fn [a] (fastbb.impl/ref-watches* a))}
   java.lang.Iterable

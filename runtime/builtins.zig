@@ -103,6 +103,41 @@ fn add(args: []Value) E!Value {
     return acc;
 }
 
+/// unchecked-add and friends: two longs wrap, as Java's long arithmetic
+/// does; any other number is the checked operation.
+fn unchecked(comptime op: num.Op, args: []Value, name: []const u8) E!Value {
+    try arity(args, 2, 2, name);
+    const a = args[0];
+    const b = args[1];
+    if (num.isNumber(a) and num.isNumber(b) and num.kind(a) == .long and num.kind(b) == .long) {
+        const x = try num.toLong(a);
+        const y = try num.toLong(b);
+        return num.makeLong(switch (op) {
+            .add => x +% y,
+            .sub => x -% y,
+            .mul => x *% y,
+        });
+    }
+    return num.arith(op, a, b, false);
+}
+fn uncheckedAdd(args: []Value) E!Value {
+    return unchecked(.add, args, "unchecked-add");
+}
+fn uncheckedSub(args: []Value) E!Value {
+    return unchecked(.sub, args, "unchecked-subtract");
+}
+fn uncheckedMul(args: []Value) E!Value {
+    return unchecked(.mul, args, "unchecked-multiply");
+}
+fn uncheckedInc(args: []Value) E!Value {
+    try arity(args, 1, 1, "unchecked-inc");
+    return unchecked(.add, @constCast(&[_]Value{ args[0], Value.makeFix(1) }), "unchecked-inc");
+}
+fn uncheckedDec(args: []Value) E!Value {
+    try arity(args, 1, 1, "unchecked-dec");
+    return unchecked(.sub, @constCast(&[_]Value{ args[0], Value.makeFix(1) }), "unchecked-dec");
+}
+
 fn addP(args: []Value) E!Value {
     var acc = Value.makeFix(0);
     for (args) |x| acc = try num.arith(.add, acc, x, true);
@@ -446,6 +481,11 @@ fn uncheckedByteF(args: []Value) E!Value {
     try arity(args, 1, 1, "unchecked-byte");
     const l = if (args[0].isChar()) @as(i64, args[0].char()) else try num.toLong(args[0]);
     return num.makeByte(@truncate(l));
+}
+fn uncheckedIntF(args: []Value) E!Value {
+    try arity(args, 1, 1, "unchecked-int");
+    const l = if (args[0].isChar()) @as(i64, args[0].char()) else try num.toLong(args[0]);
+    return num.makeLong(@as(i32, @truncate(l)));
 }
 fn uncheckedShortF(args: []Value) E!Value {
     try arity(args, 1, 1, "unchecked-short");
@@ -1670,10 +1710,11 @@ pub const entries = [_]Entry{
     .{ .name = "inc'", .f = incP },
     .{ .name = "dec", .f = dec },
     .{ .name = "dec'", .f = decP },
-    .{ .name = "unchecked-inc", .f = inc },
-    .{ .name = "unchecked-dec", .f = dec },
-    .{ .name = "unchecked-add", .f = add },
-    .{ .name = "unchecked-multiply", .f = mul },
+    .{ .name = "unchecked-inc", .f = uncheckedInc },
+    .{ .name = "unchecked-dec", .f = uncheckedDec },
+    .{ .name = "unchecked-add", .f = uncheckedAdd },
+    .{ .name = "unchecked-subtract", .f = uncheckedSub },
+    .{ .name = "unchecked-multiply", .f = uncheckedMul },
     .{ .name = "quot", .f = quot },
     .{ .name = "rem", .f = rem },
     .{ .name = "mod", .f = mod },
@@ -1714,7 +1755,7 @@ pub const entries = [_]Entry{
     .{ .name = "byte", .f = byteF },
     .{ .name = "unchecked-byte", .f = uncheckedByteF },
     .{ .name = "unchecked-short", .f = uncheckedShortF },
-    .{ .name = "unchecked-int", .f = longF },
+    .{ .name = "unchecked-int", .f = uncheckedIntF },
     .{ .name = "unchecked-long", .f = longF },
     .{ .name = "double", .f = doubleF },
     .{ .name = "float", .f = doubleF },

@@ -26,7 +26,7 @@ fn cpath(v: Value, buf: *[posix.PATH_MAX + 1]u8) E![:0]const u8 {
     return buf[0..s.len :0];
 }
 
-/// (file-stat* path follow?) -> [type size mtime-ms mode] or nil, type
+/// (file-stat* path follow?) -> [type size mtime-ms mode uid gid atime-ms] or nil, type
 /// :file, :dir, :link or :other.
 fn statF(args: []Value) E!Value {
     try arity(args, 2, "file-stat*");
@@ -43,7 +43,9 @@ fn statF(args: []Value) E!Value {
     const ns = @import("ns.zig");
     const mt = st.mtime();
     const ms = mt.sec * 1000 + @divTrunc(mt.nsec, 1_000_000);
-    return coll.vectorFrom(&.{ try ns.kw(kind), try num.makeLong(st.size), try num.makeLong(ms), try num.makeLong(st.mode & 0o7777) });
+    const at = st.atime();
+    const ams = at.sec * 1000 + @divTrunc(at.nsec, 1_000_000);
+    return coll.vectorFrom(&.{ try ns.kw(kind), try num.makeLong(st.size), try num.makeLong(ms), try num.makeLong(st.mode & 0o7777), try num.makeLong(st.uid), try num.makeLong(st.gid), try num.makeLong(ams) });
 }
 
 /// (file-access* path mode): access(2), mode 4 read, 2 write, 1 execute.
@@ -184,7 +186,34 @@ fn chmodF(args: []Value) E!Value {
     return .true;
 }
 
+/// (file-read-bytes* path) -> the file's bytes as a byte[], or nil.
+fn readBytesF(args: []Value) E!Value {
+    try arity(args, 1, "file-read-bytes*");
+    if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "path must be a string", .{});
+    const text = @import("rt.zig").readFile(str.bytesOf(args[0])) orelse return .nil;
+    return @import("lib_str.zig").byteArray(text);
+}
+
+/// (file-write-bytes* path bytes append?) -> true; creates the file.
+fn writeBytesF(args: []Value) E!Value {
+    try arity(args, 3, "file-write-bytes*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    const bytes = try @import("lib_str.zig").bytesArg(args[1]);
+    const flags: posix.O = .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = args[2].truthy(), .TRUNC = !args[2].truthy(), .CLOEXEC = true };
+    const fd = posix.openZ(p, flags, 0o644) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
+    defer posix.close(fd);
+    var off: usize = 0;
+    var tries: u32 = 0;
+    while (off < bytes.len and tries < 1 << 20) : (tries += 1) {
+        off += posix.write(fd, bytes[off..]) catch return err.throwf(.IOException, "write failed: {s}", .{p});
+    }
+    return .true;
+}
+
 pub const entries = [_]Entry{
+    .{ .name = "file-read-bytes*", .f = readBytesF, .internal = true },
+    .{ .name = "file-write-bytes*", .f = writeBytesF, .internal = true },
     .{ .name = "file-stat*", .f = statF, .internal = true },
     .{ .name = "file-access*", .f = accessF, .internal = true },
     .{ .name = "file-list*", .f = listF, .internal = true },

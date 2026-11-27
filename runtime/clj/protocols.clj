@@ -19,3 +19,13 @@ defaults to returning v."))
 (extend-protocol Navigable
   Object
   (nav [_ _ x] x))
+
+;; bb exposes IKVReduce for satisfies? only, and every value satisfies it.
+(defprotocol IKVReduce
+  (kv-reduce [amap f init]))
+
+(extend-protocol IKVReduce
+  nil
+  (kv-reduce [_ _ init] init)
+  Object
+  (kv-reduce [amap f init] (reduce-kv f init amap)))

@@ -128,6 +128,9 @@
               (< i 100) (recur (inc i))
               :else (throw (java.io.IOException. "Could not create a temp file")))))))
 
+(def FileFilter (interface* "java.io.FileFilter"))
+(def FilenameFilter (interface* "java.io.FilenameFilter"))
+
 (defhost File "java.io.File" [path]
   {:ifaces [Comparable]
    :new (fn
@@ -190,7 +193,7 @@
   (listFiles [this filt]
     (some->> (fastbb.impl/file-list* (absolute* path))
              (map #(child-file* path %))
-             (filter #(.accept filt %))
+             (filter #(if (instance? FilenameFilter filt) (.accept filt this (.getName %)) (.accept filt %)))
              (into-array)))
   (mkdir [_] (fastbb.impl/file-mkdir* (absolute* path)))
   (mkdirs [this]

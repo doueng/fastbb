@@ -347,14 +347,14 @@ pub fn resolveGlobal(form: Value, must: bool) E!Value {
                 if (ns.lookup(ns.core, nm)) |m| return m;
             }
             if (!must) return .unbound;
-            return err.exInfo("Could not resolve symbol: {s}", .{showForm(form)}, .nil);
+            return err.exInfo("Unable to resolve symbol: {s}", .{showForm(form)}, .nil);
         }
         if (try interop.staticMember(nsname, ns.symName(form))) |m| return m;
         if (try classValueMember(nsname, ns.symName(form))) |m| return m;
         if (!must) return .unbound;
         if (classes.byName(nsname) != null or rt.recordClass(nsname) != null)
             return err.throwf(.IllegalArgumentException, "No matching field found: {s} for class {s}", .{ ns.symName(form), nsname });
-        return err.exInfo("Could not resolve symbol: {s}", .{showForm(form)}, .nil);
+        return err.exInfo("Unable to resolve symbol: {s}", .{showForm(form)}, .nil);
     }
     if (ns.lookup(cur, s)) |m| return m;
     const name = ns.symName(form);

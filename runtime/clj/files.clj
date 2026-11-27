@@ -1,0 +1,341 @@
+;; java.nio.file.Files and its attribute classes over lib_fs natives: the
+;; calls scripts make before babashka.fs (stage 4 grows this to the effects
+;; corpus). Paths are fastbb.host's UnixPath; a missing file is
+;; NoSuchFileException with the path as given, as in Java.
+(ns fastbb.files
+  (:require [fastbb.host :refer [defhost new*]]))
+
+(defn- pstr [p]
+  (cond (string? p) p
+        (instance? java.io.File p) (.getPath p)
+        :else (str p)))
+
+(defn- abs [p] (fastbb.host/absolute* (pstr p)))
+
+(defn- follow? [opts]
+  (not-any? #(= "NOFOLLOW_LINKS" (str %)) (if (and (= 1 (count opts)) (some-> (first opts) class .isArray)) (seq (first opts)) opts)))
+
+(defn- stat
+  ([p] (stat p true))
+  ([p follow] (fastbb.impl/file-stat* (abs p) follow)))
+
+(defn- stat! [p follow]
+  (or (stat p follow) (throw (java.nio.file.NoSuchFileException. (pstr p)))))
+
+;; ---------------------------------------------------------------- options
+
+(def OpenOption (fastbb.host/interface* "java.nio.file.OpenOption"))
+(def CopyOption (fastbb.host/interface* "java.nio.file.CopyOption"))
+(def FileAttribute (fastbb.host/interface* "java.nio.file.attribute.FileAttribute"))
+(def FileVisitOption (fastbb.host/interface* "java.nio.file.FileVisitOption"))
+
+(fastbb.host/defenum StandardOpenOption "java.nio.file.StandardOpenOption"
+  ["READ" "WRITE" "APPEND" "TRUNCATE_EXISTING" "CREATE" "CREATE_NEW" "DELETE_ON_CLOSE" "SPARSE" "SYNC" "DSYNC"])
+
+(fastbb.host/defenum StandardCopyOption "java.nio.file.StandardCopyOption"
+  ["REPLACE_EXISTING" "COPY_ATTRIBUTES" "ATOMIC_MOVE"])
+
+(defhost LinkOption "java.nio.file.LinkOption" [nm]
+  {:ifaces [OpenOption CopyOption]}
+  (toString [_] nm)
+  (name [_] nm))
+
+(fastbb.impl/host-statics!* LinkOption {"NOFOLLOW_LINKS" (new* LinkOption "NOFOLLOW_LINKS")})
+
+;; ---------------------------------------------------------------- FileTime
+
+(defhost FileTime "java.nio.file.attribute.FileTime" [ms]
+  {:ifaces [Comparable]}
+  (toMillis [_] ms)
+  (toInstant [_] (java.time.Instant/ofEpochMilli ms))
+  (compareTo [_ o] (compare ms (.toMillis o)))
+  (equals [_ o] (and (instance? FileTime o) (= ms (.toMillis o))))
+  (hashCode [_] (hash ms))
+  (toString [_] (str (java.time.Instant/ofEpochMilli ms))))
+
+(fastbb.impl/host-statics!*
+ FileTime
+ {"fromMillis" (fn [ms] (new* FileTime ms))
+  "from" (fn ([inst] (new* FileTime (.toEpochMilli inst)))
+             ([n unit] (new* FileTime (.toMillis unit n))))})
+
+;; ---------------------------------------------------------------- principals
+
+(def UserPrincipal (fastbb.host/interface* "java.nio.file.attribute.UserPrincipal"))
+(def GroupPrincipal (fastbb.host/interface* "java.nio.file.attribute.GroupPrincipal"))
+
+(defn- id-names [file]
+  (into {} (keep (fn [line] (let [[nm _ id] (clojure.string/split line #":")]
+                              (when-let [n (some-> id parse-long)] [n nm]))))
+        (some-> (fastbb.impl/file-read-bytes* file) (String. "UTF-8") clojure.string/split-lines)))
+
+(defhost User "sun.nio.fs.UnixUserPrincipals$User" [id nm]
+  {:ifaces [UserPrincipal]}
+  (getName [_] nm)
+  (toString [_] nm)
+  (equals [_ o] (and (instance? User o) (= id (fastbb.impl/field* o 0))))
+  (hashCode [_] (hash id)))
+
+(defhost Group "sun.nio.fs.UnixUserPrincipals$Group" [id nm]
+  {:ifaces [GroupPrincipal UserPrincipal]}
+  (getName [_] nm)
+  (toString [_] nm)
+  (equals [_ o] (and (instance? Group o) (= id (fastbb.impl/field* o 0))))
+  (hashCode [_] (hash id)))
+
+(defn- user [uid] (new* User uid (get (id-names "/etc/passwd") uid (str uid))))
+(defn- group [gid] (new* Group gid (get (id-names "/etc/group") gid (str gid))))
+
+;; ---------------------------------------------------------------- permissions
+
+(fastbb.host/defenum PosixFilePermission "java.nio.file.attribute.PosixFilePermission"
+  ["OWNER_READ" "OWNER_WRITE" "OWNER_EXECUTE" "GROUP_READ" "GROUP_WRITE" "GROUP_EXECUTE" "OTHERS_READ" "OTHERS_WRITE" "OTHERS_EXECUTE"])
+
+(def ^:private perm-names ["OWNER_READ" "OWNER_WRITE" "OWNER_EXECUTE" "GROUP_READ" "GROUP_WRITE" "GROUP_EXECUTE" "OTHERS_READ" "OTHERS_WRITE" "OTHERS_EXECUTE"])
+
+(defn- perm [nm] (java.nio.file.attribute.PosixFilePermission/valueOf nm))
+
+(defn- mode->perms [mode]
+  (java.util.HashSet. (set (keep-indexed (fn [i nm] (when (bit-test mode (- 8 i)) (perm nm))) perm-names))))
+
+(defn- perms->mode [perms]
+  (reduce (fn [m p] (bit-set m (- 8 (.indexOf ^java.util.List perm-names (str p))))) 0 perms))
+
+(def PosixFilePermissions (fastbb.impl/host-class* "java.nio.file.attribute.PosixFilePermissions" nil [] [] {}))
+
+(fastbb.impl/host-statics!*
+ PosixFilePermissions
+ {"toString" (fn [perms]
+                 (let [m (perms->mode perms)]
+                   (apply str (map-indexed (fn [i c] (if (bit-test m (- 8 i)) c \-)) "rwxrwxrwx"))))
+  "fromString" (fn [s]
+                   (when-not (re-matches #"[r-][w-][x-][r-][w-][x-][r-][w-][x-]" (str s))
+                     (throw (IllegalArgumentException. "Invalid mode")))
+                   (mode->perms (reduce (fn [m [i c]] (if (= c \-) m (bit-set m (- 8 i)))) 0 (map-indexed vector s))))
+  "asFileAttribute" (fn [perms] {:fastbb/perms perms})})
+
+;; ---------------------------------------------------------------- attributes
+
+(def BasicFileAttributes (fastbb.host/interface* "java.nio.file.attribute.BasicFileAttributes"))
+(def PosixFileAttributes (fastbb.host/interface* "java.nio.file.attribute.PosixFileAttributes"))
+
+(defhost UnixFileAttributes "sun.nio.fs.UnixFileAttributes" [st]
+  {:ifaces [PosixFileAttributes BasicFileAttributes]}
+  (isRegularFile [_] (= :file (nth st 0)))
+  (isDirectory [_] (= :dir (nth st 0)))
+  (isSymbolicLink [_] (= :link (nth st 0)))
+  (isOther [_] (= :other (nth st 0)))
+  (size [_] (nth st 1))
+  (lastModifiedTime [_] (new* FileTime (nth st 2)))
+  (lastAccessTime [_] (new* FileTime (nth st 6)))
+  (creationTime [_] (new* FileTime (nth st 2)))
+  (fileKey [_] nil)
+  (permissions [_] (mode->perms (nth st 3)))
+  (owner [_] (user (nth st 4)))
+  (group [_] (group (nth st 5))))
+
+(def FileAttributeView (fastbb.host/interface* "java.nio.file.attribute.FileAttributeView"))
+(def BasicFileAttributeView (fastbb.host/interface* "java.nio.file.attribute.BasicFileAttributeView"))
+(def PosixFileAttributeView (fastbb.host/interface* "java.nio.file.attribute.PosixFileAttributeView"))
+(def UserDefinedFileAttributeView (fastbb.host/interface* "java.nio.file.attribute.UserDefinedFileAttributeView"))
+
+(defhost AttributeView "sun.nio.fs.LinuxFileAttributeView" [path follow kind]
+  {:ifaces [PosixFileAttributeView BasicFileAttributeView FileAttributeView]}
+  (name [_] kind)
+  (readAttributes [_] (new* UnixFileAttributes (stat! path follow)))
+  (setPermissions [_ perms] (fastbb.impl/file-chmod* (abs path) (perms->mode perms)) nil)
+  (setTimes [_ mtime _ _] (when mtime (fastbb.impl/file-set-mtime* (abs path) (.toMillis mtime))) nil))
+
+;; Extended attributes are not read: the view exists, its list is empty.
+(defhost UserAttributeView "sun.nio.fs.LinuxUserDefinedFileAttributeView" [path]
+  {:ifaces [UserDefinedFileAttributeView FileAttributeView]}
+  (name [_] "user")
+  (list [_] (java.util.ArrayList.)))
+
+;; ---------------------------------------------------------------- directory streams
+
+(def DirectoryStream (fastbb.host/interface* "java.nio.file.DirectoryStream"))
+
+(defhost DirStream "sun.nio.fs.UnixDirectoryStream" [entries]
+  {:ifaces [DirectoryStream java.io.Closeable java.lang.Iterable]}
+  (seq [_] (seq entries))
+  (iterator [_] (fastbb.jdk/iterator* entries))
+  (forEach [_ f] (run! #(if (fn? f) (f %) (.accept f %)) entries))
+  (close [_] nil))
+
+(defn glob->regex
+  "A java.nio glob as a regex: * and ? within a name, ** across, {a,b}
+  alternatives and [...] classes."
+  [glob]
+  (loop [cs (seq glob) out "" depth 0]
+    (if-let [c (first cs)]
+      (let [nxt (second cs)]
+        (case c
+          \* (if (= nxt \*) (recur (nnext cs) (str out ".*") depth) (recur (next cs) (str out "[^/]*") depth))
+          \? (recur (next cs) (str out "[^/]") depth)
+          \{ (recur (next cs) (str out "(?:") (inc depth))
+          \} (recur (next cs) (str out ")") (dec depth))
+          \, (recur (next cs) (str out (if (pos? depth) "|" ",")) depth)
+          \[ (let [[cls more] (split-with #(not= \] %) (next cs))]
+                (recur (next more) (str out "[" (clojure.string/replace (apply str cls) #"^!" "^") "]") depth))
+          \\ (recur (nnext cs) (str out (java.util.regex.Pattern/quote (str nxt))) depth)
+          (recur (next cs) (str out (if (re-find #"[.()+|^$@%]" (str c)) (str "\\" c) c)) depth)))
+      out)))
+
+(defn- dir-entries [dir]
+  (let [names (fastbb.impl/file-list* (abs dir))]
+    (when (nil? names)
+      (if (stat dir)
+        (throw (java.nio.file.NotDirectoryException. (pstr dir)))
+        (throw (java.nio.file.NoSuchFileException. (pstr dir)))))
+    (map #(.resolve dir %) (sort names))))
+
+(defn- new-directory-stream
+  ([dir] (new* DirStream (vec (dir-entries dir))))
+  ([dir f]
+   (let [keep? (if (string? f)
+                 (let [re (re-pattern (glob->regex f))] #(re-matches re (str (.getFileName %))))
+                 #(if (fn? f) (f %) (.accept f %)))]
+     (new* DirStream (vec (filter keep? (dir-entries dir)))))))
+
+;; ---------------------------------------------------------------- Files
+
+(defn- read-bytes [p]
+  (when-not (stat p) (throw (java.nio.file.NoSuchFileException. (pstr p))))
+  (or (fastbb.impl/file-read-bytes* (abs p)) (throw (java.nio.file.AccessDeniedException. (pstr p)))))
+
+(defn- write-bytes [p bs opts]
+  (let [opts (set (map str (if (and (= 1 (count opts)) (some-> (first opts) class .isArray)) (seq (first opts)) opts)))]
+    (when (and (contains? opts "CREATE_NEW") (stat p false))
+      (throw (java.nio.file.FileAlreadyExistsException. (pstr p))))
+    (fastbb.impl/file-write-bytes* (abs p) bs (contains? opts "APPEND"))
+    p))
+
+(defn- charset-of [args]
+  (or (first (filter #(not (or (some-> % class .isArray) (instance? LinkOption %))) args)) "UTF-8"))
+
+(defn- create-directory [p]
+  (cond (stat p false) (throw (java.nio.file.FileAlreadyExistsException. (pstr p)))
+        (fastbb.impl/file-mkdir* (abs p)) p
+        :else (throw (java.nio.file.NoSuchFileException. (pstr p)))))
+
+(defn- create-directories [p]
+  (let [st (stat p)]
+    (cond (= :dir (first st)) p
+          st (throw (java.nio.file.FileAlreadyExistsException. (pstr p)))
+          :else (do (when-let [parent (.getParent (.toAbsolutePath p))] (create-directories parent))
+                    (create-directory p)))))
+
+(defn- delete! [p]
+  (or (fastbb.impl/file-delete* (abs p))
+      (if (stat p false)
+        (throw (java.nio.file.DirectoryNotEmptyException. (pstr p)))
+        (throw (java.nio.file.NoSuchFileException. (pstr p))))))
+
+(def Files (fastbb.impl/host-class* "java.nio.file.Files" nil [] [] {}))
+
+(fastbb.impl/host-statics!*
+ Files
+ {"exists" (fn [p & opts] (some? (stat p (follow? opts))))
+  "notExists" (fn [p & opts] (nil? (stat p (follow? opts))))
+  "isDirectory" (fn [p & opts] (= :dir (first (stat p (follow? opts)))))
+  "isRegularFile" (fn [p & opts] (= :file (first (stat p (follow? opts)))))
+  "isSymbolicLink" (fn [p] (= :link (first (stat p false))))
+  "isReadable" (fn [p] (fastbb.impl/file-access* (abs p) 4))
+  "isWritable" (fn [p] (fastbb.impl/file-access* (abs p) 2))
+  "isExecutable" (fn [p] (fastbb.impl/file-access* (abs p) 1))
+  "isHidden" (fn [p] (clojure.string/starts-with? (str (.getFileName p)) "."))
+  "isSameFile" (fn [a b] (= (fastbb.impl/file-realpath* (abs a)) (fastbb.impl/file-realpath* (abs b))))
+  "size" (fn [p] (nth (stat! p true) 1))
+  "getLastModifiedTime" (fn [p & opts] (new* FileTime (nth (stat! p (follow? opts)) 2)))
+  "setLastModifiedTime" (fn [p t] (stat! p true) (fastbb.impl/file-set-mtime* (abs p) (.toMillis t)) p)
+  "getPosixFilePermissions" (fn [p & opts] (mode->perms (nth (stat! p (follow? opts)) 3)))
+  "setPosixFilePermissions" (fn [p perms] (stat! p true) (fastbb.impl/file-chmod* (abs p) (perms->mode perms)) p)
+  "getOwner" (fn [p & opts] (user (nth (stat! p (follow? opts)) 4)))
+  "readAttributes" (fn [p kind & opts]
+                       (let [st (stat! p (follow? opts))]
+                         (if (string? kind)
+                           (throw (UnsupportedOperationException. "readAttributes by name"))
+                           (new* UnixFileAttributes st))))
+  "getFileAttributeView" (fn [p kind & opts]
+                             (cond (= kind UserDefinedFileAttributeView) (new* UserAttributeView p)
+                                   (#{PosixFileAttributeView BasicFileAttributeView} kind) (new* AttributeView p (follow? opts) (if (= kind PosixFileAttributeView) "posix" "basic"))
+                                   :else nil))
+  "readAllBytes" read-bytes
+  "readString" (fn [p & cs] (String. (read-bytes p) (str (or (first cs) "UTF-8"))))
+  "readAllLines" (fn [p & cs] (java.util.ArrayList. (vec (clojure.string/split-lines (String. (read-bytes p) (str (or (first cs) "UTF-8")))))))
+  "lines" (fn [p & cs] (fastbb.jdk/stream* (clojure.string/split-lines (String. (read-bytes p) (str (or (first cs) "UTF-8"))))))
+  "write" (fn [p x & opts]
+              (if (bytes? x)
+                (write-bytes p x opts)
+                (let [cs (if (and (seq opts) (not (some-> (first opts) class .isArray))) (first opts) "UTF-8")
+                      opts (if (= cs "UTF-8") opts (rest opts))]
+                  (write-bytes p (.getBytes (apply str (map #(str % "\n") x)) (str cs)) opts))))
+  "writeString" (fn [p s & opts]
+                    (let [cs (if (and (seq opts) (not (some-> (first opts) class .isArray))) (first opts) "UTF-8")
+                          opts (if (= cs "UTF-8") opts (rest opts))]
+                      (write-bytes p (.getBytes (str s) (str cs)) opts)))
+  "createFile" (fn [p & _] (if (fastbb.impl/file-create* (abs p)) p (throw (java.nio.file.FileAlreadyExistsException. (pstr p)))))
+  "createDirectory" (fn [p & _] (create-directory p))
+  "createDirectories" (fn [p & _] (create-directories p))
+  "createTempFile" (fn [& args]
+                       (let [[dir prefix suffix] (if (string? (first args)) (cons nil args) args)]
+                         (.toPath (fastbb.host/make-temp-file* (or prefix "") (or suffix ".tmp") dir))))
+  "createTempDirectory" (fn [& args]
+                            (let [[dir prefix] (if (or (string? (first args)) (nil? (first args))) [nil (first args)] args)
+                                  base (if dir (pstr dir) (or (System/getProperty "java.io.tmpdir") "/tmp"))]
+                              (loop [i 0]
+                                (let [p (str base "/" prefix (Math/abs (long (rand-int Integer/MAX_VALUE))))]
+                                  (cond (fastbb.impl/file-mkdir* p) (fastbb.host/path* p)
+                                        (< i 100) (recur (inc i))
+                                        :else (throw (java.io.IOException. "Could not create a temp directory")))))))
+  "delete" (fn [p] (delete! p) nil)
+  "deleteIfExists" (fn [p] (if (stat p false) (do (delete! p) true) false))
+  "copy" (fn [a b & opts]
+             (let [replace? (some #(= "REPLACE_EXISTING" (str %)) (if (and (= 1 (count opts)) (some-> (first opts) class .isArray)) (seq (first opts)) opts))]
+               (when (and (stat b false) (not replace?)) (throw (java.nio.file.FileAlreadyExistsException. (pstr b))))
+               (if (= :dir (first (stat a)))
+                 (create-directory b)
+                 (write-bytes b (read-bytes a) nil))
+               b))
+  "move" (fn [a b & opts]
+             (let [replace? (some #(= "REPLACE_EXISTING" (str %)) (if (and (= 1 (count opts)) (some-> (first opts) class .isArray)) (seq (first opts)) opts))]
+               (when-not (stat a false) (throw (java.nio.file.NoSuchFileException. (pstr a))))
+               (when (and (stat b false) (not replace?)) (throw (java.nio.file.FileAlreadyExistsException. (pstr b))))
+               (fastbb.impl/file-rename* (abs a) (abs b))
+               b))
+  "list" (fn [dir] (fastbb.jdk/stream* (dir-entries dir)))
+  "newDirectoryStream" new-directory-stream
+  "newBufferedReader" (fn [p & cs] (java.io.BufferedReader. (java.io.StringReader. (String. (read-bytes p) (str (or (first cs) "UTF-8"))))))})
+
+;; ---------------------------------------------------------------- FileSystems
+
+(defhost PathMatcher "sun.nio.fs.UnixFileSystem$3" [re]
+  {}
+  (matches [_ p] (boolean (re-matches re (str p)))))
+
+(defhost FileSystem "sun.nio.fs.LinuxFileSystem" []
+  {}
+  (getSeparator [_] "/")
+  (getPath [_ p & more] (apply fastbb.host/get-path* (pstr p) (map pstr (if (and (= 1 (count more)) (some-> (first more) class .isArray)) (seq (first more)) more))))
+  (getPathMatcher [_ spec]
+    (let [[_ syntax pat] (re-matches #"(?s)([^:]+):(.*)" (str spec))]
+      (case syntax
+        "glob" (new* PathMatcher (re-pattern (glob->regex pat)))
+        "regex" (new* PathMatcher (re-pattern pat))
+        (throw (UnsupportedOperationException. (str "Syntax '" syntax "' not recognized"))))))
+  (isOpen [_] true)
+  (isReadOnly [_] false)
+  (toString [_] "sun.nio.fs.LinuxFileSystem"))
+
+(def ^:private default-fs (new* FileSystem))
+
+(def FileSystems (fastbb.impl/host-class* "java.nio.file.FileSystems" nil [] [] {}))
+
+(fastbb.impl/host-statics!*
+ FileSystems
+ {"getDefault" (fn [] default-fs)
+  "getFileSystem" (fn [uri]
+                      (if (= "file" (.getScheme uri))
+                        default-fs
+                        (throw (java.nio.file.FileSystemNotFoundException.))))})

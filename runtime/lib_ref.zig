@@ -876,6 +876,24 @@ fn sysSleep(args: []Value) E!Value {
     if (ms > 0) std.Thread.sleep(@as(u64, @intCast(ms)) * std.time.ns_per_ms);
     return .nil;
 }
+/// System/arraycopy between arrays of one kind; overlapping ranges copy
+/// as if through a temporary, as in Java.
+fn arraycopy(args: []Value) E!Value {
+    try arity(args, 5, 5, "System/arraycopy");
+    if (!args[0].is(.array) or !args[2].is(.array)) return err.throwf(.NullPointerException, "arraycopy: array is null or not an array", .{});
+    const src = args[0].as(value.Array);
+    const dst = args[2].as(value.Array);
+    if (src.kind != dst.kind) return err.throwf(.ArrayStoreException, "arraycopy: type mismatch", .{});
+    const sp = try num.toLong(args[1]);
+    const dp = try num.toLong(args[3]);
+    const n = try num.toLong(args[4]);
+    if (sp < 0 or dp < 0 or n < 0 or sp + n > src.len or dp + n > dst.len)
+        return err.throwf(.ArrayIndexOutOfBoundsException, "arraycopy: last source index {d} out of bounds for length {d}", .{ sp + n, src.len });
+    const s = src.items()[@intCast(sp)..@intCast(sp + n)];
+    const d = dst.items()[@intCast(dp)..@intCast(dp + n)];
+    if (@intFromPtr(d.ptr) <= @intFromPtr(s.ptr)) std.mem.copyForwards(Value, d, s) else std.mem.copyBackwards(Value, d, s);
+    return .nil;
+}
 fn identityHash(args: []Value) E!Value {
     try arity(args, 1, 1, "System/identityHashCode");
     const x = args[0].bits() >> 3;
@@ -889,6 +907,30 @@ fn d1(args: []Value, name: []const u8) E!f64 {
 }
 fn mathSqrt(args: []Value) E!Value {
     return num.makeDouble(@sqrt(try d1(args, "Math/sqrt")));
+}
+/// Float/floatToIntBits and friends, for ByteBuffer (clj/nio.clj).
+fn floatToIntBits(args: []Value) E!Value {
+    const f: f32 = @floatCast(try d1(args, "Float/floatToIntBits"));
+    const bits: i32 = if (std.math.isNan(f)) 0x7fc00000 else @bitCast(f);
+    return num.makeLong(bits);
+}
+fn intBitsToFloat(args: []Value) E!Value {
+    try arity(args, 1, 1, "Float/intBitsToFloat");
+    const n: u32 = @truncate(@as(u64, @bitCast(try num.toLong(args[0]))));
+    const f: f32 = @bitCast(n);
+    return num.makeDouble(f);
+}
+fn doubleToLongBits(args: []Value) E!Value {
+    const d = try d1(args, "Double/doubleToLongBits");
+    const bits: i64 = if (std.math.isNan(d)) 0x7ff8000000000000 else @bitCast(d);
+    return num.makeLong(bits);
+}
+fn doubleToRawLongBits(args: []Value) E!Value {
+    return num.makeLong(@as(i64, @bitCast(try d1(args, "Double/doubleToRawLongBits"))));
+}
+fn longBitsToDouble(args: []Value) E!Value {
+    try arity(args, 1, 1, "Double/longBitsToDouble");
+    return num.makeDouble(@as(f64, @bitCast(try num.toLong(args[0]))));
 }
 fn mathCbrt(args: []Value) E!Value {
     return num.makeDouble(std.math.cbrt(try d1(args, "Math/cbrt")));
@@ -1171,8 +1213,15 @@ pub const entries = [_]Entry{
     .{ .name = "system-getProperty", .f = sysProperty, .internal = true },
     .{ .name = "system-sleep", .f = sysSleep, .internal = true },
     .{ .name = "system-identityHashCode", .f = identityHash, .internal = true },
+    .{ .name = "system-arraycopy", .f = arraycopy, .internal = true },
     .{ .name = "math-sqrt", .f = mathSqrt, .internal = true },
     .{ .name = "math-cbrt", .f = mathCbrt, .internal = true },
+    .{ .name = "float-floatToIntBits", .f = floatToIntBits, .internal = true },
+    .{ .name = "float-floatToRawIntBits", .f = floatToIntBits, .internal = true },
+    .{ .name = "float-intBitsToFloat", .f = intBitsToFloat, .internal = true },
+    .{ .name = "double-doubleToLongBits", .f = doubleToLongBits, .internal = true },
+    .{ .name = "double-doubleToRawLongBits", .f = doubleToRawLongBits, .internal = true },
+    .{ .name = "double-longBitsToDouble", .f = longBitsToDouble, .internal = true },
     .{ .name = "math-floor", .f = mathFloor, .internal = true },
     .{ .name = "math-ceil", .f = mathCeil, .internal = true },
     .{ .name = "math-round", .f = mathRound, .internal = true },
