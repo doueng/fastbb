@@ -436,6 +436,22 @@ pub fn countSeq(v: Value) E!u64 {
     return n;
 }
 
+/// What is left of a vector's seq, its leaves copied whole.
+fn vecSeqSlice(vs: *value.VecSeq) E![]Value {
+    std.debug.assert(vs.i <= vs.end and vs.end <= vs.vec.count);
+    const len: usize = vs.end - vs.i;
+    const p: [*]Value = @ptrCast(@alignCast(try heap.bytes(len * 8 + 8)));
+    var i: u32 = vs.i;
+    while (i < vs.end) {
+        const leaf = coll.vecLeaf(vs.vec, i);
+        const from = i & 31;
+        const k = @min(leaf.len - from, vs.end - i);
+        @memcpy(p[i - vs.i ..][0..k], leaf[from..][0..k]);
+        i += @intCast(k);
+    }
+    return p[0..len];
+}
+
 /// Every element of a seqable, into a new array on the heap.
 pub fn toSlice(v: Value) E![]Value {
     if (v.is(.vector)) {
@@ -448,10 +464,13 @@ pub fn toSlice(v: Value) E![]Value {
         }
         return p[0..vec.count];
     }
+    if (v.is(.vec_seq)) return vecSeqSlice(v.as(value.VecSeq));
     var cap: usize = 16;
     var p: [*]Value = @ptrCast(@alignCast(try heap.bytes(cap * 8)));
     var n: usize = 0;
     var s = try seq(v);
+    // A lazy seq that ends up a vector's seq (drop-while over a vector).
+    if (s != .nil and s.is(.vec_seq)) return vecSeqSlice(s.as(value.VecSeq));
     while (s != .nil) {
         if (s.is(.chunked_cons)) {
             const ch = s.as(value.ChunkedCons).chunk.as(value.Chunk);

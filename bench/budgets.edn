@@ -23,4 +23,6 @@
            :maps {:max-ms 115}
            :vec {:max-ms 80}
            :edn {:max-ms 205}
+           ;; Stage 3: the relay filter as fast as bb (374 ms).
+           :relay {:max-ms 374}
            :idle {:max-private-mb 4}}}}

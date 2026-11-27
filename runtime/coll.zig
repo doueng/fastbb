@@ -250,9 +250,39 @@ pub fn vectorFrom(items: []const Value) E!Value {
         @memcpy(t.slots(), items);
         return newVector(@intCast(items.len), 5, empty_vnode, t, .nil);
     }
-    var v = empty_vector;
-    for (items) |x| v = try vecConj(v, x);
-    return v;
+    // Full leaves of 32 into the trie, the rest in the tail, then each
+    // level's nodes grouped 32 to a parent until one root holds them: the
+    // shape conj builds one element at a time (left-packed, the root at the
+    // lowest shift that fits), in one pass instead of a tail copy per item.
+    const count: u32 = @intCast(items.len);
+    const off = tailoff(count);
+    const tail = try vnode(count - off);
+    @memcpy(tail.slots(), items[off..]);
+    if (off == 0) return newVector(count, 5, empty_vnode, tail, .nil);
+    var n: usize = off / 32;
+    const nodes: [*]Value = @ptrCast(@alignCast(try heap.bytes(n * 8)));
+    for (0..n) |i| {
+        const leaf = try vnode(32);
+        @memcpy(leaf.slots(), items[i * 32 ..][0..32]);
+        nodes[i] = Value.fromObj(leaf);
+    }
+    var shift: u32 = 5;
+    var levels: u32 = 0;
+    while (n > 32) : (levels += 1) {
+        std.debug.assert(levels < 6);
+        const parents = std.math.divCeil(usize, n, 32) catch unreachable;
+        for (0..parents) |p| {
+            const k = @min(32, n - p * 32);
+            const node = try vnode(@intCast(k));
+            @memcpy(node.slots(), nodes[p * 32 ..][0..k]);
+            nodes[p] = Value.fromObj(node);
+        }
+        n = parents;
+        shift += 5;
+    }
+    const root = try vnode(@intCast(n));
+    @memcpy(root.slots(), nodes[0..n]);
+    return newVector(count, shift, root, tail, .nil);
 }
 
 pub fn mapEntry(k: Value, v: Value) E!Value {
