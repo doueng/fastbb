@@ -73,6 +73,13 @@ pub fn makeWriter(fd: u16) E!Value {
 pub const closed_writer: u16 = 0xffff;
 
 pub fn writeTo(w: Value, b: []const u8) E!void {
+    if (w.is(.record)) {
+        // A proxy or reify of java.io.Writer (clojure.pprint's writers).
+        if (try rt.objMethod(w, "write")) |f| {
+            _ = try rt.callObjMethod(f, w, &.{try str.fromBytes(b)});
+            return;
+        }
+    }
     if (!w.is(.string_builder)) return err.throwf(.ClassCastException, "*out* is not a writer", .{});
     const sb = w.as(value.StringBuilder);
     switch (sb.h.aux) {
@@ -156,6 +163,10 @@ fn newlineF(args: []Value) E!Value {
 fn flushF(args: []Value) E!Value {
     _ = args;
     const w = try out();
+    if (w.is(.record)) {
+        if (try rt.objMethod(w, "flush")) |f| _ = try rt.callObjMethod(f, w, &.{});
+        return .nil;
+    }
     if (w.is(.string_builder) and w.obj().aux == 1) flushStdout();
     return .nil;
 }
@@ -747,12 +758,15 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
     if (is(method, "endsWith") and args.len == 1) return Value.bool_(std.mem.endsWith(u8, s, try strArg(args[0], "")));
     if (is(method, "contains") and args.len == 1) return Value.bool_(std.mem.indexOf(u8, s, try strArg(args[0], "")) != null);
     if (is(method, "indexOf")) {
-        var a = [_]Value{ target, args[0], if (args.len > 1) args[1] else Value.makeFix(0) };
+        // Java's indexOf(int ch) takes a character's code.
+        const needle = if (num.isLong(args[0])) Value.makeChar(@intCast(num.longOf(args[0]))) else args[0];
+        var a = [_]Value{ target, needle, if (args.len > 1) args[1] else Value.makeFix(0) };
         const r = try indexOf(a[0..]);
         return if (r == .nil) Value.makeFix(-1) else r;
     }
     if (is(method, "lastIndexOf")) {
-        var a = [_]Value{ target, args[0] };
+        const needle = if (num.isLong(args[0])) Value.makeChar(@intCast(num.longOf(args[0]))) else args[0];
+        var a = [_]Value{ target, needle };
         const r = try lastIndexOf(a[0..]);
         return if (r == .nil) Value.makeFix(-1) else r;
     }

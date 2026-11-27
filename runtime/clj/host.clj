@@ -29,7 +29,8 @@
          (fastbb.impl/host-class* ~cname ~(:super opts) ~(vec (:ifaces opts)) '~fields
                                   (merge ~(method-fns* fields methods)
                                          ~(when (:new opts) {:fastbb/new (:new opts)})
-                                         ~(when (:statics opts) {:fastbb/statics (:statics opts)}))))))
+                                         ~(when (:statics opts) {:fastbb/statics (:statics opts)})
+                                         ~(when (:pr opts) {:fastbb/pr (:pr opts)}))))))
 
 (defn new* [c & fields] (apply fastbb.impl/host-new* c fields))
 
@@ -340,3 +341,66 @@
 (defn new-url* [s] (URL. s))
 
 (intern 'clojure.core 'uri? (fn uri? [x] (instance? URI x)))
+
+;; ---------------------------------------------------------------- clojure.lang.Ref
+
+;; fastbb runs Clojure on one thread, so a transaction is a dynamic extent:
+;; dosync marks it, and alter, ref-set and commute check for it.
+(def ^:dynamic *in-tx* false)
+
+(defn- ref-validate [vf x]
+  (when (and vf (not (vf x)))
+    (throw (IllegalStateException. "Invalid reference state"))))
+
+(defhost Ref "clojure.lang.Ref" [state]
+  {:ifaces [clojure.lang.IRef clojure.lang.IDeref clojure.lang.IMeta]
+   :pr (fn [r] {:status :ready :val (:val @(fastbb.impl/field* r 0))})}
+  (deref [_] (:val @state))
+  (meta [_] (:meta @state))
+  (getValidator [_] (:validator @state))
+  (setValidator [_ f] (ref-validate f (:val @state)) (swap! state assoc :validator f) nil)
+  (getWatches [_] (:watches @state))
+  (addWatch [this k f] (swap! state assoc-in [:watches k] f) this)
+  (removeWatch [this k] (swap! state update :watches dissoc k) this)
+  (getHistoryCount [_] 0)
+  (getMinHistory [_] (:min-history @state 0))
+  (getMaxHistory [_] (:max-history @state 10))
+  (setMinHistory [this n] (swap! state assoc :min-history n) this)
+  (setMaxHistory [this n] (swap! state assoc :max-history n) this))
+
+(defn ref-set* [r v]
+  (when-not *in-tx* (throw (IllegalStateException. "No transaction running")))
+  (let [st (fastbb.impl/field* r 0)
+        old (:val @st)]
+    (ref-validate (:validator @st) v)
+    (swap! st assoc :val v)
+    (doseq [[k f] (:watches @st)] (f k r old v))
+    v))
+
+(in-ns 'clojure.core)
+
+(defn ref
+  ([x] (fastbb.host/new* fastbb.host/Ref (atom {:val x})))
+  ([x & {:keys [meta validator min-history max-history]}]
+   (when validator (#'fastbb.host/ref-validate validator x))
+   (fastbb.host/new* fastbb.host/Ref (atom (cond-> {:val x :meta meta :validator validator}
+                                             min-history (assoc :min-history min-history)
+                                             max-history (assoc :max-history max-history))))))
+(defn ref-set [r v] (fastbb.host/ref-set* r v))
+(defn alter [r f & args] (fastbb.host/ref-set* r (apply f @r args)))
+(defn commute [r f & args] (fastbb.host/ref-set* r (apply f @r args)))
+(defn ensure [r]
+  (when-not fastbb.host/*in-tx* (throw (IllegalStateException. "No transaction running")))
+  @r)
+(defn sync* [f] (if fastbb.host/*in-tx* (f) (binding [fastbb.host/*in-tx* true] (f))))
+(defmacro sync [flags & body] `(sync* (fn [] ~@body)))
+(defmacro dosync [& exprs] `(sync nil ~@exprs))
+(defmacro io! [& body]
+  `(if fastbb.host/*in-tx*
+     (throw (IllegalStateException. "I/O in transaction"))
+     (do ~@body)))
+(defn ref-history-count [r] (.getHistoryCount r))
+(defn ref-min-history ([r] (.getMinHistory r)) ([r n] (.setMinHistory r n)))
+(defn ref-max-history ([r] (.getMaxHistory r)) ([r n] (.setMaxHistory r n)))
+
+(in-ns 'fastbb.host)

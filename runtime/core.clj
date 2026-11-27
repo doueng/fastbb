@@ -1208,7 +1208,8 @@
                                           [(keyword (name mname))
                                            `(fn ~@(map (fn [[_ params & body]] `(~params ~@body)) arities))])
                                         (group-by first ms))))))
-(defmacro definterface [name & sigs] nil)
+(defmacro definterface [name & sigs]
+  `(fastbb.impl/def-class* '~name (fastbb.impl/host-class* ~(str (munge-ns* (ns-name *ns*)) "." name) nil [] [] {})))
 (defn Throwable->map
   "Constructs a data representation for a Throwable with keys:
   :cause, :via, :trace and :data."
@@ -1441,3 +1442,24 @@
 (defn hash-combine [seed hash] (fastbb.impl/hash-combine* seed hash))
 (defn hash-ordered-coll [coll] (fastbb.impl/hash-ordered* coll))
 (defn hash-unordered-coll [coll] (fastbb.impl/hash-unordered* coll))
+
+;; clojure.pprint calls these private helpers of Clojure's core_print.clj.
+(defn- strip-ns [named]
+  (if (symbol? named) (symbol nil (name named)) (keyword nil (name named))))
+(defn- lift-ns
+  "Returns [lifted-ns lifted-map] or nil if m can't be lifted."
+  [m]
+  (when *print-namespace-maps*
+    (loop [ns nil
+           [[k v :as entry] & entries] (seq m)
+           kvs []]
+      (if entry
+        (when (qualified-ident? k)
+          (if ns
+            (when (= ns (namespace k))
+              (recur ns entries (conj kvs [(strip-ns k) v])))
+            (when-let [new-ns (namespace k)]
+              (recur new-ns entries (conj kvs [(strip-ns k) v])))))
+        [ns (apply conj {} kvs)]))))
+
+(defn agent-error [a] nil)

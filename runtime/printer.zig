@@ -270,6 +270,12 @@ pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
             const r = v.as(value.Record);
             if (try @import("lib_host.zig").pr(b, v)) return;
             if (!r.class.record) {
+                // A host class that prints its own way (clj/host.clj, :fastbb/pr).
+                if (try @import("builtins.zig").hostEntry(r.class, "pr")) |f| {
+                    try objectTag(b, r.class.name.as(value.Str).bytes(), v);
+                    try pr(b, try eval.call(f, &.{v}), ctx);
+                    return b.byte(']');
+                }
                 try objectTag(b, r.class.name.as(value.Str).bytes(), v);
                 try b.byte('"');
                 try strOf(b, v);

@@ -30,6 +30,7 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.data", .src = @embedFile("clj/data.clj") },
     .{ .name = "clojure.core.protocols", .src = @embedFile("clj/protocols.clj") },
     .{ .name = "clojure.datafy", .src = @embedFile("clj/datafy.clj") },
+    .{ .name = "clojure.pprint", .src = @embedFile("clj/pprint.clj") },
 };
 
 var exit_code: u8 = 0;

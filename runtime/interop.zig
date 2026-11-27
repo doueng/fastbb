@@ -102,6 +102,8 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
         return builtins.nativeByNameOpt(n);
     }
     if (is(c, "PersistentQueue") and is(member, "EMPTY")) return coll.empty_list;
+    if (is(c, "Var") and is(member, "pushThreadBindings")) return try builtins.nativeByName("push-thread-bindings");
+    if (is(c, "Var") and is(member, "popThreadBindings")) return try builtins.nativeByName("pop-thread-bindings");
     if (is(c, "UUID") and is(member, "randomUUID")) return try builtins.nativeByName("random-uuid");
     if (is(c, "UUID") and is(member, "fromString")) return try builtins.nativeByName("uuid-from-string*");
     if (is(c, "MapEntry") and is(member, "create")) return try builtins.nativeByName("map-entry-new*");
@@ -153,6 +155,7 @@ pub fn construct(class: Value, args: []Value) E!Value {
             e.cause = cause;
             return Value.fromObj(e);
         }
+        if (c == classes.get(.StringWriter)) return builtins.newStringBuilder(.nil);
         if (c == classes.get(.StringBuilder)) return builtins.newStringBuilder(if (args.len > 0 and args[0].is(.string)) args[0] else .nil);
         if (c == classes.get(.Object)) {
             const a = try heap.alloc(value.Atom, 0);
