@@ -174,8 +174,11 @@ pub fn makeRegex(src: Value) E!Value {
     return Value.fromObj(r);
 }
 
+/// #uuid and #inst read as values; another tag reads as its form.
 pub fn taggedLiteral(tag: Value, form: Value) E!Value {
-    _ = tag;
+    if (tag.is(.symbol) and ns.symNs(tag) == null) {
+        if (try @import("lib_host.zig").readTagged(ns.symName(tag), form)) |v| return v;
+    }
     return form;
 }
 
@@ -223,6 +226,11 @@ pub fn syntaxQuoteSymbol(form: Value) E!Value {
     if (analyze.isSpecial(s) or std.mem.eql(u8, name, "&")) return Value.fromObj(s.base);
     if (name.len > 1 and name[name.len - 1] == '.') return Value.fromObj(s.base);
     if (name.len > 0 and name[0] == '.') return Value.fromObj(s.base);
+    // A dotted name is a class or namespace name: Clojure leaves it as is.
+    if (std.mem.indexOfScalar(u8, name, '.')) |dot| if (dot > 0) {
+        if (classes.byName(name)) |c| return Value.fromObj(try ns.intern(null, c.name.as(value.Str).bytes()));
+        return Value.fromObj(s.base);
+    };
     if (ns.lookup(currentNs(), s)) |m| {
         if (m.is(.var_)) {
             const v = m.as(value.Var);
@@ -289,7 +297,18 @@ pub fn classOf(v: Value) E!Value {
             else => .TransientSet,
         },
         .string_builder => .StringBuilder,
-        .array => .ObjectArray,
+        .array => switch (v.as(value.Array).kind) {
+            1 => .LongArray,
+            2 => .ByteArray,
+            3 => .CharArray,
+            4 => .DoubleArray,
+            5 => .IntArray,
+            6 => .BooleanArray,
+            7 => .ShortArray,
+            8 => .FloatArray,
+            9 => .StringArray,
+            else => .ObjectArray,
+        },
         else => .Object,
     };
     return classes.val(id);

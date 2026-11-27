@@ -91,7 +91,13 @@ pub fn strOf(b: *B, v: Value) E!void {
     if (v.is(.double)) return javaDouble(b, v.as(value.Double).v);
     if (v.is(.regex)) return b.append(v.as(value.Regex).src.as(value.Str).bytes());
     if (v.is(.namespace)) return b.append(ns.nsName(v.as(value.Namespace)));
+    if (v.is(.class)) {
+        // Class.toString: class java.lang.String
+        try b.append("class ");
+        return b.append(v.as(value.Class).name.as(value.Str).bytes());
+    }
     if (v.is(.record)) {
+        if (try @import("lib_host.zig").strOf(b, v)) return;
         if (try rt.objMethod(v, "toString")) |f| return strOf(b, try rt.callObjMethod(f, v, &.{}));
         if (!v.as(value.Record).class.record) return objectName(b, v);
     }
@@ -145,6 +151,27 @@ fn symbolText(b: *B, s: *value.Symbol) E!void {
 fn identity(v: Value) u32 {
     const x = v.bits() >> 3;
     return @truncate(x ^ (x >> 29));
+}
+
+/// Clojure 1.12 prints an array class as its element type and rank:
+/// [J is long/1, [Ljava.lang.String; is java.lang.String/1.
+fn arrayClassName(b: *B, n: []const u8) E!void {
+    var dims: usize = 0;
+    while (dims < n.len and n[dims] == '[') dims += 1;
+    const rest = n[dims..];
+    const elem: []const u8 = if (rest.len > 2 and rest[0] == 'L') rest[1 .. rest.len - 1] else if (rest.len == 1) switch (rest[0]) {
+        'J' => "long",
+        'I' => "int",
+        'D' => "double",
+        'F' => "float",
+        'B' => "byte",
+        'C' => "char",
+        'S' => "short",
+        'Z' => "boolean",
+        else => rest,
+    } else rest;
+    try b.append(elem);
+    return b.print("/{d}", .{dims});
 }
 
 /// Java's default toString of a deftype or reify instance: Class@hash.
@@ -205,6 +232,7 @@ pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
         .array_map, .hash_map, .sorted_map => return prMap(b, v, ctx),
         .record => {
             const r = v.as(value.Record);
+            if (try @import("lib_host.zig").pr(b, v)) return;
             if (!r.class.record) {
                 try objectTag(b, r.class.name.as(value.Str).bytes(), v);
                 try b.byte('"');
@@ -222,7 +250,11 @@ pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
             try b.byte('/');
             return b.append(x.sym.name.as(value.Str).bytes());
         },
-        .class => return b.append(v.as(value.Class).name.as(value.Str).bytes()),
+        .class => {
+            const n = v.as(value.Class).name.as(value.Str).bytes();
+            if (n.len > 1 and n[0] == '[') return arrayClassName(b, n);
+            return b.append(n);
+        },
         .regex => {
             try b.append("#\"");
             try b.append(v.as(value.Regex).src.as(value.Str).bytes());
@@ -263,8 +295,9 @@ pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
         .exception => return prException(b, v, ctx),
         .type_inst => return b.append("#<type>"),
         .array => {
-            try objectTag(b, "[Ljava.lang.Object;", v);
-            try b.print("\"[Ljava.lang.Object;@{x}\"]", .{identity(v)});
+            const cn = @import("lib_arr.zig").className(v.as(value.Array).kind);
+            try objectTag(b, cn, v);
+            try b.print("\"{s}@{x}\"]", .{ cn, identity(v) });
         },
         .string_builder => {
             const sb = v.as(value.StringBuilder);

@@ -18,10 +18,21 @@ fn reserve(len: usize) !usize {
     return @intFromPtr(p.ptr);
 }
 
+/// The heap's size: limits.heap_bytes_max, or FBB_HEAP_MB when set (as
+/// bb takes -Xmx), so a runaway script ends in OutOfMemoryError, not swap.
+fn heapBytes() usize {
+    const cs = std.c.getenv("FBB_HEAP_MB") orelse return limits.heap_bytes_max;
+    const s = std.mem.span(cs);
+    const mb = std.fmt.parseInt(usize, s, 10) catch return limits.heap_bytes_max;
+    const capped: usize = @min(@max(mb, 16), 1 << 20);
+    return capped << 20;
+}
+
 pub fn init() !void {
-    start = try reserve(limits.heap_bytes_max);
+    const len = heapBytes();
+    start = try reserve(len);
     top = start;
-    end = start + limits.heap_bytes_max;
+    end = start + len;
     std.debug.assert(start % 8 == 0);
 }
 

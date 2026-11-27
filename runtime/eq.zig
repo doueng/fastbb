@@ -37,7 +37,8 @@ pub fn equiv(a: Value, b: Value) E!bool {
     if (a.is(.record)) {
         if (try @import("rt.zig").objMethod(a, "equals")) |f| return (try @import("rt.zig").callObjMethod(f, a, &.{b})).truthy();
         // A deftype or reify without equals is equal only to itself.
-        if (!a.as(value.Record).class.record) return false;
+        const ac = a.as(value.Record).class;
+        if (!ac.record and ac.kind != @import("lib_host.zig").kind_host) return false;
     }
     if (num.isNumber(a)) {
         if (!num.isNumber(b)) return false;
@@ -163,7 +164,7 @@ pub fn symbolHash(s: *value.Symbol) u32 {
     return hash.combine(nh, ns);
 }
 
-fn orderedHash(v: Value) E!u32 {
+pub fn orderedHash(v: Value) E!u32 {
     var h: u32 = 1;
     var n: u64 = 0;
     if (v.is(.vector)) {

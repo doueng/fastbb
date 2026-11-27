@@ -65,8 +65,6 @@
 (defn complement [f]
   (fn* ([] (not (f))) ([x] (not (f x))) ([x y] (not (f x y))) ([x y & zs] (not (apply f x y zs)))))
 (defn any? [x] true)
-(defn uuid? [x] false)
-(defn inst? [x] false)
 (defn bytes? [x] false)
 (defn nat-int? [x] (and (int? x) (not (neg? x))))
 (defn pos-int? [x] (and (int? x) (pos? x)))
@@ -185,6 +183,22 @@
         (if (seq x) (first x) {}))
       x)))
 
+;; bb 1.13's map destructuring extensions: :keys! :syms! :strs! require
+;; their keys, :all binds the map with the :or defaults filled in, :select
+;; the submap of the destructured keys (nested map patterns select too).
+(def destructure-required*
+  (fn* [m k]
+    (if (contains? m k) (get m k)
+      (throw (new IllegalArgumentException (str "Missing required key: " (pr-str k)))))))
+(def destructure-all*
+  (fn* [m defaults]
+    (reduce (fn* [acc e] (assoc acc (key e) (val e)))
+            (reduce (fn* [acc kv] (assoc acc (first kv) (second kv))) {} defaults)
+            m)))
+(def destructure-select*
+  (fn* [entries]
+    (reduce (fn* [m e] (if (nth e 2) (assoc m (first e) (second e)) m)) {} entries)))
+
 (defn destructure [bindings]
   (let* [pb (fn* pb [bvec b v]
               (let* [pvec
@@ -213,9 +227,18 @@
                                                 (inc n) (next bs) seen-rest?))))
                              ret))))
                      pmap
-                     (fn* [bvec b v]
+                     (fn* pmap [bvec b v sel]
                        (let* [gmap (gensym "map__")
                               defaults (:or b)
+                              sel (or (:select b) sel)
+                              required (reduce (fn* [req mk]
+                                                 (if (and (keyword? mk) (#{"keys!" "syms!" "strs!"} (name mk)))
+                                                   (into req (map (fn* [k] (cond (= (name mk) "keys!") (keyword (or (namespace mk) (namespace k)) (name k))
+                                                                                 (= (name mk) "syms!") (symbol (or (namespace mk) (namespace k)) (name k))
+                                                                                 :else (str k)))
+                                                                  (get b mk)))
+                                                   req))
+                                               #{} (keys b))
                               ret (conj bvec gmap v gmap (list 'clojure.core/destructure-map* gmap))
                               ret (if (:as b) (conj ret (:as b) gmap) ret)
                               bes (let* [transforms
@@ -223,9 +246,9 @@
                                            (fn* [transforms mk]
                                              (if (keyword? mk)
                                                (let* [mkns (namespace mk) mkn (name mk)]
-                                                 (cond (= mkn "keys") (assoc transforms mk (fn* [k] (keyword (or mkns (namespace k)) (name k))))
-                                                       (= mkn "syms") (assoc transforms mk (fn* [k] (list 'quote (symbol (or mkns (namespace k)) (name k)))))
-                                                       (= mkn "strs") (assoc transforms mk str)
+                                                 (cond (#{"keys" "keys!"} mkn) (assoc transforms mk (fn* [k] (keyword (or mkns (namespace k)) (name k))))
+                                                       (#{"syms" "syms!"} mkn) (assoc transforms mk (fn* [k] (list 'quote (symbol (or mkns (namespace k)) (name k)))))
+                                                       (#{"strs" "strs!"} mkn) (assoc transforms mk str)
                                                        :else transforms))
                                                transforms))
                                            {}
@@ -235,25 +258,38 @@
                                         (reduce (fn* [m k] (assoc m k ((val entry) k)))
                                                 (dissoc bes (key entry))
                                                 ((key entry) bes)))
-                                      (dissoc b :as :or)
+                                      (dissoc b :as :or :all :select)
                                       transforms))]
-                         (loop* [ret ret bes (seq bes)]
-                           (if bes
-                             (let* [bb (key (first bes))
-                                    bk (val (first bes))
+                         (loop* [ret ret bs (seq bes) sels []]
+                           (if bs
+                             (let* [bb (key (first bs))
+                                    bk (val (first bs))
+                                    rk (if (and (seq? bk) (= 'quote (first bk))) (second bk) bk)
                                     local (if (keyword? bb) (symbol nil (name bb)) (if (symbol? bb) (symbol nil (name bb)) bb))
-                                    bv (if (and defaults (contains? defaults local))
-                                         (list 'clojure.core/get gmap bk (get defaults local))
-                                         (list 'clojure.core/get gmap bk))]
-                               (recur (if (or (keyword? bb) (symbol? bb))
-                                        (conj ret local bv)
-                                        (pb ret bb bv))
-                                      (next bes)))
-                             ret))))]
+                                    has-default (and defaults (contains? defaults local))
+                                    bv (cond (contains? required rk) (list 'clojure.core/destructure-required* gmap bk)
+                                             has-default (list 'clojure.core/get gmap bk (get defaults local))
+                                             :else (list 'clojure.core/get gmap bk))
+                                    simple (or (keyword? bb) (symbol? bb))
+                                    nested-sel (when (and sel (map? bb)) (gensym "select__"))]
+                               (recur (cond simple (conj ret local bv)
+                                            (map? bb) (pmap ret bb bv nested-sel)
+                                            :else (pb ret bb bv))
+                                      (next bs)
+                                      (if sel
+                                        (conj sels [bk (cond simple local nested-sel nested-sel :else (list 'clojure.core/get gmap bk))
+                                                    (if has-default true (list 'clojure.core/contains? gmap bk))])
+                                        sels)))
+                             (let* [ret (if (:all b)
+                                          (conj ret (:all b) (list 'clojure.core/destructure-all* gmap
+                                                                   (vec (map (fn* [e] [(val e) (get defaults (if (keyword? (key e)) (symbol nil (name (key e))) (key e)))])
+                                                                             (filter (fn* [e] (and defaults (contains? defaults (if (keyword? (key e)) (symbol nil (name (key e))) (key e))))) bes)))))
+                                          ret)]
+                               (if sel (conj ret sel (list 'clojure.core/destructure-select* sels)) ret))))))]
                 (cond
                   (symbol? b) (conj (conj bvec b) v)
                   (vector? b) (pvec bvec b v)
-                  (map? b) (pmap bvec b v)
+                  (map? b) (pmap bvec b v nil)
                   :else (throw (new Exception (str "Unsupported binding form: " b))))))
          process-entry (fn* [bvec b] (pb bvec (first b) (second b)))]
     (if (every? symbol? (map first (partition 2 bindings)))
@@ -582,6 +618,8 @@
     :else (throw (new IllegalArgumentException "with-open only allows Symbols in bindings"))))
 (defmacro import [& specs] nil)
 (defmacro with-local-vars [name-vals-vec & body]
+  (when-not (vector? name-vals-vec)
+    (throw (new IllegalArgumentException "with-local-vars requires a vector for its bindings")))
   `(let [~@(interleave (take-nth 2 name-vals-vec) (repeat '(atom nil)))]
      ~@(map (fn [[n v]] `(reset! ~n ~v)) (partition 2 name-vals-vec))
      ~@body))
@@ -1074,7 +1112,6 @@
 
 (defn print-method* [x w] (fastbb.impl/write* w (pr-str x)))
 (defn printf* [fmt & args] (print (apply format fmt args)))
-(defn random-uuid [] (str (rand-int 100000000)))
 (defn char-escape-string* [c] nil)
 (defn ex-triage [x] x)
 (defn num? [x] (number? x))
@@ -1085,3 +1122,115 @@
 (defmacro bound-fn [& fntail] `(bound-fn* (fn ~@fntail)))
 (defn seq-to-map-for-destructuring [s] (destructure-map* s))
 (defn abs* [x] (abs x))
+
+;; ---------------------------------------------------------------- the long tail
+
+(defmacro lazy-cat [& colls] `(concat ~@(map (fn [c] `(lazy-seq ~c)) colls)))
+(defn some-vals [m]
+  (let [r (reduce-kv (fn [acc k v] (if (nil? v) (dissoc acc k) acc)) m m)]
+    (when (seq r) r)))
+(defn with-bindings* [binding-map f & args]
+  (push-thread-bindings binding-map)
+  (try (apply f args) (finally (pop-thread-bindings))))
+(defmacro with-bindings [binding-map & body] `(with-bindings* ~binding-map (fn [] ~@body)))
+(defmacro amap [a idx ret expr]
+  `(let [a# ~a l# (alength a#) ~ret (aclone a#)]
+     (loop [~idx 0]
+       (if (< ~idx l#) (do (aset ~ret ~idx ~expr) (recur (unchecked-inc ~idx))) ~ret))))
+(defmacro areduce [a idx ret init expr]
+  `(let [a# ~a l# (alength a#)]
+     (loop [~idx 0 ~ret ~init]
+       (if (< ~idx l#) (recur (unchecked-inc-int ~idx) ~expr) ~ret))))
+(defn reductions
+  ([f coll] (lazy-seq (if-let [s (seq coll)] (reductions f (first s) (rest s)) (list (f)))))
+  ([f init coll]
+   (if (reduced? init)
+     (list @init)
+     (cons init (lazy-seq (when-let [s (seq coll)] (reductions f (f init (first s)) (rest s))))))))
+(defn partitionv
+  ([n coll] (partitionv n n coll))
+  ([n step coll]
+   (lazy-seq (when-let [s (seq coll)]
+               (let [p (into [] (take n) s)]
+                 (when (= n (count p)) (cons p (partitionv n step (nthrest s step))))))))
+  ([n step pad coll]
+   (lazy-seq (when-let [s (seq coll)]
+               (let [p (into [] (take n) s)]
+                 (if (= n (count p))
+                   (cons p (partitionv n step pad (nthrest s step)))
+                   (list (into [] (take n) (concat p pad)))))))))
+(defn partitionv-all
+  ([n coll] (partitionv-all n n coll))
+  ([n step coll]
+   (lazy-seq (when-let [s (seq coll)]
+               (let [seg (into [] (take n) s)]
+                 (cons seg (partitionv-all n step (drop step s))))))))
+(defn splitv-at [n coll] [(into [] (take n) coll) (drop n coll)])
+(defn random-sample
+  ([prob] (filter (fn [_] (< (rand) prob))))
+  ([prob coll] (filter (fn [_] (< (rand) prob)) coll)))
+(defn bounded-count [n coll]
+  (if (counted? coll) (count coll)
+    (loop [i 0 s (seq coll)] (if (and s (< i n)) (recur (inc i) (next s)) i))))
+(defn replicate [n x] (take n (repeat x)))
+(defn comparator [pred] (fn [x y] (cond (pred x y) -1 (pred y x) 1 :else 0)))
+(defn clojure-version [] "1.12.6-SCI")
+(defn munge [s]
+  (let [m {\- "_" \? "_QMARK_" \! "_BANG_" \* "_STAR_" \+ "_PLUS_" \> "_GT_" \< "_LT_" \= "_EQ_"
+           \/ "_SLASH_" \' "_SINGLEQUOTE_" \& "_AMPERSAND_" \% "_PERCENT_" \: "_COLON_" \. "_DOT_"}
+        r (apply str (map (fn [c] (get m c c)) (str s)))]
+    (if (symbol? s) (symbol r) r)))
+(defn namespace-munge [ns] (.replace (str ns) \- \_))
+(defn test [v] (let [f (:test (meta v))] (if f (do (f) :ok) :no-test)))
+(defn uri? [x] (instance? java.net.URI x))
+(defn requiring-resolve [sym]
+  (if (qualified-symbol? sym)
+    (or (resolve sym) (do (require (symbol (namespace sym))) (resolve sym)))
+    (throw (new IllegalArgumentException (str "Not a qualified symbol: " sym)))))
+(defn rationalize [x] (if (float? x) (let [s (str x)] (read-string (str (bigdec x)))) x))
+(def ^:private taps (atom #{}))
+(defn add-tap [f] (swap! taps conj f) nil)
+(defn remove-tap [f] (swap! taps disj f) nil)
+(defn tap> [x] (doseq [f @taps] (try (f x) (catch Throwable _ nil))) true)
+(defn pmap
+  ([f coll] (map f coll))
+  ([f coll & colls] (apply map f coll colls)))
+(defn seque ([s] s) ([n-or-q s] s))
+(defn iterator-seq [it] (seq it))
+(defn enumeration-seq [e] (seq e))
+(defn supers [c] (when-let [s (seq (rest (fastbb.impl/class-supers* c)))] (set s)))
+
+(defn unchecked-inc-int [x] (unchecked-inc x))
+(defn unchecked-dec-int [x] (unchecked-dec x))
+(defn unchecked-add-int [x y] (unchecked-add x y))
+(defn unchecked-subtract [x y] (- x y))
+(defn unchecked-subtract-int [x y] (- x y))
+(defn unchecked-multiply-int [x y] (unchecked-multiply x y))
+(defn unchecked-negate [x] (- x))
+(defn unchecked-negate-int [x] (- x))
+(defn unchecked-divide-int [x y] (quot x y))
+(defn unchecked-remainder-int [x y] (rem x y))
+(defn unchecked-byte [x] (byte x))
+(defn unchecked-short [x] (short x))
+(defn unchecked-char [x] (char x))
+(defn unchecked-double [x] (double x))
+(defn unchecked-float [x] (float x))
+(def ^:dynamic *1 nil)
+(def ^:dynamic *2 nil)
+(def ^:dynamic *3 nil)
+(def ^:dynamic *e nil)
+(def ^:dynamic *print-dup* false)
+(def ^:dynamic *read-eval* true)
+(def ^:dynamic *default-data-reader-fn* nil)
+(def ^:dynamic *math-context* nil)
+(def ^:dynamic *compile-files* false)
+(def ^:dynamic *compile-path* nil)
+(def ^:dynamic *compiler-options* nil)
+(def ^:dynamic *source-path* nil)
+(def ^:dynamic *repl* false)
+(def ^:dynamic *reader-resolver* nil)
+(def ^:dynamic *suppress-read* nil)
+(def default-data-readers {})
+(defn hash-combine [seed hash] (fastbb.impl/hash-combine* seed hash))
+(defn hash-ordered-coll [coll] (fastbb.impl/hash-ordered* coll))
+(defn hash-unordered-coll [coll] (fastbb.impl/hash-unordered* coll))

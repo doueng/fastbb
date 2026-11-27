@@ -667,7 +667,7 @@ fn matchesF(args: []Value) E!Value {
 fn toArray(v: Value) E!Value {
     const n = coll.vecCount(v);
     const a = try heap.alloc(value.Array, @as(usize, n) * 8);
-    a.kind = 0;
+    a.kind = 9;
     a.len = n;
     var k: u32 = 0;
     while (k < n) : (k += 1) a.items()[k] = coll.vecNth(v, k);

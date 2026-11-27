@@ -37,7 +37,7 @@ pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     return Value.fromObj(n);
 }
 
-const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries };
+const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries };
 
 fn findEntry(name: []const u8) ?*const Entry {
     inline for (all_tables) |t| {
@@ -568,6 +568,32 @@ fn vectorP(args: []Value) E!Value {
     const x = try pred1(args, "vector?");
     return Value.bool_(x.is(.vector) or x.is(.map_entry));
 }
+fn hashOrdered(args: []Value) E!Value {
+    try arity(args, 1, 1, "hash-ordered-coll");
+    return num.makeLong(@as(i32, @bitCast(try eq.orderedHash(if (args[0] == .nil) coll.empty_list else args[0]))));
+}
+
+fn hashUnordered(args: []Value) E!Value {
+    try arity(args, 1, 1, "hash-unordered-coll");
+    var h: u32 = 0;
+    var n: u64 = 0;
+    var s = try seq.seq(args[0]);
+    while (s != .nil) : (n += 1) {
+        h +%= try eq.hasheq(try seq.first(s));
+        s = try seq.next(s);
+    }
+    return num.makeLong(@as(i32, @bitCast(@import("hash.zig").mixCollHash(h, n))));
+}
+
+/// Util.hashCombine: seed ^ (hash + 0x9e3779b9 + (seed << 6) + (seed >> 2)).
+fn hashCombine(args: []Value) E!Value {
+    try arity(args, 2, 2, "hash-combine");
+    const seed: i32 = @truncate(try num.toLong(args[0]));
+    const h: i32 = @truncate(try num.toLong(args[1]));
+    const r = seed ^ (h +% @as(i32, @bitCast(@as(u32, 0x9e3779b9))) +% (seed << 6) +% (seed >> 2));
+    return num.makeLong(r);
+}
+
 fn mapEntryNew(args: []Value) E!Value {
     try arity(args, 2, 2, "MapEntry/create");
     return coll.mapEntry(args[0], args[1]);
@@ -612,7 +638,8 @@ fn countedP(args: []Value) E!Value {
     const x = try pred1(args, "counted?");
     const t = x.tag() orelse return .false;
     return Value.bool_(switch (t) {
-        .list, .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .arr_seq, .vec_seq, .range, .record => true,
+        .range => x.as(value.Range).count >= 0,
+        .list, .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .arr_seq, .vec_seq, .record => true,
         else => false,
     });
 }
@@ -1603,6 +1630,9 @@ pub const entries = [_]Entry{
     .{ .name = "vector?", .f = vectorP },
     .{ .name = "map-entry?", .f = mapEntryP },
     .{ .name = "map-entry-new*", .f = mapEntryNew, .internal = true },
+    .{ .name = "hash-ordered*", .f = hashOrdered, .internal = true },
+    .{ .name = "hash-unordered*", .f = hashUnordered, .internal = true },
+    .{ .name = "hash-combine*", .f = hashCombine, .internal = true },
     .{ .name = "list?", .f = listP },
     .{ .name = "set?", .f = setP },
     .{ .name = "seq?", .f = seqP },

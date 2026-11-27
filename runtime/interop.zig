@@ -38,6 +38,11 @@ pub fn knownClassName(name: []const u8) bool {
 /// Class/member: a constant field or a native fn, or null if unknown.
 pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
     const c = shortName(class_name);
+    if (is(member, "TYPE")) {
+        // The primitive classes, which make-array and into-array take.
+        const prims = [_][2][]const u8{ .{ "Long", "long" }, .{ "Integer", "int" }, .{ "Double", "double" }, .{ "Float", "float" }, .{ "Byte", "byte" }, .{ "Character", "char" }, .{ "Short", "short" }, .{ "Boolean", "boolean" } };
+        for (prims) |p| if (is(c, p[0])) return try str.fromBytes(p[1]);
+    }
     if (is(c, "Long")) {
         if (is(member, "MAX_VALUE")) return try num.makeLong(std.math.maxInt(i64));
         if (is(member, "MIN_VALUE")) return try num.makeLong(std.math.minInt(i64));
@@ -91,6 +96,8 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
         return builtins.nativeByNameOpt(n);
     }
     if (is(c, "PersistentQueue") and is(member, "EMPTY")) return coll.empty_list;
+    if (is(c, "UUID") and is(member, "randomUUID")) return try builtins.nativeByName("random-uuid");
+    if (is(c, "UUID") and is(member, "fromString")) return try builtins.nativeByName("uuid-from-string*");
     if (is(c, "MapEntry") and is(member, "create")) return try builtins.nativeByName("map-entry-new*");
     if (is(c, "Pattern")) return @import("regex.zig").staticMember(member);
     if (is(c, "Keyword") and is(member, "intern")) return try builtins.nativeByName("keyword");
@@ -102,6 +109,7 @@ pub fn construct(class: Value, args: []Value) E!Value {
     if (class.is(.class)) {
         const c = class.as(value.Class);
         if (c.record or c.kind == 1) return builtins.newRecord(class, args);
+        if (c == classes.get(.Date)) return @import("lib_host.zig").newDate(args);
         if (classes.isa(c, classes.get(.Throwable))) {
             const msg: Value = if (args.len > 0 and args[0].is(.string)) args[0] else if (args.len > 0 and args[0].is(.exception)) try exceptionToString(args[0]) else .nil;
             var cause: Value = .nil;
@@ -157,6 +165,7 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
     if (target == .nil) return err.throwValue(try err.make(.NullPointerException, .nil, .nil, .nil));
     if (try rt.objMethod(target, method)) |f| return rt.callObjMethod(f, target, args);
     if (try @import("regex.zig").method(target, method, args)) |r| return r;
+    if (@import("lib_host.zig").isHost(target, .Date) and is(method, "getTime")) return @import("lib_host.zig").payload(target);
     // Methods every object has.
     if (is(method, "toString") and args.len == 0) {
         if (target.is(.exception)) return exceptionToString(target);

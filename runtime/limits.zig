@@ -4,7 +4,7 @@
 /// Address space reserved for the value heap. Reserved, not committed:
 /// pages cost memory only when touched, so a short script pays for what it
 /// allocates. bbh caps bb's heap by role the same way.
-pub const heap_bytes_max: usize = 8 << 30;
+pub const heap_bytes_max: usize = 4 << 30;
 
 /// Address space for analysed code (nodes, fn prototypes): grows with the
 /// amount of source loaded, about 40 bytes of node per byte of source.
@@ -63,3 +63,9 @@ pub const recur_args_max: u32 = 64;
 
 /// Arguments of one Java method or constructor call.
 pub const host_args_max: u32 = 16;
+
+/// Elements of one Java array.
+pub const array_len_max: usize = 1 << 28;
+
+/// Dimensions of make-array, and indexes of one aget or aset.
+pub const array_dims_max: usize = 8;
