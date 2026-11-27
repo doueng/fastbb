@@ -3,8 +3,8 @@
 A replacement for Babashka that starts in a few milliseconds and idles in a
 few MB, for this M1 under Asahi Linux. Stage 1 of 6: the formal model of bb,
 the differential harness against real bb, the benchmarks and their budgets,
-and the design. No runtime yet: the language and architecture wait for the
-design gate (docs/design.html, step 15).
+and the design. No runtime yet. The design gate chose a Zig interpreter
+(docs/design.html, step 15), which stage 2 builds.
 
 ## Layout
 
