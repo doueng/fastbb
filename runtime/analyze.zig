@@ -316,9 +316,26 @@ fn analyzeList(form: Value, ctx: *FnCtx) E!*Node {
         }
     }
     const f = try analyze(head, ctx);
+    if (f.* == .var_ref) {
+        if (try primNode(f.var_ref, items[1..], ctx)) |p| return p;
+    }
     const args = try heap.code(*Node, items.len - 1);
     for (items[1..], 0..) |a, i| args[i] = try analyze(a, ctx);
     return node(.{ .invoke = .{ .f = f, .args = args } });
+}
+
+/// A call of a clojure.core primitive native as an inline node (eval.prims).
+fn primNode(v: *value.Var, args: []Value, ctx: *FnCtx) E!?*Node {
+    if (v.ns != ns.core or !v.root.is(.native) or args.len == 0 or args.len > 2) return null;
+    const name = ns.symName(Value.fromObj(v.sym));
+    for (eval.prims) |p| {
+        if (p.nargs != args.len or !std.mem.eql(u8, p.name, name)) continue;
+        const a = try analyze(args[0], ctx);
+        if (args.len == 1) return try node(.{ .prim1 = .{ .op = p.op, .v = v, .orig = v.root, .a = a } });
+        const b = try analyze(args[1], ctx);
+        return try node(.{ .prim2 = .{ .op = p.op, .v = v, .orig = v.root, .a = a, .b = b } });
+    }
+    return null;
 }
 
 fn classValue(name: []const u8) E!Value {
@@ -329,6 +346,7 @@ fn classValue(name: []const u8) E!Value {
 }
 
 fn newNode(cls: Value, args: []Value, ctx: *FnCtx) E!*Node {
+    if (args.len > limits.host_args_max) return err.exInfo("constructor call with more than {d} args (limits.host_args_max)", .{limits.host_args_max}, .nil);
     const ns_ = try heap.code(*Node, args.len);
     for (args, 0..) |a, i| ns_[i] = try analyze(a, ctx);
     return node(.{ .new_ = .{ .class = cls, .args = ns_ } });
@@ -345,6 +363,7 @@ fn hostCall(method: []const u8, target: Value, args: []Value, ctx: *FnCtx) E!*No
             return node(.{ .invoke = .{ .f = f, .args = a } });
         }
     }
+    if (args.len > limits.host_args_max) return err.exInfo("method call with more than {d} args (limits.host_args_max)", .{limits.host_args_max}, .nil);
     const t = try analyze(target, ctx);
     const a = try heap.code(*Node, args.len);
     for (args, 0..) |x, i| a[i] = try analyze(x, ctx);
@@ -416,6 +435,7 @@ fn analyzeSpecial(s: *value.Symbol, items: []Value, form: Value, ctx: *FnCtx) E!
         const saved = ctx.recur_slots;
         ctx.recur_slots = null;
         defer ctx.recur_slots = saved;
+        if (items.len - 1 > limits.recur_args_max) return err.exInfo("recur with more than {d} args (limits.recur_args_max)", .{limits.recur_args_max}, .nil);
         const args = try heap.code(*Node, items.len - 1);
         for (items[1..], 0..) |a, i| args[i] = try analyze(a, ctx);
         return node(.{ .recur = .{ .slots = slots, .args = args } });

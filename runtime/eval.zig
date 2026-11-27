@@ -66,6 +66,30 @@ pub const Node = union(enum) {
     host_call: struct { method: []const u8, target: *Node, args: []*Node },
     new_: struct { class: Value, args: []*Node },
     letfn: struct { slots: []u32, fns: []*Node, body: *Node },
+    /// A call of a clojure.core primitive (+, <, inc, nil? ...) with its
+    /// fixnum or identity case inline. orig is the native the var held at
+    /// analysis; a rebound or redefined var takes the generic call.
+    prim1: struct { op: PrimOp, v: *value.Var, orig: Value, a: *Node },
+    prim2: struct { op: PrimOp, v: *value.Var, orig: Value, a: *Node, b: *Node },
+};
+
+pub const PrimOp = enum(u8) { add, sub, mul, lt, gt, le, ge, num_eq, eq, identical, bit_and, bit_or, bit_xor, inc, dec, zero_p, pos_p, neg_p, nil_p, not_, some_p };
+
+pub const Prim = struct { name: []const u8, op: PrimOp, nargs: u8 };
+
+/// The primitives the analyser inlines, by clojure.core name and arity.
+pub const prims = [_]Prim{
+    .{ .name = "+", .op = .add, .nargs = 2 },          .{ .name = "-", .op = .sub, .nargs = 2 },
+    .{ .name = "*", .op = .mul, .nargs = 2 },          .{ .name = "<", .op = .lt, .nargs = 2 },
+    .{ .name = ">", .op = .gt, .nargs = 2 },           .{ .name = "<=", .op = .le, .nargs = 2 },
+    .{ .name = ">=", .op = .ge, .nargs = 2 },          .{ .name = "==", .op = .num_eq, .nargs = 2 },
+    .{ .name = "=", .op = .eq, .nargs = 2 },           .{ .name = "identical?", .op = .identical, .nargs = 2 },
+    .{ .name = "bit-and", .op = .bit_and, .nargs = 2 }, .{ .name = "bit-or", .op = .bit_or, .nargs = 2 },
+    .{ .name = "bit-xor", .op = .bit_xor, .nargs = 2 }, .{ .name = "inc", .op = .inc, .nargs = 1 },
+    .{ .name = "dec", .op = .dec, .nargs = 1 },        .{ .name = "zero?", .op = .zero_p, .nargs = 1 },
+    .{ .name = "pos?", .op = .pos_p, .nargs = 1 },     .{ .name = "neg?", .op = .neg_p, .nargs = 1 },
+    .{ .name = "nil?", .op = .nil_p, .nargs = 1 },     .{ .name = "not", .op = .not_, .nargs = 1 },
+    .{ .name = "some?", .op = .some_p, .nargs = 1 },
 };
 
 // ---------------------------------------------------------------- stacks
@@ -181,6 +205,16 @@ fn restore(s: Saved) void {
 
 // ---------------------------------------------------------------- eval
 
+/// A node's value with locals and constants read in place: most operands
+/// are one or the other, and this saves the recursive call.
+inline fn opnd(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    return switch (n.*) {
+        .local => |i| fr[i],
+        .constant => |v| v,
+        else => ev(n, fr, cl),
+    };
+}
+
 pub fn ev(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     switch (n.*) {
         .constant => |v| return v,
@@ -193,7 +227,7 @@ pub fn ev(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
         },
         .the_var => |v| return Value.fromObj(v),
         .if_ => |x| {
-            if ((try ev(x.c, fr, cl)).truthy()) return ev(x.t, fr, cl);
+            if ((try opnd(x.c, fr, cl)).truthy()) return ev(x.t, fr, cl);
             return ev(x.f, fr, cl);
         },
         .do_ => |body| {
@@ -202,7 +236,7 @@ pub fn ev(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
             return ev(body[body.len - 1], fr, cl);
         },
         .let_ => |x| {
-            for (x.slots, x.inits) |s, i| fr[s] = try ev(i, fr, cl);
+            for (x.slots, x.inits) |s, i| fr[s] = try opnd(i, fr, cl);
             return ev(x.body, fr, cl);
         },
         .loop_ => |x| {
@@ -213,100 +247,201 @@ pub fn ev(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
                 if (r != .recur) return r;
             }
         },
-        .recur => |x| {
-            var tmp: [64]Value = undefined;
-            std.debug.assert(x.args.len <= tmp.len);
-            for (x.args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
-            for (x.slots, 0..) |s, i| fr[s] = tmp[i];
-            return .recur;
-        },
+        .recur => |x| return evRecur(x.slots, x.args, fr, cl),
         .fn_ => |x| return makeClosure(x.proto, x.captures, x.meta, fr, cl),
         .invoke => |x| return invokeNode(x.f, x.args, fr, cl),
         .def => |x| return evDef(x.v, x.init, x.meta, fr, cl),
-        .throw => |x| {
-            const v = try ev(x, fr, cl);
-            if (!v.is(.exception)) {
-                if (v == .nil) return err.throwf(.NullPointerException, "", .{});
-                var b = str.Builder{};
-                try @import("printer.zig").className(&b, v);
-                return err.throwf(.ClassCastException, "class {s} cannot be cast to class java.lang.Throwable", .{b.slice()});
-            }
-            return err.throwValue(v);
-        },
+        .throw => |x| return evThrow(try ev(x, fr, cl)),
         .try_ => |x| return evTry(x.body, x.catches, x.finally, fr, cl),
         .set_var => |x| return setVar(x.v, try ev(x.val, fr, cl)),
-        .vec_lit => |items| {
-            var tmp: [32]Value = undefined;
-            if (items.len <= tmp.len) {
-                for (items, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
-                return coll.vectorFrom(tmp[0..items.len]);
+        .vec_lit => |items| return evVector(items, fr, cl),
+        .map_lit => |items| return evMap(items, fr, cl),
+        .set_lit => |items| return evSet(items, fr, cl),
+        .with_meta => |x| return evWithMeta(x.expr, x.meta, fr, cl),
+        .case_ => |x| return evCase(x.expr, x.keys, x.bodies, x.default, fr, cl),
+        .host_call => |x| return evHostCall(x.method, x.target, x.args, fr, cl),
+        .new_ => |x| return evNew(x.class, x.args, fr, cl),
+        .prim1 => |x| {
+            const a = try opnd(x.a, fr, cl);
+            if (x.v.root == x.orig and x.v.bound_count == 0) {
+                if (prim1Fast(x.op, a)) |r| return r;
             }
-            var v = coll.empty_vector;
-            for (items) |a| v = try coll.vecConj(v, try ev(a, fr, cl));
-            return v;
+            return primSlow(x.v, &.{a});
         },
-        .map_lit => |items| {
-            var m = if (items.len > 16) coll.empty_hash_map else coll.empty_map;
-            var i: usize = 0;
-            while (i < items.len) : (i += 2) {
-                const k = try ev(items[i], fr, cl);
-                const v = try ev(items[i + 1], fr, cl);
-                if (try coll.mapFind(m, k) != null) return dupKey(k);
-                m = try coll.mapAssoc(m, k, v);
+        .prim2 => |x| {
+            const a = try opnd(x.a, fr, cl);
+            const b = try opnd(x.b, fr, cl);
+            if (x.v.root == x.orig and x.v.bound_count == 0) {
+                if (prim2Fast(x.op, a, b)) |r| return r;
             }
-            return m;
+            return primSlow(x.v, &.{ a, b });
         },
-        .set_lit => |items| {
-            var s = coll.empty_set;
-            for (items) |a| {
-                const k = try ev(a, fr, cl);
-                const before = s;
-                s = try coll.setConj(s, k);
-                if (s == before) return dupKey(k);
-            }
-            return s;
-        },
-        .with_meta => |x| return rt.withMeta(try ev(x.expr, fr, cl), try ev(x.meta, fr, cl)),
-        .case_ => |x| {
-            const v = try ev(x.expr, fr, cl);
-            for (x.keys, x.bodies) |k, b| {
-                if (try eq.equiv(k, v)) return ev(b, fr, cl);
-            }
-            if (x.default) |d| return ev(d, fr, cl);
-            var b = str.Builder{};
-            try @import("printer.zig").prStr(&b, v, true);
-            return err.throwf(.IllegalArgumentException, "No matching clause: {s}", .{b.slice()});
-        },
-        .host_call => |x| {
-            const target = try ev(x.target, fr, cl);
-            var tmp: [16]Value = undefined;
-            std.debug.assert(x.args.len <= tmp.len);
-            for (x.args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
-            return interop.callMethod(target, x.method, tmp[0..x.args.len]);
-        },
-        .new_ => |x| {
-            var tmp: [16]Value = undefined;
-            std.debug.assert(x.args.len <= tmp.len);
-            for (x.args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
-            return interop.construct(x.class, tmp[0..x.args.len]);
-        },
-        .letfn => |x| {
-            for (x.slots) |s| fr[s] = .nil;
-            for (x.slots, x.fns) |s, f| fr[s] = try ev(f, fr, cl);
-            // Refill captures now every name is bound, so the fns see each other.
-            for (x.slots, x.fns) |s, f| {
-                const fnv = fr[s].as(value.Fn);
-                for (f.fn_.captures, 0..) |c, i| fnv.closed()[i] = switch (c) {
-                    .local => |k| fr[k],
-                    .closed => |k| cl.?.closed()[k],
-                };
-            }
-            return ev(x.body, fr, cl);
-        },
+        .letfn => |x| return evLetfn(x.slots, x.fns, x.body, fr, cl),
     }
 }
 
-fn dupKey(k: Value) E!Value {
+/// The inline case of a one-argument primitive, or null for the generic call.
+inline fn prim1Fast(op: PrimOp, a: Value) ?Value {
+    switch (op) {
+        .nil_p => return Value.bool_(a == .nil),
+        .some_p => return Value.bool_(a != .nil),
+        .not_ => return Value.bool_(!a.truthy()),
+        else => {},
+    }
+    if (!a.isFix()) return null;
+    const x = a.fix();
+    return switch (op) {
+        .inc => if (x < value.fix_max) Value.makeFix(x + 1) else null,
+        .dec => if (x > value.fix_min) Value.makeFix(x - 1) else null,
+        .zero_p => Value.bool_(x == 0),
+        .pos_p => Value.bool_(x > 0),
+        .neg_p => Value.bool_(x < 0),
+        else => null,
+    };
+}
+
+/// The inline case of a two-argument primitive, or null for the generic call.
+inline fn prim2Fast(op: PrimOp, a: Value, b: Value) ?Value {
+    if (op == .identical) return Value.bool_(a == b);
+    if (op == .eq and a == b and !a.isObj()) return .true;
+    if (!a.isFix() or !b.isFix()) return null;
+    const x = a.fix();
+    const y = b.fix();
+    return switch (op) {
+        .add => if (Value.fitsFix(x + y)) Value.makeFix(x + y) else null,
+        .sub => if (Value.fitsFix(x - y)) Value.makeFix(x - y) else null,
+        .mul => blk: {
+            const m = @mulWithOverflow(x, y);
+            break :blk if (m[1] == 0 and Value.fitsFix(m[0])) Value.makeFix(m[0]) else null;
+        },
+        .lt => Value.bool_(x < y),
+        .gt => Value.bool_(x > y),
+        .le => Value.bool_(x <= y),
+        .ge => Value.bool_(x >= y),
+        .num_eq, .eq => Value.bool_(x == y),
+        .bit_and => Value.makeFix(x & y),
+        .bit_or => Value.makeFix(x | y),
+        .bit_xor => Value.makeFix(x ^ y),
+        else => null,
+    };
+}
+
+noinline fn primSlow(v: *value.Var, args: []const Value) E!Value {
+    const f = try deref(v);
+    if (f == .unbound) return call(try unboundValue(v), args);
+    return call(f, args);
+}
+
+noinline fn evThrow(v: Value) E!Value {
+    if (!v.is(.exception)) {
+        if (v == .nil) return err.throwf(.NullPointerException, "", .{});
+        var b = str.Builder{};
+        try @import("printer.zig").className(&b, v);
+        return err.throwf(.ClassCastException, "class {s} cannot be cast to class java.lang.Throwable", .{b.slice()});
+    }
+    return err.throwValue(v);
+}
+
+noinline fn evMap(items: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    var m = if (items.len > 16) coll.empty_hash_map else coll.empty_map;
+    var i: usize = 0;
+    while (i < items.len) : (i += 2) {
+        const k = try ev(items[i], fr, cl);
+        const v = try ev(items[i + 1], fr, cl);
+        if (try coll.mapFind(m, k) != null) return dupKey(k);
+        m = try coll.mapAssoc(m, k, v);
+    }
+    return m;
+}
+
+noinline fn evSet(items: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    var s = coll.empty_set;
+    for (items) |a| {
+        const k = try ev(a, fr, cl);
+        const before = s;
+        s = try coll.setConj(s, k);
+        if (s == before) return dupKey(k);
+    }
+    return s;
+}
+
+noinline fn evWithMeta(expr: *Node, meta: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    return rt.withMeta(try ev(expr, fr, cl), try ev(meta, fr, cl));
+}
+
+noinline fn evCase(expr: *Node, keys: []Value, bodies: []*Node, default: ?*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    const v = try ev(expr, fr, cl);
+    for (keys, bodies) |k, b| {
+        if (try eq.equiv(k, v)) return ev(b, fr, cl);
+    }
+    if (default) |d| return ev(d, fr, cl);
+    var b = str.Builder{};
+    try @import("printer.zig").prStr(&b, v, true);
+    return err.throwf(.IllegalArgumentException, "No matching clause: {s}", .{b.slice()});
+}
+
+noinline fn evLetfn(slots: []u32, fns: []*Node, body: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    for (slots) |s| fr[s] = .nil;
+    for (slots, fns) |s, f| fr[s] = try ev(f, fr, cl);
+    // Refill captures now every name is bound, so the fns see each other.
+    for (slots, fns) |s, f| {
+        const fnv = fr[s].as(value.Fn);
+        for (f.fn_.captures, 0..) |c, i| fnv.closed()[i] = switch (c) {
+            .local => |k| fr[k],
+            .closed => |k| cl.?.closed()[k],
+        };
+    }
+    return ev(body, fr, cl);
+}
+
+// The cases of ev that need scratch arrays live in their own functions, so
+// ev's frame stays small: ReleaseSafe fills undefined memory on every entry.
+
+noinline fn evRecur(slots: []u32, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    if (args.len == 1) {
+        fr[slots[0]] = try opnd(args[0], fr, cl);
+        return .recur;
+    }
+    if (args.len == 2) {
+        const a = try opnd(args[0], fr, cl);
+        fr[slots[1]] = try opnd(args[1], fr, cl);
+        fr[slots[0]] = a;
+        return .recur;
+    }
+    var tmp: [limits.recur_args_max]Value = undefined;
+    std.debug.assert(args.len <= tmp.len);
+    for (args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
+    for (slots, 0..) |s, i| fr[s] = tmp[i];
+    return .recur;
+}
+
+noinline fn evVector(items: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    var tmp: [32]Value = undefined;
+    if (items.len <= tmp.len) {
+        for (items, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
+        return coll.vectorFrom(tmp[0..items.len]);
+    }
+    var v = coll.empty_vector;
+    for (items) |a| v = try coll.vecConj(v, try ev(a, fr, cl));
+    return v;
+}
+
+noinline fn evHostCall(method: []const u8, target_node: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    const target = try ev(target_node, fr, cl);
+    var tmp: [limits.host_args_max]Value = undefined;
+    std.debug.assert(args.len <= tmp.len);
+    for (args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
+    return interop.callMethod(target, method, tmp[0..args.len]);
+}
+
+noinline fn evNew(class: Value, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    var tmp: [limits.host_args_max]Value = undefined;
+    std.debug.assert(args.len <= tmp.len);
+    for (args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
+    return interop.construct(class, tmp[0..args.len]);
+}
+
+noinline fn dupKey(k: Value) E!Value {
     var b = str.Builder{};
     try @import("printer.zig").prStr(&b, k, true);
     return err.throwf(.IllegalArgumentException, "Duplicate key: {s}", .{b.slice()});
@@ -317,7 +452,7 @@ fn unboundValue(v: *value.Var) E!Value {
     return rt.unboundMarker(v);
 }
 
-fn makeClosure(proto: *FnProto, caps: []Capture, meta: ?*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+noinline fn makeClosure(proto: *FnProto, caps: []Capture, meta: ?*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     const f = try heap.alloc(value.Fn, caps.len * 8);
     f.proto = proto;
     f.meta = .nil;
@@ -331,7 +466,7 @@ fn makeClosure(proto: *FnProto, caps: []Capture, meta: ?*Node, fr: [*]Value, cl:
     return Value.fromObj(f);
 }
 
-fn evDef(v: *value.Var, init_: ?*Node, meta: Value, fr: [*]Value, cl: ?*value.Fn) E!Value {
+noinline fn evDef(v: *value.Var, init_: ?*Node, meta: Value, fr: [*]Value, cl: ?*value.Fn) E!Value {
     if (meta != .nil) {
         v.meta = meta;
         if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| v.dynamic = p.*.truthy();
@@ -356,7 +491,7 @@ fn classMatches(c: Value, ex: Value) bool {
     return classes.isa(exc, cls);
 }
 
-fn evTry(body: *Node, catches: []Catch, finally: ?*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+noinline fn evTry(body: *Node, catches: []Catch, finally: ?*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     const saved = save();
     var result: E!Value = undefined;
     if (ev(body, fr, cl)) |v| {
@@ -391,14 +526,14 @@ fn overflow() E {
     return err.throwf(.StackOverflowError, "", .{});
 }
 
-fn invokeNode(fnode: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+noinline fn invokeNode(fnode: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     const f = try ev(fnode, fr, cl);
     const base = stack_top;
     defer stack_top = base;
     if (base + args.len + 1 >= limits.value_stack_slots) return overflow();
     for (args, 0..) |a, i| {
         stack_top = base + @as(u32, @intCast(i));
-        const x = try ev(a, fr, cl);
+        const x = try opnd(a, fr, cl);
         stack[base + i] = x;
     }
     stack_top = base + @as(u32, @intCast(args.len));
