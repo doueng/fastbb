@@ -134,7 +134,5 @@ pub fn load() bool {
         @memcpy(std.mem.asBytes(r), g[off .. off + n]);
         off += n;
     }
-    heap.top = heap.heap_base + h.heap_len;
-    heap.code_top = heap.code_base + h.code_len;
     return true;
 }

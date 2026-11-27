@@ -22,7 +22,20 @@ quint test --main generated --max-samples 1 model/quint/generated.qnt | grep -E 
 
 echo '== differential harness'
 bb diff bb
-if [ -x build/fbb ]; then bb diff fastbb; else echo 'diff fastbb: not built (stage 1)'; fi
+if [ -x build/fbb ]; then
+  bb diff fastbb | tee /tmp/fastbb-diff.txt
+  # The collector under pressure: a 256 KB budget collects thousands of
+  # times a run, so a root it misses shows as a case that fails only here.
+  if [ "${FAST:-}" != 1 ]; then
+    FBB_GC_BUDGET_KB=256 bb diff fastbb > /tmp/fastbb-diff-gc.txt
+    if ! diff <(grep -E '^(diff|failing)' /tmp/fastbb-diff.txt) <(grep -E '^(diff|failing)' /tmp/fastbb-diff-gc.txt); then
+      echo 'diff fastbb: results differ when the collector runs often'; exit 1
+    fi
+    echo 'gc stress: same results with FBB_GC_BUDGET_KB=256'
+  fi
+else
+  echo 'diff fastbb: not built (stage 1)'
+fi
 # The harness must catch a runtime that is wrong on purpose (bench/mutant.clj).
 if bb diff mutant > /tmp/fastbb-mutant.txt; then
   echo 'diff mutant: the harness passed a broken runtime'; exit 1

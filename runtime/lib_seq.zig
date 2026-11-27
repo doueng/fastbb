@@ -334,13 +334,25 @@ pub fn reduceFrom(f: Value, init_: Value, c: Value) E!Value {
     return acc;
 }
 
+noinline fn firstRest(c: Value) E!?[2]Value {
+    const s = try seq.seq(c);
+    if (s == .nil) return null;
+    return .{ try seq.first(s), try seq.rest(s) };
+}
+
 fn reduceF(args: []Value) E!Value {
     try arity(args, 2, 3, "reduce");
     const f = args[0];
-    if (args.len == 3) return reduceFrom(f, args[1], args[2]);
-    const s = try seq.seq(args[1]);
-    if (s == .nil) return eval.call(f, &.{});
-    return reduceFrom(f, try seq.first(s), try seq.rest(s));
+    // The coll's slot is a root while reduce runs: cleared, so a lazy seq's
+    // realised head can be collected behind the walk, as Clojure's locals
+    // clearing lets it.
+    const c = args[args.len - 1];
+    args[args.len - 1] = .nil;
+    if (args.len == 3) return reduceFrom(f, args[1], c);
+    // No seq value is live in this frame across a call, so none is left in
+    // a callee-saved register that the walk below would save and keep.
+    const p = (try firstRest(c)) orelse return eval.call(f, &.{});
+    return reduceFrom(f, p[0], p[1]);
 }
 
 fn reduceKv(args: []Value) E!Value {

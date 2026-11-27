@@ -5,6 +5,7 @@
 const std = @import("std");
 const value = @import("value.zig");
 const heap = @import("heap.zig");
+const gc = @import("gc.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
 const ns = @import("ns.zig");
@@ -145,6 +146,8 @@ fn reportUncaught() void {
 }
 
 fn run() void {
+    // Frames above this one hold no values: the collector's stack ends here.
+    gc.stack_hi = @frameAddress() + 16 * 8;
     runChecked() catch |e| {
         if (e == error.Thrown) {
             reportUncaught();
@@ -164,12 +167,17 @@ fn usage() noreturn {
 /// FBB_STATS=1: heap and code use on stderr, after boot and at exit.
 fn stats(when: []const u8) void {
     if (std.c.getenv("FBB_STATS") == null) return;
-    std.debug.print("fbb {s}: heap {d} KB, code {d} KB\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10 });
+    std.debug.print("fbb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms });
 }
 
 fn runChecked() !void {
     dumping = argv.len > 1 and std.mem.eql(u8, argv[1], "--dump-image");
     try boot();
+    if (!dumping) {
+        // Booting from source: what it allocated is permanent, like an image.
+        if (heap.coll_lo == heap.heap_base) heap.seal();
+        gc.enable();
+    }
     stats("boot");
     defer stats("exit");
     var i: usize = 1;

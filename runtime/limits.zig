@@ -18,6 +18,21 @@ pub const call_depth_max: u32 = 20_000;
 /// frames of a few hundred bytes, so this covers call_depth_max with room.
 pub const eval_stack_bytes: usize = 1 << 30;
 
+/// Bytes allocated between collections at the least; past that, as many as
+/// the last collection found live, so the heap grows to twice the live
+/// data. A script that allocates less than this never collects: the
+/// budgeted workloads allocate up to about 120 MB, and bb's peak RSS on
+/// them is 110 to 145 MB, so a short script's memory stays near bb's.
+/// Long-running processes pay it as idle heap; stage 5 measures them.
+pub const gc_budget_bytes_min: usize = 128 << 20;
+
+/// Value stack slots past its top that the collector scans too: a frame
+/// being built writes there before it moves the top.
+pub const gc_stack_margin_slots: u32 = 64;
+
+/// Writable segments of the binary the collector scans as roots.
+pub const gc_segments_max: u32 = 16;
+
 /// Value stack slots for locals of active frames.
 pub const value_stack_slots: u32 = 1 << 20;
 

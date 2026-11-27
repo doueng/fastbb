@@ -647,6 +647,14 @@ fn overflow() E {
     return err.throwf(.StackOverflowError, "", .{});
 }
 
+/// An argument's value into its value stack slot: the result passes
+/// through this frame, which is gone when the call runs, not through
+/// invokeNode's, which stays for as long as the call does and would keep a
+/// lazy seq's head reachable by the collector's stack scan.
+noinline fn argInto(a: *Node, fr: [*]Value, cl: ?*value.Fn, dst: *Value) E!void {
+    dst.* = try opnd(a, fr, cl);
+}
+
 noinline fn invokeNode(fnode: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     // Most heads are a var with a root and no binding: read it in place.
     const f = switch (fnode.*) {
@@ -659,8 +667,7 @@ noinline fn invokeNode(fnode: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn
     if (base + args.len + 1 >= limits.value_stack_slots) return overflow();
     for (args, 0..) |a, i| {
         stack_top = base + @as(u32, @intCast(i));
-        const x = try opnd(a, fr, cl);
-        stack[base + i] = x;
+        try argInto(a, fr, cl, &stack[base + i]);
     }
     stack_top = base + @as(u32, @intCast(args.len));
     return callAt(f, base, @intCast(args.len));
@@ -748,9 +755,14 @@ pub fn apply(f: Value, fixed: []const Value, more: Value) E!Value {
             if (base + need + fixed.len + 2 >= limits.value_stack_slots) return overflow();
             @memcpy(stack[base .. base + fixed.len], fixed);
             var n: u32 = @intCast(fixed.len);
+            // The slots below stack_top are the collector's roots, so each
+            // is counted before the next step can allocate.
+            stack_top = base + n;
             var s = try seq.seq(more);
             while (n < need and s != .nil) : (n += 1) {
-                stack[base + n] = try seq.first(s);
+                const x = try seq.first(s);
+                stack[base + n] = x;
+                stack_top = base + n + 1;
                 s = try seq.next(s);
             }
             stack_top = base + n;
@@ -783,6 +795,12 @@ pub fn evalTop(n: *Node, frame_size: u32) E!Value {
     const r = try ev(n, stack + base, null);
     std.debug.assert(r != .recur);
     return r;
+}
+
+/// The value stack's live slots and a margin past them, for the collector.
+pub fn liveSlots() []const Value {
+    const n = @min(@as(usize, stack_top) + limits.gc_stack_margin_slots, limits.value_stack_slots);
+    return stack[0..n];
 }
 
 pub fn callDepth() u32 {
