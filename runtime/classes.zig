@@ -420,18 +420,30 @@ pub fn init() !void {
 /// Java names, made by host-class*. byName finds them after the built-ins.
 pub var hosts: [limits.host_classes_max]*value.Class = undefined;
 pub var host_count: u32 = 0;
+/// Hashes of each host class's full and short name, beside hosts so that a
+/// lookup reads no class but the one it finds: the classes sit across the
+/// core image, and touching each would fault in its pages.
+pub var host_full_hash: [limits.host_classes_max]u64 = undefined;
+pub var host_short_hash: [limits.host_classes_max]u64 = undefined;
+
+fn nameHash(s: []const u8) u64 {
+    return std.hash.Wyhash.hash(0, s);
+}
 
 /// Add or, on reload, replace the host class of c's name.
 pub fn addHost(c: *value.Class) error{TooManyHostClasses}!void {
     const name = c.name.as(value.Str).bytes();
-    for (hosts[0..host_count]) |*h| {
-        if (std.mem.eql(u8, h.*.name.as(value.Str).bytes(), name)) {
+    const fh = nameHash(name);
+    for (hosts[0..host_count], 0..) |*h, i| {
+        if (host_full_hash[i] == fh and std.mem.eql(u8, h.*.name.as(value.Str).bytes(), name)) {
             h.* = c;
             return;
         }
     }
     if (host_count == hosts.len) return error.TooManyHostClasses;
     hosts[host_count] = c;
+    host_full_hash[host_count] = fh;
+    host_short_hash[host_count] = nameHash(shortOf(name));
     host_count += 1;
 }
 
@@ -445,15 +457,16 @@ pub fn byName(name: []const u8) ?*value.Class {
     for (defs, 0..) |d, i| {
         if (std.mem.eql(u8, d.name, name)) return table[i];
     }
-    for (hosts[0..host_count]) |h| {
-        if (std.mem.eql(u8, h.name.as(value.Str).bytes(), name)) return h;
+    const nh = nameHash(name);
+    for (hosts[0..host_count], 0..) |h, i| {
+        if (host_full_hash[i] == nh and std.mem.eql(u8, h.name.as(value.Str).bytes(), name)) return h;
     }
     for (defs, 0..) |d, i| {
         if (std.mem.indexOfScalar(u8, d.name, '.') == null) continue;
         if (std.mem.eql(u8, shortOf(d.name), name)) return table[i];
     }
-    for (hosts[0..host_count]) |h| {
-        if (std.mem.eql(u8, shortOf(h.name.as(value.Str).bytes()), name)) return h;
+    for (hosts[0..host_count], 0..) |h, i| {
+        if (host_short_hash[i] == nh and std.mem.eql(u8, shortOf(h.name.as(value.Str).bytes()), name)) return h;
     }
     return null;
 }

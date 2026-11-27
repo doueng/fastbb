@@ -53,6 +53,7 @@ const roots = .{
     &rt.unbound_cls,        &rt.loaded,               &classes.hosts,
     &classes.host_count,    &interop.builtin_methods, &ns.var_serial,
     &num.byte_boxes,        &num.short_boxes,
+    &classes.host_full_hash, &classes.host_short_hash,
 };
 
 fn globalsLen() usize {
