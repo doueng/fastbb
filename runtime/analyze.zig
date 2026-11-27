@@ -371,10 +371,11 @@ fn analyzeList(form: Value, ctx: *FnCtx) E!*Node {
     }
     if (head.is(.symbol)) {
         const s = head.as(value.Symbol);
+        // A special form wins over a local of its name, as in Clojure.
+        // catch and finally are special only directly inside a try.
+        if (s.ns == .nil and isSpecial(s) and s.base != syms.catch_ and s.base != syms.finally) return analyzeSpecial(s.base, items, form, ctx);
         const local = s.ns == .nil and (try ctx.resolve(s)) != null;
         if (!local) {
-            // catch and finally are special only directly inside a try.
-            if (s.ns == .nil and isSpecial(s) and s.base != syms.catch_ and s.base != syms.finally) return analyzeSpecial(s.base, items, form, ctx);
             const g = try resolveGlobal(head, false);
             if (g.is(.var_) and g.as(value.Var).macro) {
                 return analyze(try macroexpandWith(g.as(value.Var), form, items, ctx), ctx);
