@@ -1035,6 +1035,24 @@
 (defmacro defmethod [multifn dispatch-val & fn-tail]
   `(do (swap! (multifn-state* ~multifn) assoc-in [:methods ~dispatch-val] (fn ~@fn-tail)) ~multifn))
 (defn methods [mf] (:methods @(multifn-state* mf)))
+
+;; print-method and print-dup. The printer is native; once a script adds a
+;; method to print-method, the watch below hands it print-hook*, which it
+;; asks for each value it prints.
+(defmulti print-method (fn [x writer] (let [t (get (meta x) :type)] (if (keyword? t) t (class x)))))
+(defmethod print-method :default [x w] (fastbb.impl/print-default* x w))
+(defmulti print-dup (fn [x writer] (class x)))
+(defmethod print-dup :default [x w] (binding [*print-length* nil *print-level* nil *print-meta* false] (print-method x w)))
+(defn- print-hook* [x]
+  (let [state (multifn-state* print-method)
+        s @state
+        m (find-method* state ((:dispatch-fn s) x nil))]
+    (when-not (identical? m (get (:methods s) :default))
+      (let [w (fastbb.impl/new-writer*)]
+        (m x w)
+        (fastbb.impl/writer-string* w)))))
+(add-watch (multifn-state* print-method) :fastbb/print-hook
+           (fn [_ _ _ s] (fastbb.impl/set-print-hook* (when (seq (dissoc (:methods s) :default)) print-hook*))))
 (defn get-method [mf dv] (find-method* (multifn-state* mf) dv))
 (defn remove-method [mf dv] (swap! (multifn-state* mf) update :methods dissoc dv) mf)
 (defn remove-all-methods [mf] (swap! (multifn-state* mf) assoc :methods {}) mf)
@@ -1191,6 +1209,48 @@
                                            `(fn ~@(map (fn [[_ params & body]] `(~params ~@body)) arities))])
                                         (group-by first ms))))))
 (defmacro definterface [name & sigs] nil)
+(defn Throwable->map
+  "Constructs a data representation for a Throwable with keys:
+  :cause, :via, :trace and :data."
+  [o]
+  (let [via (loop [via [] t o]
+              (if t
+                (recur (conj via (cond-> {:type (symbol (.getName (class t))) :message (ex-message t)}
+                                   (ex-data t) (assoc :data (ex-data t))))
+                       (ex-cause t))
+                via))
+        root (peek via)]
+    (cond-> {:via via :trace [] :cause (:message root)}
+      (:data root) (assoc :data (:data root)))))
+(defn- hex-string* [n] (format "%x" n))
+(defmacro proxy
+  "A reify whose methods see the instance as this, and whose bodies leave
+  out the this parameter, as Clojure's proxy."
+  [class-and-interfaces args & fs]
+  (let [named (map #(if (symbol? %) % (symbol (str %))) class-and-interfaces)
+        ifaces (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) named))
+        cls (fastbb.impl/make-reify-class* (gensym (str (munge-ns* (ns-name *ns*)) ".proxy$")) ifaces)
+        arities (fn [f] (let [body (rest f)] (if (vector? (first body)) [body] body)))]
+    (doseq [p named :when (protocol-sym?* p)]
+      (extend cls @(resolve p) {})
+      (swap! (:inline @(resolve p)) conj cls))
+    `(fastbb.impl/reify* ~cls
+                         ~(into {} (map (fn [[mname fs]]
+                                          [(keyword (name mname))
+                                           `(fn ~@(map (fn [[params & body]] `([~'this ~@params] ~@body))
+                                                       (mapcat arities fs)))])
+                                        (group-by first fs))))))
+(defn proxy-super* [this meth args]
+  (case meth
+    "toString" (str (.getName (class this)) "@" (hex-string* (System/identityHashCode this)))
+    "hashCode" (System/identityHashCode this)
+    "equals" (identical? this (first args))
+    "cons" (let [x (first args)]
+             (if (map? x)
+               (reduce (fn [m [k v]] (.assoc m k v)) this x)
+               (.assoc this (nth x 0) (nth x 1))))
+    (throw (UnsupportedOperationException. (str "proxy-super " meth)))))
+(defmacro proxy-super [meth & args] `(proxy-super* ~'this ~(name meth) [~@args]))
 
 ;; ---------------------------------------------------------------- namespaces
 

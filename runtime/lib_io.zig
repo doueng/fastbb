@@ -211,6 +211,19 @@ fn readF(args: []Value) E!Value {
     return readForm(args[0], eof, .nil, false);
 }
 
+/// (read+string ...): read's arguments, returns [form text-read].
+fn readPlusString(args: []Value) E!Value {
+    try arity(args, 0, 4, "read+string");
+    const rv = if (args.len == 0) try in() else if (args.len == 2) args[1] else args[0];
+    if (!isReader(rv)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.io.PushbackReader", .{"value"});
+    const r = try src(rv);
+    const p0 = pos(r);
+    const form = try readF(args);
+    const t = text(r);
+    const s = std.mem.trim(u8, t[p0..pos(r)], " \t\r\n,");
+    return coll.vectorFrom(&.{ form, try str.fromBytes(s) });
+}
+
 fn stringReaderF(args: []Value) E!Value {
     try arity(args, 1, 1, "string-reader*");
     return wrap(.LineNumberingPushbackReader, try source(.StringReader, args[0]));
@@ -262,5 +275,6 @@ pub const entries = [_]Entry{
     .{ .name = "edn-read*", .f = ednRead, .internal = true },
     .{ .name = "read-line", .f = readLineF },
     .{ .name = "read", .f = readF },
+    .{ .name = "read+string", .f = readPlusString },
     .{ .name = "string-reader*", .f = stringReaderF, .internal = true },
 };

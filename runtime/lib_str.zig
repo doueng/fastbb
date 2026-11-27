@@ -184,6 +184,22 @@ fn writeOut(args: []Value) E!Value {
     try writeTo(args[0], b.slice());
     return .nil;
 }
+/// (print-default* x w): print-method's default, pr of x onto writer w.
+fn printDefault(args: []Value) E!Value {
+    try arity(args, 2, 2, "print-default*");
+    var b = B{};
+    try printer.prMethod(&b, args[0]);
+    try writeTo(args[1], b.slice());
+    return .nil;
+}
+
+/// (set-print-hook* f-or-nil): printer.print_hook.
+fn setPrintHook(args: []Value) E!Value {
+    try arity(args, 1, 1, "set-print-hook*");
+    printer.print_hook = args[0];
+    return .nil;
+}
+
 fn writerString(args: []Value) E!Value {
     try arity(args, 1, 1, "writer-string*");
     return str.fromBytes(sbString(args[0]));
@@ -785,6 +801,8 @@ pub const entries = [_]Entry{
     .{ .name = "println-str", .f = printlnStrF },
     .{ .name = "write*", .f = writeOut, .internal = true },
     .{ .name = "writer-string*", .f = writerString, .internal = true },
+    .{ .name = "print-default*", .f = printDefault, .internal = true },
+    .{ .name = "set-print-hook*", .f = setPrintHook, .internal = true },
     .{ .name = "new-writer*", .f = newWriter, .internal = true },
     .{ .name = "str", .f = strF },
     .{ .name = "subs", .f = subsF },

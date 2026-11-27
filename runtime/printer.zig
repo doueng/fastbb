@@ -83,6 +83,18 @@ pub fn prStr(b: *B, v: Value, readably: bool) E!void {
     return pr(b, v, &ctx);
 }
 
+/// print-method's default: pr of v inside the active pr, else unlimited.
+pub fn prMethod(b: *B, v: Value) E!void {
+    if (active) |a| {
+        const saved = active;
+        active = null;
+        defer active = saved;
+        return pr(b, v, a);
+    }
+    var ctx = Ctx{ .readably = true, .length = null, .level = null };
+    return pr(b, v, &ctx);
+}
+
 /// str of one value: like print, but nil is empty and doubles are Java's.
 pub fn strOf(b: *B, v: Value) E!void {
     if (v == .nil) return;
@@ -184,7 +196,28 @@ fn objectTag(b: *B, class: []const u8, v: Value) E!void {
     try b.print("#object[{s} 0x{x} ", .{ class, identity(v) });
 }
 
+/// A Clojure fn of a value that returns its printed text when a script's
+/// print-method has a method for it, else nil (core.clj, print-hook*). nil
+/// while print-method has only its default, so printing stays native.
+pub var print_hook: Value = .nil;
+
+/// The pr under way, if any: print-method calls made from a method go on
+/// at its depth with the limits it read when it began (SCI's printer);
+/// print-method called on its own applies no limits.
+var active: ?*Ctx = null;
+
+fn hooked(b: *B, v: Value, ctx: *Ctx) E!bool {
+    const saved = active;
+    active = ctx;
+    defer active = saved;
+    const r = try eval.call(print_hook, &.{v});
+    if (r == .nil) return false;
+    try b.append(str.bytesOf(r));
+    return true;
+}
+
 pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
+    if (print_hook != .nil and try hooked(b, v, ctx)) return;
     if (v == .nil) return b.append("nil");
     if (v == .true) return b.append("true");
     if (v == .false) return b.append("false");

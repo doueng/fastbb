@@ -208,6 +208,14 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
         if (is(method, "getName") or is(method, "getCanonicalName") or is(method, "getTypeName")) return c.name;
         if (is(method, "getSimpleName")) return str.fromBytes(shortName(c.name.as(value.Str).bytes()));
         if (is(method, "isInstance") and args.len == 1) return builtins.callNative("instance?", &.{ target, args[0] });
+        if (is(method, "isArray") and args.len == 0) {
+            const n = c.name.as(value.Str).bytes();
+            return Value.bool_(n.len > 0 and n[0] == '[');
+        }
+        if (is(method, "isInterface") and args.len == 0) return Value.bool_(c.super == .nil and c != classes.get(.Object));
+        if (is(method, "getSuperclass") and args.len == 0) return c.super;
+        if (is(method, "getInterfaces") and args.len == 0) return if (c.ifaces == .nil) coll.empty_vector else c.ifaces;
+        if (is(method, "isAssignableFrom") and args.len == 1 and args[0].is(.class)) return Value.bool_(classes.isa(args[0].as(value.Class), c));
     }
     if (target.is(.exception)) {
         const e = target.as(value.Exception);
@@ -262,6 +270,9 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
     if (is(method, "setDynamic") and target.is(.var_)) {
         target.as(value.Var).dynamic = true;
         return target;
+    }
+    if (target.is(.record) and target.as(value.Record).class.kind == 2 and std.mem.indexOf(u8, target.as(value.Record).class.name.as(value.Str).bytes(), ".proxy$") != null) {
+        return err.throwf(.UnsupportedOperationException, "Method not implemented: {s}", .{method});
     }
     if (target.is(.record) and args.len == 0) {
         // A record field by name: (.field rec) or (.-field rec).

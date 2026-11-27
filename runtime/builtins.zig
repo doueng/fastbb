@@ -811,6 +811,9 @@ pub fn conj1(c: Value, x: Value) E!Value {
         .list => return withMetaKeep(c, try coll.cons(x, c)),
         .cons, .lazy_seq, .chunked_cons, .arr_seq, .vec_seq, .str_seq, .range, .iter_seq => return coll.cons(x, c),
         .array_map, .hash_map, .sorted_map, .record => {
+            if (c.is(.record) and c.as(value.Record).class.kind == 2) {
+                if (try rt.objMethod(c, "cons")) |f| return rt.callObjMethod(f, c, &.{x});
+            }
             if (x == .nil) return c;
             if (x.is(.vector) or x.is(.map_entry)) {
                 if (coll.vecCount(x) != 2) return err.throwf(.IllegalArgumentException, "Vector arg to map conj must be a pair", .{});

@@ -155,6 +155,9 @@ pub const Id = enum(u16) {
     Math,
     System,
     Integer_,
+    APersistentMap,
+    AutoCloseable,
+    Closeable,
 };
 
 const Def = struct { id: Id, name: []const u8, super: ?Id, ifaces: []const Id = &.{} };
@@ -312,6 +315,9 @@ const defs = [_]Def{
     .{ .id = .Math, .name = "java.lang.Math", .super = .Object },
     .{ .id = .System, .name = "java.lang.System", .super = .Object },
     .{ .id = .Integer_, .name = "java.lang.Integer", .super = .Number },
+    .{ .id = .APersistentMap, .name = "clojure.lang.APersistentMap", .super = .Object, .ifaces = &map_ifaces },
+    .{ .id = .AutoCloseable, .name = "java.lang.AutoCloseable", .super = null },
+    .{ .id = .Closeable, .name = "java.io.Closeable", .super = null, .ifaces = &.{.AutoCloseable} },
 };
 
 comptime {

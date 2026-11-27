@@ -62,7 +62,11 @@ pub fn meta(v: Value) E!Value {
         .var_ => varMeta(v.as(value.Var)),
         .namespace => v.as(value.Namespace).meta,
         .atom => v.as(value.Atom).meta,
-        .record => v.as(value.Record).meta,
+        .record => {
+            // A reify or proxy with a meta method answers for itself.
+            if (v.as(value.Record).class.kind == 2) if (try objMethod(v, "meta")) |f| return callObjMethod(f, v, &.{});
+            return v.as(value.Record).meta;
+        },
         .arr_seq => v.as(value.ArrSeq).meta,
         .vec_seq => v.as(value.VecSeq).meta,
         .chunked_cons => v.as(value.ChunkedCons).meta,
