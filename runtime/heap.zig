@@ -17,6 +17,11 @@ pub const code_base: usize = 0x1100_0000_0000;
 
 pub var top: usize = 0;
 var end: usize = 0;
+
+/// Held back from the heap until it first runs out, so the
+/// OutOfMemoryError's catch and the error report have room to run.
+const reserve_bytes: usize = 8 << 20;
+var reserve_spent = false;
 const start: usize = heap_base;
 
 /// Reserve len bytes of address space at addr: reserved, not committed.
@@ -55,8 +60,9 @@ pub fn init() !void {
         const p: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(heap_base + huge_from);
         std.posix.madvise(p, len - huge_from, std.posix.MADV.HUGEPAGE) catch {};
     }
+    std.debug.assert(len > 2 * reserve_bytes);
     top = start;
-    end = start + len;
+    end = start + len - reserve_bytes;
     std.debug.assert(start % 8 == 0);
 }
 
@@ -82,11 +88,25 @@ pub fn heapSlice() []const u8 {
 /// comes through here, so each call site shows that it allocates.
 pub fn bytes(n: usize) err.Error![*]u8 {
     const size = std.mem.alignForward(usize, n, 8);
-    if (size > end - top) return err.outOfMemory();
+    if (size > end - top) return outOfMemory();
     const p: [*]u8 = @ptrFromInt(top);
     top += size;
     std.debug.assert(top <= end);
     return p;
+}
+
+/// The first time the heap runs out the reserve is released and an
+/// OutOfMemoryError thrown; the second time nothing can report it, so the
+/// process says so on stderr and exits, as the JVM does past its last
+/// reserve.
+fn outOfMemory() err.Error {
+    if (!reserve_spent) {
+        reserve_spent = true;
+        end += reserve_bytes;
+        return err.outOfMemory();
+    }
+    std.debug.print("fbb: out of memory: the heap's {d} MB are used (FBB_HEAP_MB sets its size)\n", .{(end - start) >> 20});
+    std.posix.exit(1);
 }
 
 /// A new object of type T with extra trailing bytes, header set.
