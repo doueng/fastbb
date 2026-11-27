@@ -47,10 +47,10 @@
          acc []]
     (if (empty? lis)
       [acc context]
-    (let [this (first lis)
-          remainder (next lis)
-          [result new-context] (apply func [this context])]
-      (recur new-context remainder (conj acc result))))))
+     (let [this (first lis)
+           remainder (next lis)
+           [result new-context] (apply func [this context])]
+       (recur new-context remainder (conj acc result))))))
 
 (defn- consume [func initial-context]
   (loop [context initial-context
@@ -58,7 +58,7 @@
     (let [[result new-context] (apply func [context])]
       (if (not result)
         [acc new-context]
-      (recur new-context (conj acc result))))))
+       (recur new-context (conj acc result))))))
 
 (defn- consume-while [func initial-context]
   (loop [context initial-context
@@ -66,7 +66,7 @@
     (let [[result continue new-context] (apply func [context])]
       (if (not continue)
         [acc context]
-      (recur new-context (conj acc result))))))
+       (recur new-context (conj acc result))))))
 
 (defn- unzip-map
   "Take a map that has pairs in the value slots and produce a pair of
@@ -125,7 +125,7 @@
   "Print args to *err* in name = value format"
   [prefix arg & more-args]
   `(prerr ~@(cons (list 'quote prefix) (mapcat #(list (list 'quote %) "=" %)
-                                                  (cons arg (seq more-args))))))
+                                                (cons arg (seq more-args))))))
 
 ;; Flush the pretty-print buffer without flushing the underlying stream
 (definterface PrettyFlush
@@ -181,41 +181,41 @@
 
 (defn- c-write-char [^Writer this ^Integer c]
   (dosync (if (= c (int \newline))
-	    (do
-              (set-field this :cur 0)
-              (set-field this :line (inc (get-field this :line))))
-	    (set-field this :cur (inc (get-field this :cur)))))
+           (do
+                    (set-field this :cur 0)
+                    (set-field this :line (inc (get-field this :line))))
+           (set-field this :cur (inc (get-field this :cur)))))
   (.write ^Writer (get-field this :base) c))
 
 (defn- column-writer   
   ([writer] (column-writer writer *default-page-width*))
   ([^Writer writer max-columns]
-     (let [fields (ref {:max max-columns, :cur 0, :line 0 :base writer})]
-       (proxy [Writer IDeref] []
-         (deref [] fields)
-         (flush []
-           (.flush writer))
-         (write
-          ([^chars cbuf ^Integer off ^Integer len] 
-             (let [^Writer writer (get-field this :base)] 
-               (.write writer cbuf off len)))
-          ([x]
-             (condp = (class x)
-               String 
-               (let [^String s x
-                     nl (.lastIndexOf s (int \newline))]
-                 (dosync (if (neg? nl)
-                           (set-field this :cur (+ (get-field this :cur) (count s)))
-                           (do
-                             (set-field this :cur (- (count s) nl 1))
-                             (set-field this :line (+ (get-field this :line)
-                                                      (count (filter #(= % \newline) s)))))))
-                 (.write ^Writer (get-field this :base) s))
+   (let [fields (ref {:max max-columns, :cur 0, :line 0 :base writer})]
+     (proxy [Writer IDeref] []
+       (deref [] fields)
+       (flush []
+         (.flush writer))
+       (write
+        ([^chars cbuf ^Integer off ^Integer len] 
+         (let [^Writer writer (get-field this :base)] 
+           (.write writer cbuf off len)))
+        ([x]
+         (condp = (class x)
+           String 
+           (let [^String s x
+                 nl (.lastIndexOf s (int \newline))]
+             (dosync (if (neg? nl)
+                       (set-field this :cur (+ (get-field this :cur) (count s)))
+                       (do
+                         (set-field this :cur (- (count s) nl 1))
+                         (set-field this :line (+ (get-field this :line)
+                                                  (count (filter #(= % \newline) s)))))))
+             (.write ^Writer (get-field this :base) s))
 
-               Integer
-               (c-write-char this x)
-               Long
-               (c-write-char this x))))))))
+           Integer
+           (c-write-char this x)
+           Long
+           (c-write-char this x))))))))
 
 ;; ---------------------------------------------------------------- pretty_writer
 
@@ -351,8 +351,8 @@
     (ref-set (:indent lb) 
              (+ (:offset token)
                 (condp = (:relative-to token)
-		  :block @(:start-col lb)
-		  :current (get-column (getf :base)))))))
+                 :block @(:start-col lb)
+                 :current (get-column (getf :base)))))))
 
 (defmethod write-token :buffer-blob [^Writer this token]
   (write-to-base ^String (:data token)))
@@ -361,8 +361,8 @@
 ;  (prlabel wt @(:done-nl (:logical-block token)))
 ;  (prlabel wt (:type token) (= (:type token) :mandatory))
   (if (or (= (:type token) :mandatory)
-           (and (not (= (:type token) :fill))
-                @(:done-nl (:logical-block token))))
+          (and (not (= (:type token) :fill))
+               @(:done-nl (:logical-block token))))
     (emit-nl this token)
     (if-let [^String tws (getf :trailing-white-space)]
       (write-to-base tws)))
@@ -372,7 +372,7 @@
   (doseq [token tokens]
     (if-not (= (:type-tag token) :nl-t)
       (if-let [^String tws (getf :trailing-white-space)]
-	(write-to-base tws)))
+       (write-to-base tws)))
     (write-token this token)
     (setf :trailing-white-space (:trailing-white-space token)))
   (let [^String tws (getf :trailing-white-space)] 
@@ -462,7 +462,7 @@
     (if prefix 
       (write-to-base prefix))
     (let [^String istr (apply str (repeat (- @(:indent lb) (count prefix))
-					  \space))] 
+                                   \space))] 
       (write-to-base istr))
     (update-nl-state lb)))
 
@@ -509,9 +509,8 @@
                              (write-tokens this section false)
                              remainder)
                            (into [] (concat rem2 remainder))))
-                       result)
+                       result)]
 ;;              ff (prlabel wts (toks result))
-              ] 
           result)))))
 
 (defn- write-line [^Writer this]
@@ -616,29 +615,29 @@
       (write 
        ([x]
           ;;     (prlabel write x (getf :mode))
-          (condp = (class x)
-            String 
-            (let [^String s0 (write-initial-lines this x)
-                  ^String s (.replaceFirst s0 "\\s+$" "")
-                  white-space (.substring s0 (count s))
-                  mode (getf :mode)]
-              (dosync
-               (if (= mode :writing)
-                 (do
-                   (write-white-space this)
-                   (write-to-base s)
-                   (setf :trailing-white-space white-space))
-                 (let [oldpos (getf :pos)
-                       newpos (+ oldpos (count s0))]
-                   (setf :pos newpos)
-                   (add-to-buffer this (make-buffer-blob s white-space oldpos newpos))))))
+        (condp = (class x)
+          String 
+          (let [^String s0 (write-initial-lines this x)
+                ^String s (.replaceFirst s0 "\\s+$" "")
+                white-space (.substring s0 (count s))
+                mode (getf :mode)]
+            (dosync
+             (if (= mode :writing)
+               (do
+                 (write-white-space this)
+                 (write-to-base s)
+                 (setf :trailing-white-space white-space))
+               (let [oldpos (getf :pos)
+                     newpos (+ oldpos (count s0))]
+                 (setf :pos newpos)
+                 (add-to-buffer this (make-buffer-blob s white-space oldpos newpos))))))
 
-            Integer
-            (p-write-char this x)
-            Long
-            (p-write-char this x)))
-        ([x off len]
-           (.write ^Writer this (subs (str x) off (+ off len)))))
+          Integer
+          (p-write-char this x)
+          Long
+          (p-write-char this x)))
+       ([x off len]
+        (.write ^Writer this (subs (str x) off (+ off len)))))
 
       (ppflush []
              (if (= (getf :mode) :buffering)
@@ -671,9 +670,9 @@
      (if (= (getf :mode) :writing)
        (do
          (write-white-space this)
-          (when-let [cb (getf :logical-block-callback)] (cb :start))
-          (if prefix 
-           (write-to-base prefix))
+         (when-let [cb (getf :logical-block-callback)] (cb :start))
+         (if prefix 
+          (write-to-base prefix))
          (let [col (get-column (getf :base))]
            (ref-set (:start-col lb) col)
            (ref-set (:indent lb) col)))
@@ -712,8 +711,8 @@
          (write-white-space this)
          (ref-set (:indent lb) 
                   (+ offset (condp = relative-to
-			      :block @(:start-col lb)
-			      :current (get-column (getf :base))))))
+                             :block @(:start-col lb)
+                             :current (get-column (getf :base))))))
        (let [pos (getf :pos)]
          (add-to-buffer this (make-indent-t lb relative-to offset pos pos)))))))
 
@@ -976,12 +975,12 @@ print the object to the currently bound value of *out*."
   {:added "1.2"}
   ([object] (pprint object *out*)) 
   ([object writer]
-     (with-pretty-writer writer
-       (binding [*print-pretty* true]
-         (binding-map (if (or (not (= *print-base* 10)) *print-radix*) {#'pr pr-with-base} {}) 
-           (write-out object)))
-       (if (not (= 0 (get-column *out*)))
-         (prn)))))
+   (with-pretty-writer writer
+     (binding [*print-pretty* true]
+       (binding-map (if (or (not (= *print-base* 10)) *print-radix*) {#'pr pr-with-base} {}) 
+         (write-out object)))
+     (if (not (= 0 (get-column *out*)))
+       (prn)))))
 
 (defmacro pp 
   "A convenience macro that pretty prints the last thing output. This is
@@ -1215,7 +1214,7 @@ http://www.lispworks.com/documentation/HyperSpec/Body/22_c.htm
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (defstruct ^{:private true}
-  arg-navigator :seq :rest :pos )
+  arg-navigator :seq :rest :pos)
 
 (defn- init-navigator 
   "Create a new arg-navigator from the sequence with the position set to 0"
@@ -1225,8 +1224,8 @@ http://www.lispworks.com/documentation/HyperSpec/Body/22_c.htm
     (struct arg-navigator s s 0)))
 
 ;; TODO call format-error with offset
-(defn- next-arg [ navigator ]
-  (let [ rst (:rest navigator) ]
+(defn- next-arg [ navigator]
+  (let [ rst (:rest navigator)]
     (if rst
       [(first rst) (struct arg-navigator (:seq navigator ) (next rst) (inc (:pos navigator)))]
      (throw (new Exception  "Not enough arguments for format definition")))))
@@ -1241,8 +1240,8 @@ http://www.lispworks.com/documentation/HyperSpec/Body/22_c.htm
 (defn- get-format-arg [navigator]
   (let [[raw-format navigator] (next-arg navigator)
         compiled-format (if (instance? String raw-format) 
-                               (compile-format raw-format)
-                               raw-format)]
+                            (compile-format raw-format)
+                            raw-format)]
     [compiled-format navigator]))
 
 (declare relative-reposition)
@@ -1326,7 +1325,7 @@ http://www.lispworks.com/documentation/HyperSpec/Body/22_c.htm
                  min-width
                  (+ min-width 
                     (* (+ (quot (- (:mincol params) min-width 1) 
-                                (:colinc params) )
+                                (:colinc params))
                           1)
                        (:colinc params))))
          chars (apply str (repeat (- width base-width) (:padchar params)))]
@@ -1908,7 +1907,7 @@ string, or one character longer."
                 (print (str
                         (apply str 
                                (repeat 
-                                (- w full-len (if append-zero 1 0) )
+                                (- w full-len (if append-zero 1 0))
                                 (:padchar params)))
                         (if add-sign (if (neg? arg) \- \+)) 
                         (if prepend-zero "0")
@@ -2098,8 +2097,7 @@ string, or one character longer."
         param-clause (first (:clauses params))
         [clause navigator] (if (empty? param-clause) 
                              (get-format-arg navigator)
-                             [param-clause navigator]) 
-        ]
+                             [param-clause navigator])] 
     (loop [count 0
            navigator navigator]
       (if (or (and (empty? (:rest navigator))
@@ -2214,16 +2212,16 @@ string, or one character longer."
     (close [] (.close writer))
     (flush [] (.flush writer))
     (write ([^chars cbuf ^Integer off ^Integer len] 
-              (.write writer cbuf off len))
+            (.write writer cbuf off len))
            ([x]
-              (condp = (class x)
-		String 
-		(let [s ^String x]
-		  (.write writer (.toLowerCase s)))
+            (condp = (class x)
+             String 
+             (let [s ^String x]
+                 (.write writer (.toLowerCase s)))
 
-		Integer
-		(let [c ^Character x]
-		  (.write writer (int (Character/toLowerCase (char c))))))))))
+             Integer
+             (let [c ^Character x]
+                 (.write writer (int (Character/toLowerCase (char c))))))))))
 
 (defn- upcase-writer 
   "Returns a proxy that wraps writer, converting all characters to upper case"
@@ -2232,16 +2230,16 @@ string, or one character longer."
     (close [] (.close writer))
     (flush [] (.flush writer))
     (write ([^chars cbuf ^Integer off ^Integer len] 
-              (.write writer cbuf off len))
+            (.write writer cbuf off len))
            ([x]
-              (condp = (class x)
-		String 
-		(let [s ^String x]
-		  (.write writer (.toUpperCase s)))
+            (condp = (class x)
+             String 
+             (let [s ^String x]
+                 (.write writer (.toUpperCase s)))
 
-		Integer
-		(let [c ^Character x]
-		  (.write writer (int (Character/toUpperCase (char c))))))))))
+             Integer
+             (let [c ^Character x]
+                 (.write writer (int (Character/toUpperCase (char c))))))))))
 
 (defn- capitalize-string
   "Capitalizes the words in a string. If first? is false, don't capitalize the 
@@ -2276,24 +2274,24 @@ string, or one character longer."
       (flush [] (.flush writer))
       (write 
        ([^chars cbuf ^Integer off ^Integer len] 
-          (.write writer cbuf off len))
+        (.write writer cbuf off len))
        ([x]
-          (condp = (class x)
-            String 
-            (let [s ^String x]
-              (.write writer 
-                      ^String (capitalize-string (.toLowerCase s) @last-was-whitespace?))
-              (when (pos? (.length s))
-                (dosync 
-                 (ref-set last-was-whitespace? 
-                          (Character/isWhitespace 
-                           ^Character (nth s (dec (count s))))))))
+        (condp = (class x)
+          String 
+          (let [s ^String x]
+            (.write writer 
+                    ^String (capitalize-string (.toLowerCase s) @last-was-whitespace?))
+            (when (pos? (.length s))
+              (dosync 
+               (ref-set last-was-whitespace? 
+                        (Character/isWhitespace 
+                         ^Character (nth s (dec (count s))))))))
 
-            Integer
-            (let [c (char x)]
-              (let [mod-c (if @last-was-whitespace? (Character/toUpperCase (char x)) c)]
-                (.write writer (int mod-c))
-                (dosync (ref-set last-was-whitespace? (Character/isWhitespace (char x))))))))))))
+          Integer
+          (let [c (char x)]
+            (let [mod-c (if @last-was-whitespace? (Character/toUpperCase (char x)) c)]
+              (.write writer (int mod-c))
+              (dosync (ref-set last-was-whitespace? (Character/isWhitespace (char x))))))))))))
 
 (defn- init-cap-writer
   "Returns a proxy that wraps writer, capitalizing the first word"
@@ -2303,31 +2301,31 @@ string, or one character longer."
       (close [] (.close writer))
       (flush [] (.flush writer))
       (write ([^chars cbuf ^Integer off ^Integer len] 
-                (.write writer cbuf off len))
+              (.write writer cbuf off len))
              ([x]
-                (condp = (class x)
-                 String 
-                 (let [s (.toLowerCase ^String x)]
-                   (if (not @capped) 
-                     (let [m (re-matcher #"\S" s)
-                           match (re-find m)
-                           offset (and match (.start m))]
-                       (if offset
-                         (do (.write writer 
-                                   (str (subs s 0 offset) 
-                                        (Character/toUpperCase ^Character (nth s offset))
-                                        (.toLowerCase ^String (subs s (inc offset)))))
-                           (dosync (ref-set capped true)))
-                         (.write writer s))) 
-                     (.write writer (.toLowerCase s))))
+              (condp = (class x)
+               String 
+               (let [s (.toLowerCase ^String x)]
+                 (if (not @capped) 
+                   (let [m (re-matcher #"\S" s)
+                         match (re-find m)
+                         offset (and match (.start m))]
+                     (if offset
+                       (do (.write writer 
+                                 (str (subs s 0 offset) 
+                                      (Character/toUpperCase ^Character (nth s offset))
+                                      (.toLowerCase ^String (subs s (inc offset)))))
+                         (dosync (ref-set capped true)))
+                       (.write writer s))) 
+                   (.write writer (.toLowerCase s))))
 
-                 Integer
-                 (let [c ^Character (char x)]
-                   (if (and (not @capped) (Character/isLetter c))
-                     (do
-                       (dosync (ref-set capped true))
-                       (.write writer (int (Character/toUpperCase c))))
-                     (.write writer (int (Character/toLowerCase c)))))))))))
+               Integer
+               (let [c ^Character (char x)]
+                 (if (and (not @capped) (Character/isLetter c))
+                   (do
+                     (dosync (ref-set capped true))
+                     (.write writer (int (Character/toUpperCase c))))
+                   (.write writer (int (Character/toLowerCase c)))))))))))
 
 (defn- modify-case [make-writer params navigator offsets]
   (let [clause (first (:clauses params))]
@@ -2455,28 +2453,28 @@ not a pretty writer (which keeps track of columns), this function always outputs
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 ;; We start with a couple of helpers
-(defn- process-directive-table-element [ [ char params flags bracket-info & generator-fn ] ]
+(defn- process-directive-table-element [ [ char params flags bracket-info & generator-fn]]
   [char, 
    {:directive char,
     :params `(array-map ~@params),
     :flags flags,
     :bracket-info bracket-info,
-    :generator-fn (concat '(fn [ params offset]) generator-fn) }])
+    :generator-fn (concat '(fn [ params offset]) generator-fn)}])
 
 (defmacro ^{:private true}
   defdirectives 
-  [ & directives ]
+  [ & directives]
   `(def ^{:private true}
         directive-table (hash-map ~@(mapcat process-directive-table-element directives))))
 
 (defdirectives 
   (\A 
-   [ :mincol [0 Integer] :colinc [1 Integer] :minpad [0 Integer] :padchar [\space Character] ] 
+   [ :mincol [0 Integer] :colinc [1 Integer] :minpad [0 Integer] :padchar [\space Character]] 
    #{ :at :colon :both} {}
    #(format-ascii print-str %1 %2 %3))
 
   (\S 
-   [ :mincol [0 Integer] :colinc [1 Integer] :minpad [0 Integer] :padchar [\space Character] ] 
+   [ :mincol [0 Integer] :colinc [1 Integer] :minpad [0 Integer] :padchar [\space Character]] 
    #{ :at :colon :both} {}
    #(format-ascii pr-str %1 %2 %3))
 
@@ -2517,7 +2515,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
        true                       #(format-cardinal-english %1 %2 %3))))
 
   (\P
-   [ ]
+   []
    #{ :at :colon :both } {}
    (fn [params navigator offsets]
      (let [navigator (if (:colon params) (relative-reposition navigator -1) navigator)
@@ -2536,21 +2534,21 @@ not a pretty writer (which keeps track of columns), this function always outputs
 
   (\F
    [ :w [nil Integer] :d [nil Integer] :k [0 Integer] :overflowchar [nil Character] 
-    :padchar [\space Character] ]
+    :padchar [\space Character]]
    #{ :at } {}
    fixed-float)
 
   (\E
    [ :w [nil Integer] :d [nil Integer] :e [nil Integer] :k [1 Integer] 
     :overflowchar [nil Character] :padchar [\space Character] 
-    :exponentchar [nil Character] ]
+    :exponentchar [nil Character]]
    #{ :at } {}
    exponential-float)
 
   (\G
    [ :w [nil Integer] :d [nil Integer] :e [nil Integer] :k [1 Integer] 
     :overflowchar [nil Character] :padchar [\space Character] 
-    :exponentchar [nil Character] ]
+    :exponentchar [nil Character]]
    #{ :at } {}
    general-float)
 
@@ -2560,7 +2558,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
    dollar-float)
 
   (\% 
-   [ :count [1 Integer] ] 
+   [ :count [1 Integer]] 
    #{ } {}
    (fn [params arg-navigator offsets]
      (dotimes [i (:count params)]
@@ -2568,7 +2566,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
      arg-navigator))
 
   (\&
-   [ :count [1 Integer] ] 
+   [ :count [1 Integer]] 
    #{ :pretty } {}
    (fn [params arg-navigator offsets]
      (let [cnt (:count params)]
@@ -2578,7 +2576,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
      arg-navigator))
 
   (\| 
-   [ :count [1 Integer] ] 
+   [ :count [1 Integer]] 
    #{ } {}
    (fn [params arg-navigator offsets]
      (dotimes [i (:count params)]
@@ -2586,7 +2584,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
      arg-navigator))
 
   (\~ 
-   [ :n [1 Integer] ] 
+   [ :n [1 Integer]] 
    #{ } {}
    (fn [params arg-navigator offsets]
      (let [n (:n params)]
@@ -2594,7 +2592,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
        arg-navigator)))
 
   (\newline ;; Whitespace supression is handled in the compilation loop
-   [ ] 
+   [] 
    #{:colon :at} {}
    (fn [params arg-navigator offsets]
      (if (:at params)
@@ -2602,14 +2600,14 @@ not a pretty writer (which keeps track of columns), this function always outputs
      arg-navigator))
 
   (\T
-   [ :colnum [1 Integer] :colinc [1 Integer] ] 
+   [ :colnum [1 Integer] :colinc [1 Integer]] 
    #{ :at :pretty } {}
    (if (:at params)
      #(relative-tabulation %1 %2 %3)
      #(absolute-tabulation %1 %2 %3)))
 
   (\* 
-   [ :n [nil Integer] ] 
+   [ :n [nil Integer]] 
    #{ :colon :at } {}
    (if (:at params)
      (fn [params navigator offsets]
@@ -2620,7 +2618,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
          (relative-reposition navigator (if (:colon params) (- n) n))))))
 
   (\? 
-   [ ] 
+   [] 
    #{ :at } {}
    (if (:at params)
      (fn [params navigator offsets]     ; args from main arg list
@@ -2635,8 +2633,8 @@ not a pretty writer (which keeps track of columns), this function always outputs
        
 
   (\(
-   [ ]
-   #{ :colon :at :both} { :right \), :allows-separator nil, :else nil }
+   []
+   #{ :colon :at :both} { :right \), :allows-separator nil, :else nil}
    (let [mod-case-writer (cond
                            (and (:at params) (:colon params))
                            upcase-writer
@@ -2654,8 +2652,8 @@ not a pretty writer (which keeps track of columns), this function always outputs
   (\) [] #{} {} nil) 
 
   (\[
-   [ :selector [nil Integer] ]
-   #{ :colon :at } { :right \], :allows-separator true, :else :last }
+   [ :selector [nil Integer]]
+   #{ :colon :at } { :right \], :allows-separator true, :else :last}
    (cond
      (:colon params)
      boolean-conditional
@@ -2672,8 +2670,8 @@ not a pretty writer (which keeps track of columns), this function always outputs
   (\] [] #{} {} nil) 
 
   (\{
-   [ :max-iterations [nil Integer] ]
-   #{ :colon :at :both} { :right \}, :allows-separator false }
+   [ :max-iterations [nil Integer]]
+   #{ :colon :at :both} { :right \}, :allows-separator false}
    (cond
      (and (:at params) (:colon params))
      iterate-main-sublists
@@ -2692,7 +2690,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
 
   (\<
    [:mincol [0 Integer] :colinc [1 Integer] :minpad [0 Integer] :padchar [\space Character]]
-   #{:colon :at :both :pretty} { :right \>, :allows-separator true, :else :first }
+   #{:colon :at :both :pretty} { :right \>, :allows-separator true, :else :first}
    logical-block-or-justify)
 
   (\> [] #{:colon} {} nil) 
@@ -2747,8 +2745,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
   (\I
    [:n [0 Integer]]
    #{:colon} {}
-   set-indent)
-  )
+   set-indent))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Code to manage the parameters and flags associated with each
@@ -2758,7 +2755,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
 (def ^{:private true}
      param-pattern #"^([vV]|#|('.)|([+-]?\d+)|(?=,))")
 (def ^{:private true}
-     special-params #{ :parameter-from-args :remaining-arg-count })
+     special-params #{ :parameter-from-args :remaining-arg-count})
 
 (defn- extract-param [[s offset saw-comma]]
   (let [m (re-matcher param-pattern s)
@@ -2791,7 +2788,7 @@ not a pretty writer (which keeps track of columns), this function always outputs
    offset])
  
 (def ^{:private true}
-     flag-defs { \: :colon, \@ :at })
+     flag-defs { \: :colon, \@ :at})
 
 (defn- extract-flags [s offset]
   (consume
@@ -2844,7 +2841,7 @@ of parameters as well."
              (format-error (str "Parameter " (name (first %2))
                                 " has bad type in directive \"" (:directive def) "\": "
                                 (class val))
-                           (second %1))) )
+                           (second %1))))
         params (:params def)))
      
   (merge                                ; create the result map
@@ -2950,7 +2947,7 @@ of parameters as well."
           (if (= :first (:else bracket-info))
             [true [(merge-with concat clause-map { :else [clause] :else-params else-params})
                    false remainder]]
-            [true [(merge-with concat clause-map { :clauses [clause] })
+            [true [(merge-with concat clause-map { :clauses [clause]})
                    true remainder]]))
 
          (= type :separator)
@@ -2963,7 +2960,7 @@ of parameters as well."
                         offset)
          
           true
-          [true [(merge-with concat clause-map { :clauses [clause] })
+          [true [(merge-with concat clause-map { :clauses [clause]})
                  false remainder]]))))
     [{ :clauses [] } false remainder])))
 
@@ -2986,7 +2983,7 @@ of parameters as well."
   "Compiles format-str into a compiled format which can be used as an argument
 to cl-format just like a plain format string. Use this function for improved 
 performance when you're using the same format string repeatedly"
-  [ format-str ]
+  [ format-str]
 ;  (prlabel compiling format-str)
   (binding [*format-str* format-str]
     (process-nesting
@@ -3020,34 +3017,34 @@ column number or pretty printing"
   "Executes the format with the arguments."
   {:skip-wiki true}
   ([stream format args]
-     (let [^java.io.Writer real-stream (cond 
-                                         (not stream) (java.io.StringWriter.)
-                                         (true? stream) *out*
-                                         :else stream)
-           ^java.io.Writer wrapped-stream (if (and (needs-pretty format) 
-                                                    (not (pretty-writer? real-stream)))
-                                             (get-pretty-writer real-stream)
-                                             real-stream)]
-       (binding [*out* wrapped-stream]
-         (try
-          (execute-format format args)
-          (finally
-           (if-not (identical? real-stream wrapped-stream)
-             (.flush wrapped-stream))))
-         (if (not stream) (.toString real-stream)))))
+   (let [^java.io.Writer real-stream (cond 
+                                       (not stream) (java.io.StringWriter.)
+                                       (true? stream) *out*
+                                       :else stream)
+         ^java.io.Writer wrapped-stream (if (and (needs-pretty format) 
+                                                 (not (pretty-writer? real-stream)))
+                                           (get-pretty-writer real-stream)
+                                           real-stream)]
+     (binding [*out* wrapped-stream]
+       (try
+        (execute-format format args)
+        (finally
+         (if-not (identical? real-stream wrapped-stream)
+           (.flush wrapped-stream))))
+       (if (not stream) (.toString real-stream)))))
   ([format args]
-     (map-passing-context 
-      (fn [element context]
-        (if (abort? context)
-          [nil context]
-          (let [[params args] (realize-parameter-list 
-                               (:params element) context)
-                [params offsets] (unzip-map params)
-                params (assoc params :base-args args)]
-            [nil (apply (:func element) [params args offsets])])))
-      args
-      format)
-     nil))
+   (map-passing-context 
+    (fn [element context]
+      (if (abort? context)
+        [nil context]
+        (let [[params args] (realize-parameter-list 
+                             (:params element) context)
+              [params offsets] (unzip-map params)
+              params (assoc params :base-args args)]
+          [nil (apply (:func element) [params args offsets])])))
+    args
+    format)
+   nil))
 
 ;;; This is a bad idea, but it prevents us from leaking private symbols
 ;;; This should all be replaced by really compiled formats anyway.
@@ -3172,11 +3169,11 @@ format-in can be either a control string or a previously compiled format."
   (pprint-logical-block :prefix "(" :suffix ")"
     (print-length-loop [alis (seq alis)]
       (when alis
-	(write-out (first alis))
-	(when (next alis)
-	  (.write ^java.io.Writer *out* " ")
-	  (pprint-newline :linear)
-	  (recur (next alis)))))))
+       (write-out (first alis))
+       (when (next alis)
+          (.write ^java.io.Writer *out* " ")
+          (pprint-newline :linear)
+          (recur (next alis)))))))
 
 (defn- pprint-list [alis]
   (if-not (pprint-reader-macro alis)
@@ -3188,11 +3185,11 @@ format-in can be either a control string or a previously compiled format."
   (pprint-logical-block :prefix "[" :suffix "]"
     (print-length-loop [aseq (seq avec)]
       (when aseq
-	(write-out (first aseq))
-	(when (next aseq)
-	  (.write ^java.io.Writer *out* " ")
-	  (pprint-newline :linear)
-	  (recur (next aseq)))))))
+       (write-out (first aseq))
+       (when (next aseq)
+          (.write ^java.io.Writer *out* " ")
+          (pprint-newline :linear)
+          (recur (next aseq)))))))
 
 (def ^{:private true} pprint-array (formatter-out "~<[~;~@{~w~^, ~:_~}~;]~:>"))
 
@@ -3513,11 +3510,11 @@ format-in can be either a control string or a previously compiled format."
     (pprint-indent :block 1)
     (print-length-loop [alis (seq alis)]
       (when alis
-	(write-out (first alis))
-	(when (next alis)
-	  (.write ^java.io.Writer *out* " ")
-	  (pprint-newline :linear)
-	  (recur (next alis)))))))
+       (write-out (first alis))
+       (when (next alis)
+          (.write ^java.io.Writer *out* " ")
+          (pprint-newline :linear)
+          (recur (next alis)))))))
 
 ;;; Take a map with symbols as keys and add versions with no namespace.
 ;;; That is, if ns/sym->val is in the map, add sym->val to the result.
@@ -3541,18 +3538,17 @@ format-in can be either a control string or a previously compiled format."
      (two-forms
       (add-core-ns
        {'def pprint-hold-first, 'defonce pprint-hold-first, 
-	'defn pprint-defn, 'defn- pprint-defn, 'defmacro pprint-defn, 'fn pprint-defn,
+        'defn pprint-defn, 'defn- pprint-defn, 'defmacro pprint-defn, 'fn pprint-defn,
         'let pprint-let, 'loop pprint-let, 'binding pprint-let,
         'with-local-vars pprint-let, 'with-open pprint-let, 'when-let pprint-let,
-	'if-let pprint-let, 'doseq pprint-let, 'dotimes pprint-let,
-	'when-first pprint-let,
+        'if-let pprint-let, 'doseq pprint-let, 'dotimes pprint-let,
+        'when-first pprint-let,
         'if pprint-if, 'if-not pprint-if, 'when pprint-if, 'when-not pprint-if,
         'cond pprint-cond, 'condp pprint-condp,
         'fn* pprint-anon-func,
         '. pprint-hold-first, '.. pprint-hold-first, '-> pprint-hold-first,
         'locking pprint-hold-first, 'struct pprint-hold-first,
-        'struct-map pprint-hold-first, 'ns pprint-ns 
-        })))
+        'struct-map pprint-hold-first, 'ns pprint-ns}))) 
 
 (defn- pprint-code-list [alis]
   (if-not (pprint-reader-macro alis) 
@@ -3591,73 +3587,72 @@ format-in can be either a control string or a previously compiled format."
 ;;; For testing
 (comment
 
-(with-pprint-dispatch code-dispatch 
-  (pprint 
-   '(defn cl-format 
-      "An implementation of a Common Lisp compatible format function"
-      [stream format-in & args]
-      (let [compiled-format (if (string? format-in) (compile-format format-in) format-in)
-            navigator (init-navigator args)]
-        (execute-format stream compiled-format navigator)))))
+ (with-pprint-dispatch code-dispatch 
+   (pprint 
+    '(defn cl-format 
+       "An implementation of a Common Lisp compatible format function"
+       [stream format-in & args]
+       (let [compiled-format (if (string? format-in) (compile-format format-in) format-in)
+             navigator (init-navigator args)]
+         (execute-format stream compiled-format navigator)))))
 
-(with-pprint-dispatch code-dispatch 
-  (pprint 
-   '(defn cl-format 
-      [stream format-in & args]
-      (let [compiled-format (if (string? format-in) (compile-format format-in) format-in)
-            navigator (init-navigator args)]
-        (execute-format stream compiled-format navigator)))))
+ (with-pprint-dispatch code-dispatch 
+   (pprint 
+    '(defn cl-format 
+       [stream format-in & args]
+       (let [compiled-format (if (string? format-in) (compile-format format-in) format-in)
+             navigator (init-navigator args)]
+         (execute-format stream compiled-format navigator)))))
 
-(with-pprint-dispatch code-dispatch 
-  (pprint
-   '(defn- -write 
-      ([this x]
-         (condp = (class x)
-           String 
-           (let [s0 (write-initial-lines this x)
-                 s (.replaceFirst s0 "\\s+$" "")
-                 white-space (.substring s0 (count s))
-                 mode (getf :mode)]
-             (if (= mode :writing)
-               (dosync
+ (with-pprint-dispatch code-dispatch 
+   (pprint
+    '(defn- -write 
+       ([this x]
+        (condp = (class x)
+          String 
+          (let [s0 (write-initial-lines this x)
+                s (.replaceFirst s0 "\\s+$" "")
+                white-space (.substring s0 (count s))
+                mode (getf :mode)]
+            (if (= mode :writing)
+              (dosync
+               (write-white-space this)
+               (.col_write this s)
+               (setf :trailing-white-space white-space))
+              (add-to-buffer this (make-buffer-blob s white-space))))
+
+          Integer
+          (let [c ^Character x]
+            (if (= (getf :mode) :writing)
+              (do 
                 (write-white-space this)
-                (.col_write this s)
-                (setf :trailing-white-space white-space))
-               (add-to-buffer this (make-buffer-blob s white-space))))
+                (.col_write this x))
+              (if (= c (int \newline))
+                (write-initial-lines this "\n")
+                (add-to-buffer this (make-buffer-blob (str (char c)) nil))))))))))
 
-           Integer
-           (let [c ^Character x]
-             (if (= (getf :mode) :writing)
-               (do 
-                 (write-white-space this)
-                 (.col_write this x))
-               (if (= c (int \newline))
-                 (write-initial-lines this "\n")
-                 (add-to-buffer this (make-buffer-blob (str (char c)) nil))))))))))
-
-(with-pprint-dispatch code-dispatch 
-  (pprint 
-   '(defn pprint-defn [writer alis]
-      (if (next alis) 
-        (let [[defn-sym defn-name & stuff] alis
-              [doc-str stuff] (if (string? (first stuff))
-                                [(first stuff) (next stuff)]
-                                [nil stuff])
-              [attr-map stuff] (if (map? (first stuff))
+ (with-pprint-dispatch code-dispatch 
+   (pprint 
+    '(defn pprint-defn [writer alis]
+       (if (next alis) 
+         (let [[defn-sym defn-name & stuff] alis
+               [doc-str stuff] (if (string? (first stuff))
                                  [(first stuff) (next stuff)]
-                                 [nil stuff])]
-          (pprint-logical-block writer :prefix "(" :suffix ")"
-                                (cl-format true "~w ~1I~@_~w" defn-sym defn-name)
-                                (if doc-str
-                                  (cl-format true " ~_~w" doc-str))
-                                (if attr-map
-                                  (cl-format true " ~_~w" attr-map))
-                                ;; Note: the multi-defn case will work OK for malformed defns too
-                                (cond
-                                  (vector? (first stuff)) (single-defn stuff (or doc-str attr-map))
-                                  :else (multi-defn stuff (or doc-str attr-map)))))
-        (pprint-simple-code-list writer alis)))))
-)
+                                 [nil stuff])
+               [attr-map stuff] (if (map? (first stuff))
+                                  [(first stuff) (next stuff)]
+                                  [nil stuff])]
+           (pprint-logical-block writer :prefix "(" :suffix ")"
+                                 (cl-format true "~w ~1I~@_~w" defn-sym defn-name)
+                                 (if doc-str
+                                   (cl-format true " ~_~w" doc-str))
+                                 (if attr-map
+                                   (cl-format true " ~_~w" attr-map))
+                                 ;; Note: the multi-defn case will work OK for malformed defns too
+                                 (cond
+                                   (vector? (first stuff)) (single-defn stuff (or doc-str attr-map))
+                                   :else (multi-defn stuff (or doc-str attr-map)))))
+         (pprint-simple-code-list writer alis))))))
 nil
 
 
@@ -3679,22 +3674,22 @@ nil
    in ks. If ks are not specified, use the keys of the first item in rows."
   {:added "1.3"}
   ([ks rows]
-     (when (seq rows)
-       (let [widths (map
-                     (fn [k]
-                       (apply max (count (str k)) (map #(count (str (get % k))) rows)))
-                     ks)
-             spacers (map #(apply str (repeat % "-")) widths)
-             fmts (map #(str "%" % "s") widths)
-             fmt-row (fn [leader divider trailer row]
-                       (str leader
-                            (apply str (interpose divider
-                                                  (for [[col fmt] (map vector (map #(get row %) ks) fmts)]
-                                                    (format fmt (str col)))))
-                            trailer))]
-         (println)
-         (println (fmt-row "| " " | " " |" (zipmap ks ks)))
-         (println (fmt-row "|-" "-+-" "-|" (zipmap ks spacers)))
-         (doseq [row rows]
-           (println (fmt-row "| " " | " " |" row))))))
+   (when (seq rows)
+     (let [widths (map
+                   (fn [k]
+                     (apply max (count (str k)) (map #(count (str (get % k))) rows)))
+                   ks)
+           spacers (map #(apply str (repeat % "-")) widths)
+           fmts (map #(str "%" % "s") widths)
+           fmt-row (fn [leader divider trailer row]
+                     (str leader
+                          (apply str (interpose divider
+                                                (for [[col fmt] (map vector (map #(get row %) ks) fmts)]
+                                                  (format fmt (str col)))))
+                          trailer))]
+       (println)
+       (println (fmt-row "| " " | " " |" (zipmap ks ks)))
+       (println (fmt-row "|-" "-+-" "-|" (zipmap ks spacers)))
+       (doseq [row rows]
+         (println (fmt-row "| " " | " " |" row))))))
   ([rows] (print-table (keys (first rows)) rows)))
