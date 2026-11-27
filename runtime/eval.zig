@@ -494,8 +494,14 @@ noinline fn evDef(v: *value.Var, init_: ?*Node, meta_node: ?*Node, fr: [*]Value,
     if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| v.dynamic = p.*.truthy();
     if (try coll.mapFind(meta, try ns.kw("private"))) |p| v.private = p.*.truthy();
     if (try coll.mapFind(meta, try ns.kw("macro"))) |p| v.macro = p.*.truthy();
-    meta = try coll.mapAssoc(meta, try ns.kw("name"), Value.fromObj(v.sym));
+    // bb's order: the symbol's metadata, :line and :column, :ns, :name,
+    // then :file (an array map keeps insertion order).
+    const file_kw = try ns.kw("file");
+    const file = if (try coll.mapFind(meta, file_kw)) |p| p.* else Value.unbound;
+    if (file != .unbound) meta = try coll.mapDissoc(meta, file_kw);
     meta = try coll.mapAssoc(meta, try ns.kw("ns"), Value.fromObj(v.ns));
+    meta = try coll.mapAssoc(meta, try ns.kw("name"), Value.fromObj(v.sym));
+    if (file != .unbound) meta = try coll.mapAssoc(meta, file_kw, file);
     v.meta = meta;
     if (init_) |i| {
         const x = try ev(i, fr, cl);

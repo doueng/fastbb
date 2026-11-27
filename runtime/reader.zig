@@ -28,6 +28,25 @@ pub const Reader = struct {
     /// Gensyms of the syntax quote being read (x# to one symbol).
     gensyms: ?*ns.SymTable = null,
     line: u32 = 1,
+    /// Tag each non-empty list with {:line :column}, as the reader that
+    /// loads code does (read-string does not).
+    locs: bool = false,
+    /// Where locate last stopped: a position, its line and that line's start.
+    loc_pos: usize = 0,
+    loc_line_start: usize = 0,
+
+    /// The 1-based line and column of pos; pos never moves backwards
+    /// between calls, so the scan is linear over the whole source.
+    fn locate(self: *Reader, pos: usize) struct { line: u32, col: u32 } {
+        std.debug.assert(pos >= self.loc_pos);
+        while (self.loc_pos < pos) : (self.loc_pos += 1) {
+            if (self.src[self.loc_pos] == '\n') {
+                self.line += 1;
+                self.loc_line_start = self.loc_pos + 1;
+            }
+        }
+        return .{ .line = self.line, .col = @intCast(pos - self.loc_line_start + 1) };
+    }
 
     fn fail(self: *Reader, comptime fmt: []const u8, args: anytype) E {
         _ = self;
@@ -79,8 +98,16 @@ pub const Reader = struct {
         const c = self.src[self.pos];
         switch (c) {
             '(' => {
+                const start = self.pos;
                 self.pos += 1;
-                return try coll.listFrom(try self.readDelimited(')'));
+                if (!self.locs) return try coll.listFrom(try self.readDelimited(')'));
+                const at = self.locate(start);
+                const items = try self.readDelimited(')');
+                const l = try coll.listFrom(items);
+                if (items.len > 0 and l.is(.list)) {
+                    l.as(value.List).meta = try coll.mapFromKvs(&.{ try ns.kw("line"), Value.makeFix(at.line), try ns.kw("column"), Value.makeFix(at.col) }, false);
+                }
+                return l;
             },
             '[' => {
                 self.pos += 1;

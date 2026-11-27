@@ -303,8 +303,12 @@ pub fn resolveGlobal(form: Value, must: bool) E!Value {
     }
     if (ns.lookup(cur, s)) |m| return m;
     const name = ns.symName(form);
-    if (rt.recordClass(name)) |c| return c;
-    if (classes.byName(name)) |c| return Value.fromObj(c);
+    // ns-unmap of a default import (String, Object) hides it here.
+    const hidden = ns.data(cur).excludes.get(s.base) != null;
+    if (!hidden) {
+        if (rt.recordClass(name)) |c| return c;
+        if (classes.byName(name)) |c| return Value.fromObj(c);
+    }
     if (!must) return .unbound;
     // While clojure.core loads, a name used before its definition is a
     // forward declaration, so core.clj can be ordered for reading.
@@ -324,9 +328,35 @@ fn listItems(form: Value) E![]Value {
     return seq.toSlice(form);
 }
 
+/// The source location of the innermost form being analyzed that has
+/// one: a def inside a macro's expansion takes the macro call's line.
+var cur_line: Value = .nil;
+var cur_col: Value = .nil;
+
+fn noteLoc(form: Value) E!void {
+    if (!form.is(.list)) return;
+    const fm = form.as(value.List).meta;
+    if (fm == .nil) return;
+    if (try coll.mapFind(fm, try ns.kw("line"))) |l| {
+        cur_line = l.*;
+        cur_col = if (try coll.mapFind(fm, try ns.kw("column"))) |c| c.* else .nil;
+    }
+}
+
 fn analyzeList(form: Value, ctx: *FnCtx) E!*Node {
+    const saved_line = cur_line;
+    const saved_col = cur_col;
+    defer {
+        cur_line = saved_line;
+        cur_col = saved_col;
+    }
+    try noteLoc(form);
     const items = try listItems(form);
     const head = items[0];
+    // (#'m args), as eval of a built list can have: the var's macro expands.
+    if (head.is(.var_) and head.as(value.Var).macro) {
+        return analyze(try macroexpandWith(head.as(value.Var), form, items, ctx), ctx);
+    }
     if (head.is(.symbol)) {
         const s = head.as(value.Symbol);
         const local = s.ns == .nil and (try ctx.resolve(s)) != null;
@@ -417,25 +447,62 @@ pub fn macroexpandWith(v: *value.Var, form: Value, items: []Value, ctx: ?*FnCtx)
     return eval.call(f, args[0 .. items.len + 1]);
 }
 
-/// macroexpand-1 from Clojure code.
+/// macroexpand-1 for evaluation: macros only.
 pub fn macroexpand1(form: Value) E!Value {
+    return macroexpand1Env(form, .nil, false);
+}
+
+/// macroexpand-1 from Clojure code: env holds the locals that shadow a
+/// macro (and becomes &env); with interop, (.m x) becomes (. x m) and
+/// (C. args) (new C args), as SCI's macroexpand-1 shows them.
+pub fn macroexpand1Env(form: Value, env: Value, interop_: bool) E!Value {
     if (!isSeqForm(form)) return form;
     const items = try listItems(form);
-    if (items.len == 0 or !items[0].is(.symbol)) return form;
+    if (items.len == 0) return form;
+    if (items[0].is(.var_)) {
+        if (items[0].as(value.Var).macro) return macroexpandEnv(items[0].as(value.Var), form, items, env);
+        return form;
+    }
+    if (!items[0].is(.symbol)) return form;
     const s = items[0].as(value.Symbol);
     if (s.ns == .nil and isSpecial(s)) return form;
+    if (env != .nil and s.ns == .nil and (try coll.mapFind(env, items[0])) != null) return form;
     const g = try resolveGlobal(items[0], false);
-    if (g.is(.var_) and g.as(value.Var).macro) return macroexpandWith(g.as(value.Var), form, items, null);
+    if (g.is(.var_) and g.as(value.Var).macro) return macroexpandEnv(g.as(value.Var), form, items, env);
+    if (!interop_) return form;
     const name = ns.symName(items[0]);
+    var parts = @import("reader.zig").Buf{};
     if (s.ns == .nil and name.len > 1 and name[0] == '.' and name[1] != '.') {
-        var parts = @import("reader.zig").Buf{};
         try parts.push(Value.fromObj(syms.dot));
-        if (items.len > 1) try parts.push(items[1]);
+        if (items.len > 1) {
+            const t = items[1];
+            const is_class = t.is(.symbol) and (env == .nil or (try coll.mapFind(env, t)) == null) and blk: {
+                const r = try resolveGlobal(t, false);
+                break :blk r.is(.class) or rt.recordClass(ns.symName(t)) != null;
+            };
+            try parts.push(if (is_class) try coll.listFrom(&.{ Value.fromObj(try ns.intern("clojure.core", "identity")), t }) else t);
+        } else try parts.push(.nil);
         try parts.push(try ns.sym(name[1..]));
         if (items.len > 2) for (items[2..]) |x| try parts.push(x);
         return coll.listFrom(parts.slice());
     }
+    if (name.len > 1 and name[name.len - 1] == '.' and name[0] != '.') {
+        try parts.push(try ns.sym("new"));
+        try parts.push(Value.fromObj(try ns.intern(ns.symNs(items[0]), name[0 .. name.len - 1])));
+        for (items[1..]) |x| try parts.push(x);
+        return coll.listFrom(parts.slice());
+    }
     return form;
+}
+
+fn macroexpandEnv(v: *value.Var, form: Value, items: []Value, env: Value) E!Value {
+    const f = try eval.deref(v);
+    var args: [256]Value = undefined;
+    if (items.len + 1 > args.len) return err.exInfo("Too many arguments to macro", .{}, .nil);
+    args[0] = form;
+    args[1] = env;
+    @memcpy(args[2 .. items.len + 1], items[1..]);
+    return eval.call(f, args[0 .. items.len + 1]);
 }
 
 fn body(forms: []Value, ctx: *FnCtx) E!*Node {
@@ -474,7 +541,7 @@ fn analyzeSpecial(s: *value.Symbol, items: []Value, form: Value, ctx: *FnCtx) E!
         return node(.{ .recur = .{ .slots = slots, .args = args } });
     }
     if (s == syms.fn_) return analyzeFn(items, form, ctx);
-    if (s == syms.def) return analyzeDef(items, ctx);
+    if (s == syms.def) return analyzeDef(items, form, ctx);
     if (s == syms.var_) {
         if (items.len != 2 or !items[1].is(.symbol)) return err.exInfo("var expects a symbol", .{}, .nil);
         const g = try resolveGlobal(items[1], false);
@@ -665,7 +732,7 @@ fn analyzeArity(fctx: *FnCtx, name: Value, params: []Value, forms: []Value) E!ev
     return .{ .nparams = nparams, .variadic = variadic, .frame_size = fctx.next_slot, .self_slot = self_slot, .body = b };
 }
 
-fn analyzeDef(items: []Value, ctx: *FnCtx) E!*Node {
+fn analyzeDef(items: []Value, form: Value, ctx: *FnCtx) E!*Node {
     if (items.len < 2) return err.exInfo("Too few arguments to def", .{}, .nil);
     if (!items[1].is(.symbol)) return err.exInfo("First argument to def must be a Symbol", .{}, .nil);
     const sym = items[1].as(value.Symbol);
@@ -673,8 +740,14 @@ fn analyzeDef(items: []Value, ctx: *FnCtx) E!*Node {
         const cur = ns.nsName(rt.currentNs());
         if (!std.mem.eql(u8, ns.symNs(items[1]).?, cur)) return err.exInfo("Var name should be simple symbol.", .{}, .nil);
     }
-    if (items.len > 4) return err.exInfo("Too many arguments to def", .{}, .nil);
+    if (items.len > 4 or (items.len == 4 and !items[2].is(.string))) return err.throwf(.IllegalArgumentException, "Too many arguments to def", .{});
     const nm = try ns.intern(null, ns.symName(items[1]));
+    if (ns.data(rt.currentNs()).mappings.get(nm)) |m| {
+        if (m.is(.var_) and m.as(value.Var).ns != rt.currentNs() and m.as(value.Var).ns != ns.core) {
+            const o = m.as(value.Var);
+            return err.exInfo("{s} already refers to #'{s}/{s} in namespace {s}", .{ ns.symName(items[1]), ns.nsName(o.ns), ns.symName(Value.fromObj(o.sym)), ns.nsName(rt.currentNs()) }, .nil);
+        }
+    }
     const v = try ns.internVar(rt.currentNs(), nm);
     var meta = sym.meta;
     var init_form: ?Value = null;
@@ -685,6 +758,16 @@ fn analyzeDef(items: []Value, ctx: *FnCtx) E!*Node {
             if (meta == .nil) meta = coll.empty_map;
             meta = try coll.mapAssoc(meta, try ns.kw("doc"), items[2]);
         }
+    }
+    // The def form's source location, as SCI records it: :line and
+    // :column after the symbol's own metadata, then :file.
+    _ = form;
+    if (cur_line != .nil) {
+        if (meta == .nil) meta = coll.empty_map;
+        meta = try coll.mapAssoc(meta, try ns.kw("line"), cur_line);
+        if (cur_col != .nil) meta = try coll.mapAssoc(meta, try ns.kw("column"), cur_col);
+        const file = try eval.deref(rt.file_var);
+        meta = try coll.mapAssoc(meta, try ns.kw("file"), if (file == .nil) try str.fromBytes("NO_SOURCE_PATH") else file);
     }
     if (meta != .nil) {
         // Dynamic and macro flags take effect now, for the rest of this form.
@@ -758,10 +841,17 @@ fn analyzeCase(items: []Value, ctx: *FnCtx) E!*Node {
 /// Analyse and run one top-level form; a top-level do runs its forms one
 /// by one, so an ns form inside it changes how the rest resolve.
 pub fn evalForm(form: Value) E!Value {
+    const saved_line = cur_line;
+    const saved_col = cur_col;
+    defer {
+        cur_line = saved_line;
+        cur_col = saved_col;
+    }
     var f = form;
     var steps: u32 = 0;
     while (steps < limits.macroexpand_steps_max) : (steps += 1) {
         if (!isSeqForm(f)) break;
+        try noteLoc(f);
         const items = try listItems(f);
         if (items.len == 0) break;
         if (items[0].is(.symbol) and items[0].as(value.Symbol).base == syms.do_) {

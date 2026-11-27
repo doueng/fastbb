@@ -23,6 +23,9 @@
          usage {:doc "Scan the person's Clojure for built-in use into usage/usage.edn"
                 :requires ([fastbb.usage])
                 :task (fastbb.usage/-main)}
+         gen-meta {:doc "bb's var metadata for the built-in namespaces into runtime/clj/meta.edn"
+                   :requires ([fastbb.gen-meta])
+                   :task (fastbb.gen-meta/-main)}
          bench {:doc "Benchmarks: bb bench baseline | bb bench check"
                 :requires ([fastbb.bench])
                 :task (apply fastbb.bench/-main *command-line-args*)}}}

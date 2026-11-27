@@ -449,8 +449,8 @@
         fdecl (if (vector? (first fdecl)) (list fdecl) fdecl)
         attr2 (when (map? (last fdecl)) (last fdecl))
         fdecl (if attr2 (butlast fdecl) fdecl)
-        m (merge-meta* (merge-meta* (merge-meta* (meta name) attr) attr2) (if doc {:doc doc} nil))
-        m (assoc (or m {}) :arglists (list 'quote (map first fdecl)))]
+        ;; Clojure's order: the name's metadata, :arglists, :doc, the attr maps.
+        m (merge-meta* (merge-meta* (merge-meta* (assoc (or (meta name) {}) :arglists (list 'quote (map first fdecl))) (if doc {:doc doc} nil)) attr) attr2)]
     (list 'def (with-meta name m) (with-meta (cons 'clojure.core/fn (cons name fdecl)) (meta &form)))))
 
 (defmacro defn- [name & decls]
@@ -704,7 +704,14 @@
                               (try (with-open ~(subvec bindings 2) ~@body)
                                    (finally (. ~(bindings 0) close))))
     :else (throw (new IllegalArgumentException "with-open only allows Symbols in bindings"))))
-(defmacro import [& specs] nil)
+(defmacro import [& import-symbols-or-lists]
+  (let [specs (map (fn [x] (if (and (seq? x) (= 'quote (first x))) (second x) x)) import-symbols-or-lists)]
+    (cons 'do (map (fn [c] (list 'clojure.core/import* c))
+                   (reduce (fn [v spec]
+                             (if (symbol? spec)
+                               (conj v (name spec))
+                               (into v (map (fn [c] (str (first spec) "." c)) (rest spec)))))
+                           [] specs)))))
 (defmacro with-local-vars [name-vals-vec & body]
   (when-not (vector? name-vals-vec)
     (throw (ex-info "with-local-vars requires a vector for its bindings" {:type :sci/error})))
@@ -1157,11 +1164,19 @@
   (when-let [a (:as opts)] (alias a lib))
   (when-let [a (:as-alias opts)] (create-ns lib) (alias a lib))
   (when-let [r (:refer opts)]
+    (when-not (or (= r :all) (sequential? r))
+      (throw (new Exception ":refer value must be a sequential collection of symbols")))
+    (when-not (= r :all)
+      (let [pubs (ns-publics lib)]
+        (doseq [s r] (when-not (contains? pubs s) (throw (new Exception (str s " does not exist")))))))
     (if (= r :all)
       (fastbb.impl/refer* lib {:rename (:rename opts)})
       (fastbb.impl/refer* lib {:only r :rename (:rename opts)}))))
 (defn require [& args]
-  (let [flags (set (filter keyword? args))]
+  (let [flags (set (filter keyword? args))
+        bad (remove #{:reload :reload-all :verbose} flags)]
+    (when (seq bad)
+      (throw (ex-info (str "Unsupported option(s) supplied: " (clojure.string/join "," bad)) {:type :sci/error})))
     (doseq [spec (remove keyword? args)]
       (cond
         (symbol? spec) (load-lib* spec {:reload (contains? flags :reload)})
@@ -1170,6 +1185,9 @@
         (or (vector? spec) (seq? spec))
         (let [prefix (first spec)]
           (doseq [sub (rest spec)]
+            (let [n (name (if (symbol? sub) sub (first sub)))]
+              (when (clojure.string/includes? n ".")
+                (throw (ex-info (str "Found lib name '" n "' containing period with prefix '" prefix "'.  lib names inside prefix lists must not contain periods") {:type :sci/error}))))
             (if (symbol? sub)
               (load-lib* (symbol (str prefix "." sub)) {})
               (load-lib* (symbol (str prefix "." (first sub))) (apply hash-map (rest sub))))))
@@ -1183,18 +1201,24 @@
         (fastbb.impl/require* lib false)
         (fastbb.impl/refer* lib (select-keys opts [:only :exclude :rename]))))))
 (defmacro ns [name & references]
-  (let [references (if (string? (first references)) (next references) references)
-        references (if (map? (first references)) (next references) references)
+  (when-not (symbol? name)
+    (throw (new IllegalArgumentException (str "Namespace name must be symbol, got: " (pr-str name)))))
+  (let [doc (when (string? (first references)) (first references))
+        references (if doc (next references) references)
+        attr (when (map? (first references)) (first references))
+        references (if attr (next references) references)
+        m (merge (meta name) attr (when doc {:doc doc}))
         process (fn [[kname & args]]
                   (case kname
                     :require `(require ~@(map #(list 'quote %) args))
                     :use `(use ~@(map #(list 'quote %) args))
                     :refer-clojure `(fastbb.impl/refer* 'clojure.core (hash-map ~@(map #(list 'quote %) args)))
-                    :import nil
+                    :import `(import ~@(map #(list 'quote %) args))
                     :gen-class nil
                     :load nil
                     nil))]
     `(do (in-ns '~name)
+         (reset-meta! *ns* '~(not-empty m))
          ~@(map process references)
          nil)))
 

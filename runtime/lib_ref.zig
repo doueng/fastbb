@@ -327,7 +327,7 @@ fn threadBoundP(args: []Value) E!Value {
 fn findVar(args: []Value) E!Value {
     try arity(args, 1, 1, "find-var");
     const s = args[0];
-    if (!s.is(.symbol) or s.as(value.Symbol).ns == .nil) return err.throwf(.IllegalArgumentException, "Symbol must be namespace-qualified", .{});
+    if (!s.is(.symbol) or s.as(value.Symbol).ns == .nil) return err.throwf(.IllegalArgumentException, "Not a qualified symbol: {s}", .{if (s.is(.symbol)) ns.symName(s) else "?"});
     const target = try rt.findNsLoaded(try ns.intern(null, ns.symNs(s).?)) orelse return err.throwf(.IllegalArgumentException, "No such namespace: {s}", .{ns.symNs(s).?});
     const m = ns.data(target).mappings.get(try ns.intern(null, ns.symName(s))) orelse return .nil;
     return if (m.is(.var_)) m else .nil;
@@ -419,7 +419,10 @@ fn resetMeta(args: []Value) E!Value {
     try arity(args, 2, 2, "reset-meta!");
     const x = args[0];
     switch (x.obj().tag) {
-        .var_ => x.as(value.Var).meta = args[1],
+        .var_ => {
+            x.as(value.Var).meta = args[1];
+            x.as(value.Var).meta_done = true;
+        },
         .atom => x.as(value.Atom).meta = args[1],
         .namespace => x.as(value.Namespace).meta = args[1],
         else => return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IReference", .{try className(x)}),
@@ -435,6 +438,7 @@ pub fn theNs(v: Value) E!*value.Namespace {
         return v.as(value.Namespace);
     }
     if (v.is(.symbol)) return try rt.findNsLoaded(v.as(value.Symbol)) orelse err.throwf(.Exception, "No namespace: {s} found", .{ns.symName(v)});
+    if (v == .nil) return err.throwf(.Exception, "No namespace:  found", .{});
     return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Symbol", .{try className(v)});
 }
 
@@ -445,6 +449,7 @@ fn theNsF(args: []Value) E!Value {
 
 fn findNsF(args: []Value) E!Value {
     try arity(args, 1, 1, "find-ns");
+    if (!args[0].is(.symbol)) return .nil;
     const n = try rt.findNsLoaded(args[0].as(value.Symbol)) orelse return .nil;
     return Value.fromObj(n);
 }
@@ -501,11 +506,59 @@ fn nsTable(n: *value.Namespace, which: u8) E!Value {
         for (c.mappings.keys, c.mappings.vals) |k, v| {
             const s = k orelse continue;
             if (!v.is(.var_) or v.as(value.Var).private) continue;
-            if (d.excludes.get(s) != null or d.mappings.get(s) != null) continue;
+            // SCI lists clojure.core's publics even when :exclude hides them.
+            if (d.mappings.get(s) != null) continue;
             m = try coll.mapAssoc(m, Value.fromObj(s), v);
         }
     }
+    if (which == 2) m = try addImports(n, m);
     return m;
+}
+
+/// bb's default imports (java.lang and a few more), by short name.
+const default_imports = [_][]const u8{
+    "AbstractMethodError", "Appendable", "ArithmeticException", "AssertionError", "BigDecimal", "BigInteger", "Boolean", "Byte", "Callable", "CharSequence", "Character", "Class", "ClassCastException", "ClassNotFoundException", "Comparable", "Double", "Error", "Exception", "ExceptionInInitializerError", "File", "Float", "IllegalArgumentException", "IllegalStateException", "IndexOutOfBoundsException", "Integer", "InterruptedException", "Iterable", "LinkageError", "Long", "Math", "NoSuchMethodException", "NullPointerException", "Number", "NumberFormatException", "Object", "Process", "ProcessBuilder", "Runnable", "Runtime", "RuntimeException", "SecurityException", "Short", "StackOverflowError", "StackTraceElement", "String", "StringBuilder", "System", "Thread", "ThreadLocal", "Throwable", "UnsupportedOperationException", "VirtualMachineError",
+};
+
+/// m with n's class imports: the defaults fastbb knows, unless ns-unmap
+/// hid them, and classes import mapped into n.
+fn addImports(n: *value.Namespace, m0: Value) E!Value {
+    var m = m0;
+    const d = ns.data(n);
+    for (default_imports) |name| {
+        const s = try ns.intern(null, name);
+        if (d.excludes.get(s) != null or d.mappings.get(s) != null) continue;
+        const c = classes.byName(name) orelse continue;
+        m = try coll.mapAssoc(m, Value.fromObj(s), Value.fromObj(c));
+    }
+    return m;
+}
+
+/// (import* "pkg.Class"): map the short name to the class in the
+/// current namespace (undoing an ns-unmap). A class fastbb lacks is let
+/// through, as scripts import more than they use.
+fn importStar(args: []Value) E!Value {
+    try arity(args, 1, 1, "import*");
+    const full = str.bytesOf(args[0]);
+    const c: Value = if (rt.recordClass(full)) |r| r else if (classes.byName(full)) |k| Value.fromObj(k) else return .nil;
+    const short = if (std.mem.lastIndexOfScalar(u8, full, '.')) |dot| full[dot + 1 ..] else full;
+    const s = try ns.intern(null, short);
+    const d = ns.data(rt.currentNs());
+    try d.excludes.remove(s);
+    try d.mappings.put(s, c);
+    return c;
+}
+
+fn nsImports(args: []Value) E!Value {
+    try arity(args, 1, 1, "ns-imports");
+    const n = try theNs(args[0]);
+    var m = coll.empty_map;
+    const d = ns.data(n);
+    for (d.mappings.keys, d.mappings.vals) |k, v| {
+        const s = k orelse continue;
+        if (v.is(.class)) m = try coll.mapAssoc(m, Value.fromObj(s), v);
+    }
+    return addImports(n, m);
 }
 
 fn nsPublics(args: []Value) E!Value {
@@ -539,8 +592,13 @@ fn nsUnmap(args: []Value) E!Value {
     const n = try theNs(args[0]);
     const s = args[1].as(value.Symbol);
     const d = ns.data(n);
+    // Like SCI: only the namespace's own mapping goes; clojure.core's
+    // implicit refers stay, and a default class import is hidden.
+    const had = d.mappings.get(s.base) != null;
     try d.mappings.remove(s.base);
-    if (n != ns.core and ns.data(ns.core).mappings.get(s.base) != null) try d.excludes.put(s.base, .true);
+    if (!had and n != ns.core and ns.data(ns.core).mappings.get(s.base) == null and classes.byName(ns.symName(args[1])) != null) {
+        try d.excludes.put(s.base, .true);
+    }
     return .nil;
 }
 fn nsUnalias(args: []Value) E!Value {
@@ -584,9 +642,8 @@ fn referStar(args: []Value) E!Value {
         }
         return .nil;
     }
-    if (from == ns.core and only != .nil) {
-        cur.refer_core = false;
-    }
+    // SCI ignores :only for clojure.core: its implicit refer stays.
+    if (from == ns.core and only != .nil) return .nil;
     const pubs = try nsTable(from, 0);
     const kvs = try coll.mapKvs(pubs);
     var i: usize = 0;
@@ -649,16 +706,18 @@ fn evalF(args: []Value) E!Value {
 }
 
 fn macroexpand1F(args: []Value) E!Value {
-    try arity(args, 1, 1, "macroexpand-1");
-    return analyze.macroexpand1(args[0]);
+    try arity(args, 1, 2, "macroexpand-1");
+    if (args.len == 2) return analyze.macroexpand1Env(args[1], args[0], true);
+    return analyze.macroexpand1Env(args[0], .nil, true);
 }
 
 fn macroexpandF(args: []Value) E!Value {
-    try arity(args, 1, 1, "macroexpand");
-    var f = args[0];
+    try arity(args, 1, 2, "macroexpand");
+    const env = if (args.len == 2) args[0] else .nil;
+    var f = args[args.len - 1];
     var steps: u32 = 0;
     while (steps < 10_000) : (steps += 1) {
-        const e = try analyze.macroexpand1(f);
+        const e = try analyze.macroexpand1Env(f, env, true);
         if (e == f) return f;
         f = e;
     }
@@ -993,6 +1052,8 @@ pub const entries = [_]Entry{
     .{ .name = "ns-interns", .f = nsInterns },
     .{ .name = "ns-map", .f = nsMap },
     .{ .name = "ns-refers", .f = nsRefers },
+    .{ .name = "ns-imports", .f = nsImports },
+    .{ .name = "import*", .f = importStar },
     .{ .name = "ns-aliases", .f = nsAliases },
     .{ .name = "ns-unmap", .f = nsUnmap },
     .{ .name = "ns-unalias", .f = nsUnalias },

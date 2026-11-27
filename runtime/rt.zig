@@ -57,7 +57,7 @@ pub fn meta(v: Value) E!Value {
         .sorted_set => v.as(value.SortedSet).meta,
         .fn_ => v.as(value.Fn).meta,
         .native => v.as(value.Native).meta,
-        .var_ => v.as(value.Var).meta,
+        .var_ => varMeta(v.as(value.Var)),
         .namespace => v.as(value.Namespace).meta,
         .atom => v.as(value.Atom).meta,
         .record => v.as(value.Record).meta,
@@ -67,6 +67,39 @@ pub fn meta(v: Value) E!Value {
         .range => v.as(value.Range).meta,
         else => .nil,
     };
+}
+
+/// bb's metadata for the public vars of its built-in namespaces
+/// (runtime/clj/meta.edn, from bb gen-meta), read on first use.
+const builtin_meta_src = @embedFile("clj/meta.edn");
+var builtin_meta: Value = .unbound;
+
+/// A var's metadata. A built-in var's is bb's entry for it, with what the
+/// runtime set (core.clj's defn, alter-meta!) kept where bb has no key.
+fn varMeta(v: *value.Var) E!Value {
+    if (v.meta_done) return v.meta;
+    v.meta_done = true;
+    const nsname = ns.nsName(v.ns);
+    if (!std.mem.startsWith(u8, nsname, "clojure.")) return v.meta;
+    if (builtin_meta == .unbound) {
+        var r = reader.Reader{ .src = builtin_meta_src };
+        builtin_meta = (try r.read()) orelse .nil;
+    }
+    const per = try get(builtin_meta, Value.fromObj(v.ns.name), .nil);
+    if (per == .nil) return v.meta;
+    var m = try get(per, Value.fromObj(v.sym), .nil);
+    if (m == .nil) return v.meta;
+    if (v.meta != .nil) {
+        const kvs = try coll.mapKvs(v.meta);
+        var i: usize = 0;
+        while (i < kvs.len) : (i += 2) {
+            if (try coll.mapFind(m, kvs[i]) == null) m = try coll.mapAssoc(m, kvs[i], kvs[i + 1]);
+        }
+    }
+    m = try coll.mapAssoc(m, try ns.kw("ns"), Value.fromObj(v.ns));
+    m = try coll.mapAssoc(m, try ns.kw("name"), Value.fromObj(v.sym));
+    v.meta = m;
+    return m;
 }
 
 pub fn withMeta(v: Value, m: Value) E!Value {
@@ -238,7 +271,9 @@ pub fn syntaxQuoteSymbol(form: Value) E!Value {
         }
         if (m.is(.class)) return Value.fromObj(try ns.intern(null, m.as(value.Class).name.as(value.Str).bytes()));
     }
-    if (classes.byName(name)) |c| return Value.fromObj(try ns.intern(null, c.name.as(value.Str).bytes()));
+    if (ns.data(currentNs()).excludes.get(s.base) == null) {
+        if (classes.byName(name)) |c| return Value.fromObj(try ns.intern(null, c.name.as(value.Str).bytes()));
+    }
     return Value.fromObj(try ns.intern(ns.nsName(currentNs()), name));
 }
 
@@ -596,7 +631,7 @@ var loaded: ns.SymTable = .{};
 
 /// Read and evaluate every form of src; the value of the last.
 pub fn loadString(src: []const u8, file: Value) E!Value {
-    var r = reader.Reader{ .src = src };
+    var r = reader.Reader{ .src = src, .locs = !booting };
     var last: Value = .nil;
     try eval.pushBindings(try coll.mapFromKvs(&.{ Value.fromObj(ns_var), Value.fromObj(currentNs()), Value.fromObj(file_var), file }, false));
     defer eval.popBindings();

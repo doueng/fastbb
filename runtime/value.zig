@@ -480,6 +480,9 @@ pub const Var = extern struct {
     dynamic: bool,
     macro: bool,
     private: bool,
+    /// Set once the var's metadata no longer needs bb's built-in entry
+    /// merged in (rt.varMeta).
+    meta_done: bool,
     /// Set while a thread binding exists, so deref of a var never bound
     /// skips the binding stack.
     bound_count: u32,
