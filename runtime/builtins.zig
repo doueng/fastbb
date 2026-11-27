@@ -999,7 +999,13 @@ pub fn contains(c: Value, k: Value) E!bool {
             const i = num.longOf(k);
             return i >= 0 and i < try count(c);
         },
-        .record => return (try rt.get(c, k, .unbound)) != .unbound,
+        .record => {
+            // A java.util.Map or Set answers through its own method, as
+            // Clojure's contains? asks containsKey and contains.
+            if (try rt.objMethod(c, "containsKey")) |m| return (try rt.callObjMethod(m, c, &.{k})).truthy();
+            if (try rt.objMethod(c, "contains")) |m| return (try rt.callObjMethod(m, c, &.{k})).truthy();
+            return (try rt.get(c, k, .unbound)) != .unbound;
+        },
         .transient => return (try transientGet(c, k, .unbound)) != .unbound,
         else => return cantContains(c),
     }

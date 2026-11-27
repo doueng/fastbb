@@ -48,6 +48,7 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "cheshire.generate", .src = @embedFile("clj/cheshire_generate.clj") },
     .{ .name = "clojure.main", .src = @embedFile("clj/main.clj") },
     .{ .name = "babashka.classes", .src = @embedFile("clj/babashka_classes.clj") },
+    .{ .name = "babashka.wait", .src = @embedFile("clj/babashka_wait.clj") },
 };
 
 var exit_code: u8 = 0;
@@ -109,7 +110,7 @@ fn boot() !void {
     // fills one on first use (rt.ensureLoaded). The user namespace starts
     // with bb's default aliases for the ones fastbb has.
     for (embedded_libs) |l| _ = try ns.findOrCreateNs(try ns.intern(null, l.name));
-    const aliases = [_][2][]const u8{ .{ "str", "clojure.string" }, .{ "set", "clojure.set" }, .{ "edn", "clojure.edn" }, .{ "io", "clojure.java.io" } };
+    const aliases = [_][2][]const u8{ .{ "str", "clojure.string" }, .{ "set", "clojure.set" }, .{ "edn", "clojure.edn" }, .{ "io", "clojure.java.io" }, .{ "json", "cheshire.core" }, .{ "wait", "babashka.wait" }, .{ "fs", "babashka.fs" }, .{ "shell", "clojure.java.shell" } };
     for (aliases) |a| {
         const target = ns.findNs(try ns.intern(null, a[1])) orelse continue;
         try ns.data(ns.user).aliases.put(try ns.intern(null, a[0]), Value.fromObj(target));

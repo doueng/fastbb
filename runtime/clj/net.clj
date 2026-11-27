@@ -546,3 +546,275 @@
       f)))
 
 (defn- websocket-builder [] (new* WebSocketBuilder))
+
+;; ---------------------------------------------------------------- sockets
+;; java.net.Socket and ServerSocket, and the java.nio channels and Selector
+;; over lib_net's descriptors. Options are kept, as getOption reads them;
+;; the descriptor runs with the system's defaults.
+
+(defhost SocketOption "sun.nio.ch.ExtendedSocketOption" [nm t]
+  {}
+  (name [_] nm)
+  (type [_] t)
+  (toString [_] nm))
+
+(defn- options-of [names] (into {} (map (fn [[n t]] [n (new* SocketOption n t)])) names))
+
+(def ^:private standard-options
+  (options-of [["SO_KEEPALIVE" Boolean] ["SO_REUSEADDR" Boolean] ["SO_REUSEPORT" Boolean] ["TCP_NODELAY" Boolean]
+               ["SO_RCVBUF" Integer] ["SO_SNDBUF" Integer] ["SO_LINGER" Integer] ["IP_TOS" Integer]]))
+
+(def ^:private extended-options
+  (options-of [["TCP_KEEPIDLE" Integer] ["TCP_KEEPINTERVAL" Integer] ["TCP_KEEPCOUNT" Integer] ["TCP_QUICKACK" Boolean]
+               ["SO_INCOMING_NAPI_ID" Integer]]))
+
+(def StandardSocketOptions (fastbb.impl/host-class* "java.net.StandardSocketOptions" nil [] [] {}))
+(fastbb.impl/host-statics!* StandardSocketOptions standard-options)
+(def ExtendedSocketOptions (fastbb.impl/host-class* "jdk.net.ExtendedSocketOptions" nil [] [] {}))
+(fastbb.impl/host-statics!* ExtendedSocketOptions extended-options)
+
+(def ^:private option-defaults
+  {"SO_KEEPALIVE" false "TCP_NODELAY" false "SO_REUSEADDR" false "SO_REUSEPORT" false
+   "SO_RCVBUF" 131072 "SO_SNDBUF" 16384 "SO_LINGER" -1 "IP_TOS" 0
+   "TCP_KEEPIDLE" 7200 "TCP_KEEPINTERVAL" 75 "TCP_KEEPCOUNT" 9 "TCP_QUICKACK" true "SO_INCOMING_NAPI_ID" 0})
+
+(defn- socket-option [st opt] (get (:opts @st) (str opt) (option-defaults (str opt))))
+
+(defn- fd! [st]
+  (or (:fd @st) (throw (java.net.SocketException. (if (:closed @st) "Socket is closed" "Socket is not connected")))))
+
+(defhost SocketInputStream "sun.nio.ch.NioSocketImpl$1" [st]
+  {:super fastbb.jdk/InputStream}
+  (read [_] (if-let [b (fastbb.impl/sock-read* (fd! st) 1 (or (:timeout @st) 0))] (bit-and (aget b 0) 0xff) -1))
+  (read [this arr] (.read this arr 0 (alength arr)))
+  (read [_ arr off len]
+    (if (zero? len)
+      0
+      (if-let [b (fastbb.impl/sock-read* (fd! st) len (or (:timeout @st) 0))]
+        (do (System/arraycopy b 0 arr off (alength b)) (alength b))
+        -1)))
+  (readAllBytes [_]
+    (let [out (java.io.ByteArrayOutputStream.)]
+      (loop [n 0]
+        (when-let [b (and (< n 100000000) (fastbb.impl/sock-read* (fd! st) 65536 (or (:timeout @st) 0)))]
+          (.write out b)
+          (recur (inc n))))
+      (.toByteArray out)))
+  (available [_] (if (and (:fd @st) (fastbb.impl/sock-ready* (:fd @st) true 0)) 1 0))
+  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd) (vswap! st assoc :fd nil :closed true)) nil))
+
+(defhost SocketOutputStream "sun.nio.ch.NioSocketImpl$2" [st]
+  {:super fastbb.jdk/OutputStream}
+  (write [this b] (if (integer? b) (fastbb.impl/sock-write* (fd! st) (byte-array [(unchecked-byte b)])) (fastbb.impl/sock-write* (fd! st) b)) nil)
+  (write [_ b off len] (fastbb.impl/sock-write* (fd! st) (byte-array (take len (drop off (seq b))))) nil)
+  (flush [_] nil)
+  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd) (vswap! st assoc :fd nil :closed true)) nil))
+
+(declare Socket)
+
+(defn- socket-connect! [st host port timeout]
+  (when (:closed @st) (throw (java.net.SocketException. "Socket is closed")))
+  (let [fd (fastbb.impl/sock-connect* host port (or timeout 0))]
+    (vswap! st assoc :fd fd :host host :port port)
+    nil))
+
+(defn- endpoint [addr]
+  [(or (.getHostString addr) "localhost") (.getPort addr)])
+
+(defhost Socket "java.net.Socket" [st]
+  {:ifaces [java.io.Closeable]
+   :new (fn ([] (new* Socket (volatile! {:opts {}})))
+          ([host port] (let [s (new* Socket (volatile! {:opts {}}))]
+                         (socket-connect! (fastbb.impl/field* s 0) (if (instance? InetAddress host) (.getHostAddress host) (or host "localhost")) port nil)
+                         s)))}
+  (connect [this addr] (.connect this addr 0))
+  (connect [_ addr timeout] (let [[h p] (endpoint addr)] (socket-connect! st h p timeout)))
+  (getInputStream [_] (fd! st) (new* SocketInputStream st))
+  (getOutputStream [_] (fd! st) (new* SocketOutputStream st))
+  (isConnected [_] (some? (:port @st)))
+  (isClosed [_] (boolean (:closed @st)))
+  (isBound [_] (some? (:port @st)))
+  (getPort [_] (or (:port @st) 0))
+  (getLocalPort [_] (if-let [fd (:fd @st)] (fastbb.impl/sock-port* fd true) -1))
+  (getInetAddress [_] (some-> (:host @st) java.net.InetAddress/getByName))
+  (getRemoteSocketAddress [_] (when (:port @st) (InetSocketAddress. (:host @st) (:port @st))))
+  (setSoTimeout [_ ms] (vswap! st assoc :timeout ms) nil)
+  (getSoTimeout [_] (or (:timeout @st) 0))
+  (setTcpNoDelay [_ b] (vswap! st assoc-in [:opts "TCP_NODELAY"] b) nil)
+  (getTcpNoDelay [_] (socket-option st "TCP_NODELAY"))
+  (setKeepAlive [_ b] (vswap! st assoc-in [:opts "SO_KEEPALIVE"] b) nil)
+  (getKeepAlive [_] (socket-option st "SO_KEEPALIVE"))
+  (setReuseAddress [_ b] (vswap! st assoc-in [:opts "SO_REUSEADDR"] b) nil)
+  (supportedOptions [_] (java.util.HashSet. (set (concat (vals standard-options) (vals extended-options)))))
+  (setOption [this opt v] (vswap! st assoc-in [:opts (str opt)] v) this)
+  (getOption [_ opt] (socket-option st opt))
+  (shutdownInput [_] nil)
+  (shutdownOutput [_] nil)
+  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil)
+  (toString [_] (if (:port @st) (str "Socket[addr=" (:host @st) ",port=" (:port @st) "]") "Socket[unconnected]")))
+
+(defn- socket-of-fd [fd]
+  (new* Socket (volatile! {:opts {} :fd fd :host "127.0.0.1" :port (fastbb.impl/sock-port* fd false)})))
+
+(defn- listen! [st host port backlog]
+  (let [fd (fastbb.impl/sock-listen* (if (= "localhost" host) "127.0.0.1" (or host "0.0.0.0")) port (or backlog 50))]
+    (vswap! st assoc :fd fd)
+    nil))
+
+(defhost ServerSocket "java.net.ServerSocket" [st]
+  {:ifaces [java.io.Closeable]
+   :new (fn ([] (new* ServerSocket (volatile! {})))
+          ([port] (let [s (new* ServerSocket (volatile! {}))] (listen! (fastbb.impl/field* s 0) nil port nil) s))
+          ([port backlog] (let [s (new* ServerSocket (volatile! {}))] (listen! (fastbb.impl/field* s 0) nil port backlog) s))
+          ([port backlog addr] (let [s (new* ServerSocket (volatile! {}))] (listen! (fastbb.impl/field* s 0) (some-> addr .getHostAddress) port backlog) s)))}
+  (bind [this addr] (.bind this addr 50))
+  (bind [_ addr backlog] (let [[h p] (if addr (endpoint addr) [nil 0])] (listen! st h p backlog)))
+  (accept [_]
+    (let [fd (or (:fd @st) (throw (java.net.SocketException. "Socket is not bound yet")))]
+      (if-let [c (fastbb.impl/sock-accept* fd (or (:timeout @st) 0))]
+        (socket-of-fd c)
+        (throw (java.net.SocketTimeoutException. "Accept timed out")))))
+  (getLocalPort [_] (if-let [fd (:fd @st)] (fastbb.impl/sock-port* fd true) -1))
+  (getLocalSocketAddress [this] (InetSocketAddress. "0.0.0.0" (.getLocalPort this)))
+  (setSoTimeout [_ ms] (vswap! st assoc :timeout ms) nil)
+  (getSoTimeout [_] (or (:timeout @st) 0))
+  (setReuseAddress [_ _] nil)
+  (isBound [_] (some? (:fd @st)))
+  (isClosed [_] (boolean (:closed @st)))
+  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil)
+  (toString [this] (str "ServerSocket[addr=0.0.0.0/0.0.0.0,localport=" (.getLocalPort this) "]")))
+
+;; ---------------------------------------------------------------- channels and selectors
+
+(def SelectionKey (fastbb.host/interface* "java.nio.channels.SelectionKey"))
+(fastbb.impl/host-statics!* SelectionKey {"OP_READ" 1 "OP_WRITE" 4 "OP_CONNECT" 8 "OP_ACCEPT" 16})
+
+(defhost Key "sun.nio.ch.SelectionKeyImpl" [ch sel st]
+  {:ifaces [SelectionKey]}
+  (channel [_] ch)
+  (selector [_] sel)
+  (interestOps [_] (:interest @st))
+  (interestOps [this ops] (vswap! st assoc :interest ops) this)
+  (readyOps [_] (:ready @st 0))
+  (isAcceptable [_] (pos? (bit-and (:ready @st 0) 16)))
+  (isReadable [_] (pos? (bit-and (:ready @st 0) 1)))
+  (isWritable [_] (pos? (bit-and (:ready @st 0) 4)))
+  (isConnectable [_] (pos? (bit-and (:ready @st 0) 8)))
+  (attachment [_] (:attachment @st))
+  (attach [_ x] (let [old (:attachment @st)] (vswap! st assoc :attachment x) old))
+  (isValid [_] (not (:cancelled @st)))
+  (cancel [_] (vswap! st assoc :cancelled true) nil))
+
+(defn- channel-fd [ch] (:fd @(fastbb.impl/field* ch 0)))
+
+(defn- ready-ops [k]
+  (let [fd (channel-fd (.channel k))
+        interest (.interestOps k)
+        r (if (and fd (pos? (bit-and interest 17)) (fastbb.impl/sock-ready* fd true 0)) (bit-and interest 17) 0)
+        w (if (and fd (pos? (bit-and interest 12)) (fastbb.impl/sock-ready* fd false 0)) (bit-and interest 12) 0)]
+    (bit-or r w)))
+
+(defhost SelectorImpl "sun.nio.ch.EPollSelectorImpl" [st]
+  {:ifaces [java.io.Closeable]}
+  (select [this] (.select this 0))
+  (select [this ms]
+    ;; One thread: poll the keys every few milliseconds until one is
+    ;; ready or the time is up (0 waits).
+    (let [deadline (when (pos? ms) (+ (System/currentTimeMillis) ms))]
+      (loop [i 0]
+        (let [n (.selectNow this)]
+          (if (or (pos? n) (:woken @st) (and deadline (>= (System/currentTimeMillis) deadline)) (> i 10000000))
+            (do (vswap! st assoc :woken false) n)
+            (do (Thread/sleep 2) (recur (inc i))))))))
+  (selectNow [_]
+    (let [ready (filter (fn [k] (and (.isValid k) (let [r (ready-ops k)] (vswap! (fastbb.impl/field* k 2) assoc :ready r) (pos? r)))) (:keys @st))]
+      (doseq [k ready] (.add (:selected @st) k))
+      (count ready)))
+  (selectedKeys [_] (:selected @st))
+  (keys [_] (java.util.HashSet. (set (:keys @st))))
+  (wakeup [this] (vswap! st assoc :woken true) this)
+  (isOpen [_] (not (:closed @st)))
+  (close [_] (vswap! st assoc :closed true :keys []) nil))
+
+(def Selector (fastbb.host/interface* "java.nio.channels.Selector"))
+(fastbb.impl/host-statics!* Selector {"open" (fn [] (new* SelectorImpl (volatile! {:keys [] :selected (java.util.HashSet.)})))})
+
+(defn- register! [ch sel ops att]
+  (let [k (new* Key ch sel (volatile! {:interest ops :attachment att}))]
+    (vswap! (fastbb.impl/field* sel 0) update :keys conj k)
+    k))
+
+(declare SocketChannelImpl)
+
+(defhost ServerSocketChannelImpl "sun.nio.ch.ServerSocketChannelImpl" [st]
+  {:ifaces [java.io.Closeable]}
+  (configureBlocking [this b] (vswap! st assoc :blocking b) this)
+  (isBlocking [_] (:blocking @st true))
+  (setOption [this _ _] this)
+  (bind [this addr] (.bind this addr 50))
+  (bind [this addr backlog] (let [[h p] (if addr (endpoint addr) [nil 0])] (listen! st h p backlog)) this)
+  (getLocalAddress [_] (InetSocketAddress. "0.0.0.0" (fastbb.impl/sock-port* (fd! st) true)))
+  (register [this sel ops] (register! this sel ops nil))
+  (register [this sel ops att] (register! this sel ops att))
+  (accept [_]
+    (let [fd (fd! st)]
+      (when (or (:blocking @st true) (fastbb.impl/sock-ready* fd true 0))
+        (when-let [c (fastbb.impl/sock-accept* fd 0)]
+          (new* SocketChannelImpl (volatile! {:fd c :blocking true}))))))
+  (socket [_] (new* ServerSocket st))
+  (isOpen [_] (not (:closed @st)))
+  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil))
+
+(defhost SocketChannelImpl "sun.nio.ch.SocketChannelImpl" [st]
+  {:ifaces [java.io.Closeable]}
+  (configureBlocking [this b] (vswap! st assoc :blocking b) this)
+  (isBlocking [_] (:blocking @st true))
+  (connect [_ addr] (let [[h p] (endpoint addr)] (socket-connect! st h p 0) true))
+  (finishConnect [_] true)
+  (isConnected [_] (some? (:fd @st)))
+  (setOption [this _ _] this)
+  (register [this sel ops] (register! this sel ops nil))
+  (register [this sel ops att] (register! this sel ops att))
+  (read [_ buf]
+    (let [fd (fd! st)]
+      (if (and (not (:blocking @st true)) (not (fastbb.impl/sock-ready* fd true 0)))
+        0
+        (if-let [b (fastbb.impl/sock-read* fd (.remaining buf) 0)]
+          (do (.put buf b) (alength b))
+          -1))))
+  (write [_ buf]
+    (let [a (byte-array (.remaining buf))]
+      (.get buf a)
+      (fastbb.impl/sock-write* (fd! st) a)
+      (alength a)))
+  (socket [_] (new* Socket st))
+  (getRemoteAddress [_] (InetSocketAddress. "127.0.0.1" (fastbb.impl/sock-port* (fd! st) false)))
+  (isOpen [_] (not (:closed @st)))
+  (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil))
+
+(def ServerSocketChannel (fastbb.host/interface* "java.nio.channels.ServerSocketChannel"))
+(fastbb.impl/host-statics!* ServerSocketChannel {"open" (fn [] (new* ServerSocketChannelImpl (volatile! {:blocking true})))})
+(def SocketChannel (fastbb.host/interface* "java.nio.channels.SocketChannel"))
+(fastbb.impl/host-statics!* SocketChannel {"open" (fn ([] (new* SocketChannelImpl (volatile! {:blocking true})))
+                                                     ([addr] (doto (new* SocketChannelImpl (volatile! {:blocking true})) (.connect addr))))})
+
+;; ---------------------------------------------------------------- javax.net.ssl
+;; An SSLSocket's handshake is a TLS connection of its own (tls-handshake*),
+;; made after the plain connect that createSocket does.
+
+(defhost SSLSocket "sun.security.ssl.SSLSocketImpl" [sock host port]
+  {:ifaces [java.io.Closeable]}
+  (startHandshake [_] (fastbb.impl/tls-handshake* host port) nil)
+  (isConnected [_] (.isConnected sock))
+  (getPort [_] port)
+  (close [_] (.close sock)))
+
+(defhost SSLSocketFactory "sun.security.ssl.SSLSocketFactoryImpl" []
+  {}
+  (createSocket [_ host port] (new* SSLSocket (Socket. host port) host port))
+  (createSocket [_ s host port _auto-close] (new* SSLSocket s host port)))
+
+(def ^:private default-ssl-factory (new* SSLSocketFactory))
+
+(def SSLSocketFactoryClass (fastbb.impl/host-class* "javax.net.ssl.SSLSocketFactory" nil [] [] {}))
+(fastbb.impl/host-statics!* SSLSocketFactoryClass {"getDefault" (fn [] default-ssl-factory)})

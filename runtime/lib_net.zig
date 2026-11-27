@@ -397,7 +397,25 @@ fn sockReady(args: []Value) E!Value {
     return Value.bool_(try waitFd(fd, if (args[1].truthy()) posix.POLL.IN else posix.POLL.OUT, ms));
 }
 
+/// (tls-handshake* host port) -> true once a TLS handshake with host
+/// verified its certificate: SSLSocket.startHandshake. The connection
+/// goes to the client's pool, as HttpClient's would.
+fn tlsHandshake(args: []Value) E!Value {
+    try arity(args, 2, "tls-handshake*");
+    const host = try strArg(args[0], "host");
+    const port = try num.toLong(args[1]);
+    if (port < 0 or port > 65535) return err.throwf(.IllegalArgumentException, "port out of range:{d}", .{port});
+    var buf: [512]u8 = undefined;
+    const url = std.fmt.bufPrint(&buf, "https://{s}:{d}/", .{ host, port }) catch return err.throwf(.IllegalArgumentException, "host too long", .{});
+    const uri = std.Uri.parse(url) catch return err.throwf(.IllegalArgumentException, "invalid host: {s}", .{host});
+    const c = try theClient();
+    const conn = try connect(c, uri, host);
+    c.connection_pool.release(conn);
+    return .true;
+}
+
 pub const entries = [_]Entry{
+    .{ .name = "tls-handshake*", .f = tlsHandshake, .internal = true },
     .{ .name = "sock-connect*", .f = sockConnect, .internal = true },
     .{ .name = "sock-read*", .f = sockRead, .internal = true },
     .{ .name = "sock-write*", .f = sockWrite, .internal = true },
