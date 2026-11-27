@@ -91,6 +91,7 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
         return builtins.nativeByNameOpt(n);
     }
     if (is(c, "PersistentQueue") and is(member, "EMPTY")) return coll.empty_list;
+    if (is(c, "MapEntry") and is(member, "create")) return try builtins.nativeByName("map-entry-new*");
     if (is(c, "Pattern")) return @import("regex.zig").staticMember(member);
     if (is(c, "Keyword") and is(member, "intern")) return try builtins.nativeByName("keyword");
     if (is(c, "Symbol") and is(member, "intern")) return try builtins.nativeByName("symbol");
@@ -153,7 +154,7 @@ fn noMethod(target: Value, method: []const u8) E {
 
 /// (.method target args): dispatch on the target's type, then the name.
 pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
-    if (target == .nil) return err.throwf(.NullPointerException, "Cannot invoke \"Object.{s}()\" because target is null", .{method});
+    if (target == .nil) return err.throwValue(try err.make(.NullPointerException, .nil, .nil, .nil));
     if (try rt.objMethod(target, method)) |f| return rt.callObjMethod(f, target, args);
     if (try @import("regex.zig").method(target, method, args)) |r| return r;
     // Methods every object has.

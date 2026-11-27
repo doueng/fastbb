@@ -337,7 +337,7 @@ inline fn bitIndex(bitmap: u32, bit: u32) u32 {
 }
 
 fn hnode(bitmap: u32, len: u32) E!*value.HNode {
-    std.debug.assert(len == 2 * @popCount(bitmap));
+    std.debug.assert(len == 2 * @as(u32, @popCount(bitmap)));
     const n = try heap.alloc(value.HNode, @as(usize, len) * 8);
     n.bitmap = bitmap;
     n.len = len;

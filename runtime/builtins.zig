@@ -53,7 +53,9 @@ pub fn init() !void {
     inline for (all_tables) |t| {
         for (t) |*e| {
             const v = try makeNative(e.name, e.f);
-            if (std.mem.indexOfScalar(u8, e.name, '/')) |slash| {
+            const slash_at = std.mem.indexOfScalar(u8, e.name, '/');
+            if (slash_at != null and slash_at.? > 0 and slash_at.? + 1 < e.name.len) {
+                const slash = slash_at.?;
                 const home = try ns.findOrCreateNs(try ns.intern(null, e.name[0..slash]));
                 _ = try ns.defNative(home, e.name[slash + 1 ..], v);
             } else {
@@ -566,6 +568,11 @@ fn vectorP(args: []Value) E!Value {
     const x = try pred1(args, "vector?");
     return Value.bool_(x.is(.vector) or x.is(.map_entry));
 }
+fn mapEntryNew(args: []Value) E!Value {
+    try arity(args, 2, 2, "MapEntry/create");
+    return coll.mapEntry(args[0], args[1]);
+}
+
 fn mapEntryP(args: []Value) E!Value {
     return tagP(args, "map-entry?", .map_entry);
 }
@@ -1595,6 +1602,7 @@ pub const entries = [_]Entry{
     .{ .name = "map?", .f = mapP },
     .{ .name = "vector?", .f = vectorP },
     .{ .name = "map-entry?", .f = mapEntryP },
+    .{ .name = "map-entry-new*", .f = mapEntryNew, .internal = true },
     .{ .name = "list?", .f = listP },
     .{ .name = "set?", .f = setP },
     .{ .name = "seq?", .f = seqP },

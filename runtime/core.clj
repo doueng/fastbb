@@ -909,7 +909,7 @@
 (defn protocol-dispatch* [proto mk pvar x]
   (or (protocol-impl* proto mk x)
       (throw (new IllegalArgumentException
-                  (str "No implementation of method: " mk " of protocol: " (pr-str pvar) " found for class: " (if (nil? x) "nil" (.getName (class x))))))))
+                  (str "No implementation of method: " mk " of protocol: " (pr-str pvar) " found for: " (if (nil? x) "" (str "class " (.getName (class x)))))))))
 (defmacro defprotocol [pname & sigs]
   (let [doc (when (string? (first sigs)) (first sigs))
         sigs (if doc (next sigs) sigs)

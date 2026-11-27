@@ -353,16 +353,96 @@ pub fn recordClass(name: []const u8) ?Value {
     return null;
 }
 
+var class_name_buf: [256]u8 = undefined;
+
+/// Clojure's munge of a name into a class name part (inc, even? -> even_QMARK_).
+fn munge(b: *str.Builder, name: []const u8) E!void {
+    for (name) |ch| try b.append(switch (ch) {
+        '-' => "_",
+        '?' => "_QMARK_",
+        '!' => "_BANG_",
+        '*' => "_STAR_",
+        '+' => "_PLUS_",
+        '>' => "_GT_",
+        '<' => "_LT_",
+        '=' => "_EQ_",
+        '/' => "_SLASH_",
+        '\'' => "_SINGLEQUOTE_",
+        '&' => "_AMPERSAND_",
+        '%' => "_PERCENT_",
+        ':' => "_COLON_",
+        else => &[_]u8{ch},
+    });
+}
+
+/// The JVM class name bb prints for a fn: clojure.core$name for the core's
+/// own, SCI's arity classes for everything interpreted.
 pub fn fnClassName(v: Value) E![]const u8 {
-    _ = v;
-    return "sci.impl.fns$fun$arity_1__1522";
+    var b = str.Builder{};
+    if (v.is(.native)) {
+        try b.append("clojure.core$");
+        try munge(&b, v.as(value.Native).name.as(value.Str).bytes());
+    } else {
+        const p: *eval.FnProto = @ptrCast(@alignCast(v.as(value.Fn).proto));
+        if (p.ns == ns.core and p.def_var and p.name != .nil) {
+            try b.append("clojure.core$");
+            try munge(&b, p.name.as(value.Str).bytes());
+        } else if (eval.isMultiArity(p)) {
+            try b.append("sci.impl.fns$multi_arity_dispatch$multi_arity__1881");
+        } else {
+            const a = eval.soleArity(p);
+            try b.print("sci.impl.fns$fun$arity_{d}__{d}", .{ a.nparams, eval.sciArityId(a.nparams, a.variadic) });
+        }
+    }
+    const s = b.slice();
+    const n = @min(s.len, class_name_buf.len);
+    @memcpy(class_name_buf[0..n], s[0..n]);
+    return class_name_buf[0..n];
 }
 
 // ---------------------------------------------------------------- invoke
 
+var unbound_cls: ?*value.Class = null;
+
+fn unboundToString(args: []Value) E!Value {
+    var b = str.Builder{};
+    try b.append("Unbound: ");
+    try printer.prStr(&b, args[0].as(value.Record).fields()[0], true);
+    return b.toValue();
+}
+
+fn unboundInvoke(args: []Value) E!Value {
+    var b = str.Builder{};
+    try printer.prStr(&b, args[0].as(value.Record).fields()[0], true);
+    return err.throwf(.IllegalStateException, "Attempting to call unbound fn: {s}", .{b.slice()});
+}
+
+/// The value of a var with no root: a clojure.lang.Var$Unbound that prints
+/// as Unbound: #'ns/name and fails when called.
 pub fn unboundMarker(v: *value.Var) E!Value {
-    _ = v;
-    return .unbound;
+    const builtins = @import("builtins.zig");
+    const cls = unbound_cls orelse blk: {
+        const c = try heap.alloc(value.Class, 0);
+        c.name = try str.fromBytes("sci.impl.vars.SciUnbound");
+        c.super = classes.val(.Object);
+        c.ifaces = .nil;
+        c.fields = try coll.vectorFrom(&.{try ns.sym("v")});
+        c.methods = try coll.mapFromKvs(&.{
+            try ns.kw("toString"), try builtins.makeNative("toString", unboundToString),
+            try ns.kw("invoke"),   try builtins.makeNative("invoke", unboundInvoke),
+        }, false);
+        c.record = false;
+        c.kind = 1;
+        unbound_cls = c;
+        break :blk c;
+    };
+    const r = try heap.alloc(value.Record, 8);
+    r.class = cls;
+    r.ext = .nil;
+    r.meta = .nil;
+    r.len = 1;
+    r.fields()[0] = Value.fromObj(v);
+    return Value.fromObj(r);
 }
 
 fn argCount(n: usize, what: []const u8) E {
@@ -533,6 +613,11 @@ pub fn requireNs(s: *value.Symbol, reload: bool) E!void {
     }
     if (@import("builtins.zig").builtinNs(ns.symName(Value.fromObj(s)))) return;
     const name = ns.symName(Value.fromObj(s));
+    if (@import("main.zig").embeddedSource(name)) |src| {
+        try loaded.put(s, .true);
+        _ = try loadString(src, try str.fromBytes(name));
+        return;
+    }
     var rel: [512]u8 = undefined;
     if (name.len + 8 > rel.len) return err.throwf(.FileNotFoundException, "namespace name too long", .{});
     for (name, 0..) |c, i| rel[i] = switch (c) {

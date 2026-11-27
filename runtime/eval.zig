@@ -37,7 +37,27 @@ pub const FnProto = struct {
     variadic: ?*Arity,
     name: Value,
     ns: *value.Namespace,
+    /// Set when def binds this fn to a var: arity errors then name the var.
+    def_var: bool = false,
 };
+
+/// SCI's class for an anonymous fn of one arity: fixed arities have ids
+/// 1518 + n(n+7)/2 and variadic ones 1224 + n(n+9)/2 (bb 1.13's build).
+pub fn sciArityId(nparams: u32, variadic: bool) u32 {
+    if (variadic) return 1224 + nparams * (nparams + 9) / 2;
+    return 1518 + nparams * (nparams + 7) / 2;
+}
+
+pub fn isMultiArity(p: *FnProto) bool {
+    return p.fixed.len + @intFromBool(p.variadic != null) > 1;
+}
+
+/// The one arity of a single-arity fn.
+pub fn soleArity(p: *FnProto) *Arity {
+    std.debug.assert(!isMultiArity(p));
+    if (p.variadic) |v| return v;
+    return &p.fixed[0];
+}
 
 pub const Catch = struct { class: Value, slot: u32, body: *Node };
 
@@ -54,7 +74,7 @@ pub const Node = union(enum) {
     recur: struct { slots: []u32, args: []*Node },
     fn_: struct { proto: *FnProto, captures: []Capture, meta: ?*Node },
     invoke: struct { f: *Node, args: []*Node },
-    def: struct { v: *value.Var, init: ?*Node, meta: Value },
+    def: struct { v: *value.Var, init: ?*Node, meta: ?*Node },
     throw: *Node,
     try_: struct { body: *Node, catches: []Catch, finally: ?*Node },
     set_var: struct { v: *value.Var, val: *Node },
@@ -144,7 +164,7 @@ pub fn pushBindings(m: Value) E!void {
         if (!v.dynamic) {
             var b = str.Builder{};
             try @import("printer.zig").prStr(&b, kvs[i], true);
-            return err.throwf(.IllegalStateException, "Can't dynamically bind non-dynamic var: {s}", .{b.slice()[2..]});
+            return err.throwf(.IllegalStateException, "Can't dynamically bind non-dynamic var {s}", .{b.slice()});
         }
         if (bindings_len == limits.binding_stack_max) return err.throwf(.StackOverflowError, "too many dynamic bindings (limits.binding_stack_max)", .{});
         bindings[bindings_len] = .{ .v = v, .val = kvs[i + 1], .frame = binding_frame };
@@ -174,7 +194,7 @@ pub fn setVar(v: *value.Var, x: Value) E!Value {
     }
     var b = str.Builder{};
     try @import("printer.zig").prStr(&b, Value.fromObj(v), true);
-    return err.throwf(.IllegalStateException, "Can't change/establish root binding of: {s} with set", .{b.slice()[2..]});
+    return err.throwf(.IllegalStateException, "Can't change/establish root binding of {s} with set", .{b.slice()});
 }
 
 /// The bindings in effect, as a map (get-thread-bindings, bound-fn).
@@ -337,7 +357,7 @@ noinline fn evThrow(v: Value) E!Value {
         if (v == .nil) return err.throwf(.NullPointerException, "", .{});
         var b = str.Builder{};
         try @import("printer.zig").className(&b, v);
-        return err.throwf(.ClassCastException, "class {s} cannot be cast to class java.lang.Throwable", .{b.slice()});
+        return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.Throwable", .{b.slice()});
     }
     return err.throwValue(v);
 }
@@ -466,19 +486,24 @@ noinline fn makeClosure(proto: *FnProto, caps: []Capture, meta: ?*Node, fr: [*]V
     return Value.fromObj(f);
 }
 
-noinline fn evDef(v: *value.Var, init_: ?*Node, meta: Value, fr: [*]Value, cl: ?*value.Fn) E!Value {
-    if (meta != .nil) {
-        v.meta = meta;
-        if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| v.dynamic = p.*.truthy();
-        if (try coll.mapFind(meta, try ns.kw("private"))) |p| v.private = p.*.truthy();
-        if (try coll.mapFind(meta, try ns.kw("macro"))) |p| v.macro = p.*.truthy();
-    }
+/// def: the symbol's metadata, evaluated, with :name and :ns, becomes the
+/// var's; then the root.
+noinline fn evDef(v: *value.Var, init_: ?*Node, meta_node: ?*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    var meta = if (meta_node) |m| try ev(m, fr, cl) else coll.empty_map;
+    if (meta == .nil) meta = coll.empty_map;
+    if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| v.dynamic = p.*.truthy();
+    if (try coll.mapFind(meta, try ns.kw("private"))) |p| v.private = p.*.truthy();
+    if (try coll.mapFind(meta, try ns.kw("macro"))) |p| v.macro = p.*.truthy();
+    meta = try coll.mapAssoc(meta, try ns.kw("name"), Value.fromObj(v.sym));
+    meta = try coll.mapAssoc(meta, try ns.kw("ns"), Value.fromObj(v.ns));
+    v.meta = meta;
     if (init_) |i| {
         const x = try ev(i, fr, cl);
         v.root = x;
         if (x.is(.fn_)) {
             const p: *FnProto = @ptrCast(@alignCast(x.as(value.Fn).proto));
             if (p.name == .nil) p.name = v.sym.name;
+            p.def_var = true;
         }
     }
     return Value.fromObj(v);
@@ -552,11 +577,11 @@ fn callAt(f: Value, base: u32, n: u32) E!Value {
 
 pub fn arityError(f: *value.Fn, n: u32) E {
     const p: *FnProto = @ptrCast(@alignCast(f.proto));
-    if (p.name != .nil) {
-        const nsn = ns.nsName(p.ns);
-        return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: {s}/{s}", .{ n, nsn, p.name.as(value.Str).bytes() });
-    }
-    return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: sci.impl.fns/fun/arity-{d}--N", .{ n, n });
+    const name: []const u8 = if (p.name != .nil) p.name.as(value.Str).bytes() else "";
+    if (isMultiArity(p)) return err.throwf(.Exception, "Cannot call {s} with {d} arguments", .{ name, n });
+    if (p.def_var) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: {s}/{s}", .{ n, ns.nsName(p.ns), name });
+    const a = soleArity(p);
+    return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: sci.impl.fns/fun/arity-{d}--{d}", .{ n, a.nparams, sciArityId(a.nparams, a.variadic) });
 }
 
 fn invokeFn(f: *value.Fn, base: u32, n: u32) E!Value {

@@ -90,6 +90,29 @@ pub const FnCtx = struct {
         self.nbinds += 1;
     }
 
+    /// &env for a macro: every local in scope, innermost fn first, each
+    /// mapped to its symbol (Clojure maps them to LocalBinding objects).
+    fn envMap(self: *FnCtx) E!Value {
+        var m = coll.empty_map;
+        var c: ?*FnCtx = self;
+        var depth: u32 = 0;
+        while (c) |x| : (c = x.parent) {
+            depth += 1;
+            std.debug.assert(depth < limits.frame_locals_max);
+            var i: u32 = 0;
+            while (i < x.nbinds) : (i += 1) {
+                const sv = Value.fromObj(x.binds[i].sym);
+                if (try coll.mapFind(m, sv) == null) m = try coll.mapAssoc(m, sv, sv);
+            }
+            i = 0;
+            while (i < x.ncaps) : (i += 1) {
+                const sv = Value.fromObj(x.cap_syms[i]);
+                if (try coll.mapFind(m, sv) == null) m = try coll.mapAssoc(m, sv, sv);
+            }
+        }
+        return m;
+    }
+
     fn resolve(self: *FnCtx, s: *value.Symbol) E!?eval.Capture {
         var i = self.nbinds;
         while (i > 0) {
@@ -187,7 +210,10 @@ pub fn analyze(form: Value, ctx: *FnCtx) E!*Node {
         },
         .cons, .lazy_seq, .chunked_cons, .arr_seq => {
             if (try seq.seq(form) == .nil) return constant(coll.empty_list);
-            return analyzeList(try rt.seqToList(form), ctx);
+            // As a list, keeping the form's metadata (^{:m 1} on a macro's output).
+            const l = try rt.seqToList(form);
+            const m = try rt.meta(form);
+            return analyzeList(if (m != .nil) try rt.withMeta(l, m) else l, ctx);
         },
         .vector => return analyzeColl(form, ctx, .vector),
         .array_map, .hash_map => return analyzeColl(form, ctx, .map),
@@ -216,14 +242,21 @@ fn analyzeColl(form: Value, ctx: *FnCtx, kind: CollKind) E!*Node {
         nodes[i] = try analyze(x, ctx);
         if (nodes[i].* != .constant or nodes[i].constant != x) all_const = false;
     }
-    if (all_const) return constant(form);
-    const n = try node(switch (kind) {
+    // Metadata on a literal is evaluated too: ^{:n (+ 1 2)} {} has {:n 3}.
+    var meta_node: ?*Node = null;
+    const meta = try rt.meta(form);
+    if (meta != .nil) {
+        const mn = try analyze(meta, ctx);
+        if (mn.* != .constant or mn.constant != meta) meta_node = mn;
+    }
+    if (all_const and meta_node == null) return constant(form);
+    const n = if (all_const) try constant(form) else try node(switch (kind) {
         .vector => .{ .vec_lit = nodes },
         .map => .{ .map_lit = nodes },
         .set => .{ .set_lit = nodes },
     });
-    const meta = try rt.meta(form);
-    if (meta != .nil) return node(.{ .with_meta = .{ .expr = n, .meta = try analyze(meta, ctx) } });
+    if (meta_node) |mn| return node(.{ .with_meta = .{ .expr = n, .meta = mn } });
+    if (meta != .nil and !all_const) return node(.{ .with_meta = .{ .expr = n, .meta = try constant(meta) } });
     return n;
 }
 
@@ -374,12 +407,11 @@ fn hostCall(method: []const u8, target: Value, args: []Value, ctx: *FnCtx) E!*No
 
 /// Expand a macro call once: the macro fn gets &form, &env, then the args.
 pub fn macroexpandWith(v: *value.Var, form: Value, items: []Value, ctx: ?*FnCtx) E!Value {
-    _ = ctx;
     const f = try eval.deref(v);
     var args: [256]Value = undefined;
     if (items.len + 1 > args.len) return err.exInfo("Too many arguments to macro", .{}, .nil);
     args[0] = form;
-    args[1] = .nil;
+    args[1] = if (ctx) |c| try c.envMap() else .nil;
     @memcpy(args[2 .. items.len + 1], items[1..]);
     return eval.call(f, args[0 .. items.len + 1]);
 }
@@ -661,7 +693,8 @@ fn analyzeDef(items: []Value, ctx: *FnCtx) E!*Node {
     ctx.recur_slots = null;
     defer ctx.recur_slots = saved;
     const init_node: ?*Node = if (init_form) |f| try analyze(f, ctx) else null;
-    return node(.{ .def = .{ .v = v, .init = init_node, .meta = meta } });
+    const meta_node: ?*Node = if (meta != .nil) try analyze(meta, ctx) else null;
+    return node(.{ .def = .{ .v = v, .init = init_node, .meta = meta_node } });
 }
 
 fn analyzeTry(items: []Value, ctx: *FnCtx) E!*Node {

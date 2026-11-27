@@ -90,6 +90,7 @@ pub fn strOf(b: *B, v: Value) E!void {
     if (v.isChar()) return b.char(v.char());
     if (v.is(.double)) return javaDouble(b, v.as(value.Double).v);
     if (v.is(.regex)) return b.append(v.as(value.Regex).src.as(value.Str).bytes());
+    if (v.is(.namespace)) return b.append(ns.nsName(v.as(value.Namespace)));
     if (v.is(.record)) {
         if (try rt.objMethod(v, "toString")) |f| return strOf(b, try rt.callObjMethod(f, v, &.{}));
         if (!v.as(value.Record).class.record) return objectName(b, v);
