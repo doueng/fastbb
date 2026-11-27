@@ -289,6 +289,48 @@ fn analyzeSymbol(form: Value, ctx: *FnCtx) E!*Node {
     return constant(g);
 }
 
+/// Clojure 1.12's class symbols: long/2 and String/1 name array classes,
+/// String/new a fn of the constructor, String/.length a fn of the method.
+fn classValueMember(nsname: []const u8, member: []const u8) E!?Value {
+    const prims = [_][2][]const u8{ .{ "long", "J" }, .{ "int", "I" }, .{ "double", "D" }, .{ "float", "F" }, .{ "byte", "B" }, .{ "char", "C" }, .{ "short", "S" }, .{ "boolean", "Z" } };
+    var prim: ?[]const u8 = null;
+    for (prims) |p| if (std.mem.eql(u8, nsname, p[0])) {
+        prim = p[1];
+    };
+    const class = classes.byName(nsname);
+    if (prim == null and class == null) return null;
+    var buf: [256]u8 = undefined;
+    if (member.len == 1 and member[0] >= '1' and member[0] <= '9') {
+        const dims = member[0] - '0';
+        @memset(buf[0..dims], '[');
+        const tail = if (prim) |p| p else std.fmt.bufPrint(buf[dims..], "L{s};", .{class.?.name.as(value.Str).bytes()}) catch return null;
+        if (prim != null) @memcpy(buf[dims .. dims + tail.len], tail);
+        const jname = buf[0 .. dims + tail.len];
+        if (classes.byName(jname)) |c| return Value.fromObj(c);
+        const c = try heap.alloc(value.Class, 0);
+        c.name = try str.fromBytes(jname);
+        c.super = classes.val(.Object);
+        c.ifaces = .nil;
+        c.fields = .nil;
+        c.methods = .nil;
+        c.record = false;
+        c.kind = 0;
+        classes.addHost(c) catch return err.throwf(.OutOfMemoryError, "too many classes", .{});
+        return Value.fromObj(c);
+    }
+    if (class == null) return null;
+    const cname = class.?.name.as(value.Str).bytes();
+    const text = if (std.mem.eql(u8, member, "new"))
+        std.fmt.bufPrint(&buf, "(fn* ([] (new {0s})) ([a] (new {0s} a)) ([a b] (new {0s} a b)) ([a b c] (new {0s} a b c)))", .{cname}) catch return null
+    else if (member.len > 1 and member[0] == '.')
+        std.fmt.bufPrint(&buf, "(fn* ([o] (. o {0s})) ([o a] (. o {0s} a)) ([o a b] (. o {0s} a b)) ([o a b c] (. o {0s} a b c)))", .{member[1..]}) catch return null
+    else
+        return null;
+    var r = @import("reader.zig").Reader{ .src = text };
+    const f = (try r.read()) orelse return null;
+    return try evalForm(f);
+}
+
 /// A global symbol's var, class or static member. With must, an
 /// unresolvable symbol is SCI's error; without, it is .unbound.
 pub fn resolveGlobal(form: Value, must: bool) E!Value {
@@ -308,6 +350,7 @@ pub fn resolveGlobal(form: Value, must: bool) E!Value {
             return err.exInfo("Could not resolve symbol: {s}", .{showForm(form)}, .nil);
         }
         if (try interop.staticMember(nsname, ns.symName(form))) |m| return m;
+        if (try classValueMember(nsname, ns.symName(form))) |m| return m;
         if (!must) return .unbound;
         if (classes.byName(nsname) != null or rt.recordClass(nsname) != null)
             return err.throwf(.IllegalArgumentException, "No matching field found: {s} for class {s}", .{ ns.symName(form), nsname });
@@ -377,6 +420,8 @@ fn analyzeList(form: Value, ctx: *FnCtx) E!*Node {
         const local = s.ns == .nil and (try ctx.resolve(s)) != null;
         if (!local) {
             const g = try resolveGlobal(head, false);
+            // (Integer/SIZE): a static field read, as Clojure allows.
+            if (items.len == 1 and s.ns != .nil and g != .unbound and !g.is(.var_) and !g.is(.native) and !g.is(.fn_) and classes.byName(ns.symNs(head).?) != null) return constant(g);
             if (g.is(.var_) and g.as(value.Var).macro) {
                 return analyze(try macroexpandWith(g.as(value.Var), form, items, ctx), ctx);
             }
@@ -594,6 +639,15 @@ fn analyzeSpecial(s: *value.Symbol, items: []Value, form: Value, ctx: *FnCtx) E!
         if (!m.is(.symbol)) return err.exInfo("Malformed member expression", .{}, .nil);
         var name = ns.symName(m);
         if (name.len > 1 and name[0] == '-') name = name[1..];
+        // (. Integer SIZE): a static field of a class named by a symbol.
+        if (args.len == 0 and !isSeqForm(items[2]) and items[1].is(.symbol) and items[1].as(value.Symbol).ns == .nil and (try ctx.resolve(items[1].as(value.Symbol))) == null) {
+            const cn = ns.symName(items[1]);
+            if (classes.byName(cn) != null) {
+                if (try interop.staticMember(cn, name)) |v| {
+                    if (!v.is(.native) and !v.is(.fn_)) return constant(v);
+                }
+            }
+        }
         return hostCall(name, items[1], args, ctx);
     }
     if (s == syms.import_) return constant(.nil);

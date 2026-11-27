@@ -52,12 +52,16 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
     if (is(c, "Long")) {
         if (is(member, "MAX_VALUE")) return try num.makeLong(std.math.maxInt(i64));
         if (is(member, "MIN_VALUE")) return try num.makeLong(std.math.minInt(i64));
+        if (is(member, "SIZE")) return Value.makeFix(64);
+        if (is(member, "BYTES")) return Value.makeFix(8);
         if (is(member, "parseLong") or is(member, "valueOf")) return try builtins.nativeByName("parse-long*");
     }
     if (is(c, "Integer")) {
         if (is(member, "MAX_VALUE")) return try num.makeLong(std.math.maxInt(i32));
         if (is(member, "MIN_VALUE")) return try num.makeLong(std.math.minInt(i32));
         if (is(member, "parseInt") or is(member, "valueOf")) return try builtins.nativeByName("parse-long*");
+        if (is(member, "SIZE")) return Value.makeFix(32);
+        if (is(member, "BYTES")) return Value.makeFix(4);
     }
     if (is(c, "Double")) {
         if (is(member, "MAX_VALUE")) return try num.makeDouble(std.math.floatMax(f64));
@@ -123,6 +127,28 @@ pub fn pathArg(v: Value) E![]const u8 {
     return err.throwf(.IllegalArgumentException, "Cannot open <{s}> as a Reader.", .{try builtins.showValue(v)});
 }
 
+/// new String of nothing, a string, a StringBuilder, or a byte or char
+/// array (bytes as UTF-8).
+fn newString(args: []Value) E!Value {
+    if (args.len == 0) return str.fromBytes("");
+    if (args.len == 1 and args[0].is(.array)) {
+        const a = args[0].as(value.Array);
+        var b = str.Builder{};
+        for (a.items()) |x| {
+            if (a.kind == 3) {
+                try b.print("{u}", .{@as(u21, @intCast(x.char()))});
+            } else {
+                const n = try num.toLong(x);
+                try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(n))))});
+            }
+        }
+        return str.fromBytes(b.slice());
+    }
+    if (args.len == 1 and (args[0].is(.string) or (try rt.classOf(args[0])) == classes.val(.StringBuilder)))
+        return builtins.callNative("str", &.{args[0]});
+    return err.throwf(.IllegalArgumentException, "No matching ctor found for class java.lang.String", .{});
+}
+
 pub fn construct(class: Value, args: []Value) E!Value {
     if (class.is(.class)) {
         const c = class.as(value.Class);
@@ -155,6 +181,7 @@ pub fn construct(class: Value, args: []Value) E!Value {
             e.cause = cause;
             return Value.fromObj(e);
         }
+        if (c == classes.get(.String)) return newString(args);
         if (c == classes.get(.StringWriter)) return builtins.newStringBuilder(.nil);
         if (c == classes.get(.StringBuilder)) return builtins.newStringBuilder(if (args.len > 0 and args[0].is(.string)) args[0] else .nil);
         if (c == classes.get(.Object)) {
