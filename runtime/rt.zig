@@ -22,6 +22,7 @@ const E = err.Error;
 pub var ns_var: *value.Var = undefined;
 pub var print_length_var: *value.Var = undefined;
 pub var print_level_var: *value.Var = undefined;
+pub var print_ns_maps_var: *value.Var = undefined;
 pub var out_var: *value.Var = undefined;
 pub var file_var: *value.Var = undefined;
 pub var unbound_class: Value = .nil;
@@ -64,7 +65,7 @@ pub fn meta(v: Value) E!Value {
         .atom => v.as(value.Atom).meta,
         .record => {
             // A reify or proxy with a meta method answers for itself.
-            if (v.as(value.Record).class.kind == 2) if (try objMethod(v, "meta")) |f| return callObjMethod(f, v, &.{});
+            if (!v.as(value.Record).class.record) if (try objMethod(v, "meta")) |f| return callObjMethod(f, v, &.{});
             return v.as(value.Record).meta;
         },
         .arr_seq => v.as(value.ArrSeq).meta,
@@ -110,6 +111,9 @@ fn varMeta(v: *value.Var) E!Value {
 
 pub fn withMeta(v: Value, m: Value) E!Value {
     if (!v.isObj()) return cantMeta(v);
+    if (v.is(.record) and !v.as(value.Record).class.record) {
+        if (try objMethod(v, "withMeta")) |f| return callObjMethod(f, v, &.{m});
+    }
     switch (v.obj().tag) {
         .symbol => {
             const s = v.as(value.Symbol);

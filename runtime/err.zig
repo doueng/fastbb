@@ -35,7 +35,12 @@ pub fn make(cls: classes.Id, msg: Value, data: Value, cause: Value) Error!Value 
 }
 
 /// Throw an exception of class cls with a formatted message.
+/// An empty fmt gives no message (nil), as Java's no-argument constructors.
 pub fn throwf(cls: classes.Id, comptime fmt: []const u8, args: anytype) Error {
+    if (fmt.len == 0) {
+        thrown = make(cls, .nil, .nil, .nil) catch |e| return e;
+        return error.Thrown;
+    }
     var buf: [2048]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, fmt, args) catch buf[0..];
     const s = str.fromBytes(msg) catch |e| return e;

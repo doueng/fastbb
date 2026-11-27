@@ -275,7 +275,17 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
         return err.throwf(.UnsupportedOperationException, "Method not implemented: {s}", .{method});
     }
     if (target.is(.record) and args.len == 0) {
-        // A record field by name: (.field rec) or (.-field rec).
+        // A record field by name: (.field rec) or (.-field rec), read in
+        // place, since a deftype's valAt may answer differently.
+        const r = target.as(value.Record);
+        const fname = if (method.len > 1 and method[0] == '-') method[1..] else method;
+        if (r.class.fields.is(.vector)) {
+            const n = coll.vecCount(r.class.fields);
+            var i: u32 = 0;
+            while (i < n and i < r.len) : (i += 1) {
+                if (std.mem.eql(u8, ns.symName(coll.vecNth(r.class.fields, i)), fname)) return r.fields()[i];
+            }
+        }
         const k = try ns.keyword(.nil, try str.fromBytes(method));
         return rt.get(target, k, .nil);
     }

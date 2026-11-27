@@ -646,10 +646,12 @@ fn countedP(args: []Value) E!Value {
 }
 fn reversibleP(args: []Value) E!Value {
     const x = try pred1(args, "reversible?");
+    if (x.is(.record)) return Value.bool_(classes.isa(x.as(value.Record).class, classes.get(.Reversible)));
     return Value.bool_(x.is(.vector) or x.is(.sorted_map) or x.is(.sorted_set) or x.is(.map_entry));
 }
 fn sortedP(args: []Value) E!Value {
     const x = try pred1(args, "sorted?");
+    if (x.is(.record)) return Value.bool_(classes.isa(x.as(value.Record).class, classes.get(.Sorted)));
     return Value.bool_(x.is(.sorted_map) or x.is(.sorted_set));
 }
 fn fnP(args: []Value) E!Value {

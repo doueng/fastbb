@@ -64,7 +64,8 @@ fn boot() !void {
     @import("lib_io.zig").in_var = try dynVar(ns.core, "*in*", try @import("lib_io.zig").wrap(.LineNumberingPushbackReader, try @import("lib_io.zig").source(.InputStreamReader, .nil)));
     _ = try dynVar(ns.core, "*print-meta*", .false);
     _ = try dynVar(ns.core, "*print-readably*", .true);
-    _ = try dynVar(ns.core, "*print-namespace-maps*", .false);
+    // bb's root is true, as in a REPL: pr writes #:a{:b 1}.
+    rt.print_ns_maps_var = try dynVar(ns.core, "*print-namespace-maps*", .true);
     _ = try dynVar(ns.core, "*flush-on-newline*", .true);
     _ = try dynVar(ns.core, "*warn-on-reflection*", .false);
     _ = try dynVar(ns.core, "*unchecked-math*", .false);

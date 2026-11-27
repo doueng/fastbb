@@ -76,10 +76,13 @@ const Ctx = struct {
     length: ?i64,
     level: ?i64,
     depth: u32 = 0,
+    /// *print-namespace-maps*: pr lifts a shared key namespace (#:a{:b 1});
+    /// print-method's default never does.
+    ns_maps: bool = false,
 };
 
 pub fn prStr(b: *B, v: Value, readably: bool) E!void {
-    var ctx = Ctx{ .readably = readably, .length = try rt.printLimit(.length), .level = try rt.printLimit(.level) };
+    var ctx = Ctx{ .readably = readably, .length = try rt.printLimit(.length), .level = try rt.printLimit(.level), .ns_maps = (try eval.deref(rt.print_ns_maps_var)).truthy() };
     return pr(b, v, &ctx);
 }
 
@@ -418,8 +421,54 @@ fn prSeq(b: *B, v: Value, open: []const u8, close: []const u8, ctx: *Ctx) E!void
     try b.append(close);
 }
 
+/// The namespace every key of map v shares, when each is a namespaced
+/// keyword or symbol, for #:ns{...}; else null.
+fn sharedKeyNs(v: Value) E!?[]const u8 {
+    var s = try seq.seq(v);
+    var shared: ?[]const u8 = null;
+    var n: u64 = 0;
+    while (s != .nil) : (n += 1) {
+        const k = coll.vecNth(try seq.first(s), 0);
+        const sym: *value.Symbol = if (k.is(.keyword)) k.as(value.Keyword).sym else if (k.is(.symbol)) k.as(value.Symbol) else return null;
+        if (sym.ns == .nil) return null;
+        const kns = sym.ns.as(value.Str).bytes();
+        if (shared) |x| {
+            if (!std.mem.eql(u8, x, kns)) return null;
+        } else shared = kns;
+        s = try seq.next(s);
+    }
+    return shared;
+}
+
 fn prMap(b: *B, v: Value, ctx: *Ctx) E!void {
     if (try levelExceeded(b, ctx)) return;
+    if (ctx.ns_maps and v.obj().tag != .record) {
+        if (try sharedKeyNs(v)) |kns| {
+            try b.append("#:");
+            try b.append(kns);
+            try b.byte('{');
+            var s = try seq.seq(v);
+            var i: i64 = 0;
+            while (s != .nil) : (i += 1) {
+                if (i > 0) try b.append(", ");
+                if (ctx.length) |n| {
+                    if (i >= n) {
+                        try b.append("...");
+                        break;
+                    }
+                }
+                const e = try seq.first(s);
+                const k = coll.vecNth(e, 0);
+                if (k.is(.keyword)) try b.byte(':');
+                const sym: *value.Symbol = if (k.is(.keyword)) k.as(value.Keyword).sym else k.as(value.Symbol);
+                try b.append(sym.name.as(value.Str).bytes());
+                try b.byte(' ');
+                try pr(b, coll.vecNth(e, 1), ctx);
+                s = try seq.next(s);
+            }
+            return b.byte('}');
+        }
+    }
     try b.byte('{');
     var s = try seq.seq(v);
     var i: i64 = 0;

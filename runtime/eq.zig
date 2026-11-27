@@ -207,6 +207,12 @@ fn setHash(v: Value) E!u32 {
 
 fn recordHash(v: Value) E!u32 {
     const r = v.as(value.Record);
+    // A deftype or reify: its hashCode method, else Java's identity hash.
+    if (!r.class.record and r.class.kind != @import("lib_host.zig").kind_host) {
+        const rt = @import("rt.zig");
+        if (try rt.objMethod(v, "hashCode")) |f| return @truncate(@as(u64, @bitCast(try num.toLong(try rt.callObjMethod(f, v, &.{})))));
+        return identityHash(v);
+    }
     var h: u32 = 0;
     var n: u64 = 0;
     const names = r.class.fields;
