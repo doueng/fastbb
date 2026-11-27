@@ -883,11 +883,20 @@
   ([m k f x y] (assoc m k (f (get m k) x y)))
   ([m k f x y z] (assoc m k (f (get m k) x y z)))
   ([m k f x y z & more] (assoc m k (apply f (get m k) x y z more))))
-(defn update-in [m ks f & args]
-  (let [up (fn up [m ks f args]
-             (let [[k & ks] ks]
-               (if ks (assoc m k (up (get m k) ks f args)) (assoc m k (apply f (get m k) args)))))]
-    (up m ks f args)))
+;; Fixed arities: no closure or apply per call on the common paths.
+(defn update-in
+  ([m ks f]
+   (let* [k (first ks) ks (next ks)]
+     (if ks (assoc m k (update-in (get m k) ks f)) (assoc m k (f (get m k))))))
+  ([m ks f a]
+   (let* [k (first ks) ks (next ks)]
+     (if ks (assoc m k (update-in (get m k) ks f a)) (assoc m k (f (get m k) a)))))
+  ([m ks f a b]
+   (let* [k (first ks) ks (next ks)]
+     (if ks (assoc m k (update-in (get m k) ks f a b)) (assoc m k (f (get m k) a b)))))
+  ([m ks f a b & more]
+   (let* [k (first ks) ks (next ks)]
+     (if ks (assoc m k (apply update-in (get m k) ks f a b more)) (assoc m k (apply f (get m k) a b more))))))
 (defn update-keys [m f] (with-meta (persistent! (reduce-kv (fn [acc k v] (assoc! acc (f k) v)) (transient {}) m)) (meta m)))
 (defn update-vals [m f] (with-meta (persistent! (reduce-kv (fn [acc k v] (assoc! acc k (f v))) (transient (empty m)) m)) (meta m)))
 (defn find-keyword* [x] x)

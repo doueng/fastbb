@@ -43,9 +43,18 @@ fn heapBytes() usize {
     return capped << 20;
 }
 
+/// The heap past its first huge_from bytes may use transparent huge pages:
+/// a script that allocates that much saves a page fault per 16K (about a
+/// third of the maps benchmark's time) for at most one part-used 32 MB page.
+const huge_from: usize = 32 << 20;
+
 pub fn init() !void {
     const len = heapBytes();
     try reserveAt(heap_base, len);
+    if (len > huge_from) {
+        const p: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(heap_base + huge_from);
+        std.posix.madvise(p, len - huge_from, std.posix.MADV.HUGEPAGE) catch {};
+    }
     top = start;
     end = start + len;
     std.debug.assert(start % 8 == 0);

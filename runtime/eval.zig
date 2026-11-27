@@ -269,6 +269,9 @@ inline fn opnd(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
         // own instead of ev's.
         .prim1 => |*x| evPrim1(x, fr, cl),
         .prim2 => |*x| evPrim2(x, fr, cl),
+        // Calls nest too ((assoc m (keyword (str ...)))): straight to the
+        // call's own small frame.
+        .invoke => |x| invokeNode(x.f, x.args, fr, cl),
         else => ev(n, fr, cl),
     };
 }
@@ -640,7 +643,12 @@ fn overflow() E {
 }
 
 noinline fn invokeNode(fnode: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
-    const f = try ev(fnode, fr, cl);
+    // Most heads are a var with a root and no binding: read it in place.
+    const f = switch (fnode.*) {
+        .var_ref => |v| if (v.bound_count == 0 and v.root != .unbound) v.root else try ev(fnode, fr, cl),
+        .local => |i| fr[i],
+        else => try ev(fnode, fr, cl),
+    };
     const base = stack_top;
     defer stack_top = base;
     if (base + args.len + 1 >= limits.value_stack_slots) return overflow();
