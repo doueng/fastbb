@@ -328,7 +328,7 @@ fn findVar(args: []Value) E!Value {
     try arity(args, 1, 1, "find-var");
     const s = args[0];
     if (!s.is(.symbol) or s.as(value.Symbol).ns == .nil) return err.throwf(.IllegalArgumentException, "Symbol must be namespace-qualified", .{});
-    const target = ns.findNs(try ns.intern(null, ns.symNs(s).?)) orelse return err.throwf(.IllegalArgumentException, "No such namespace: {s}", .{ns.symNs(s).?});
+    const target = try rt.findNsLoaded(try ns.intern(null, ns.symNs(s).?)) orelse return err.throwf(.IllegalArgumentException, "No such namespace: {s}", .{ns.symNs(s).?});
     const m = ns.data(target).mappings.get(try ns.intern(null, ns.symName(s))) orelse return .nil;
     return if (m.is(.var_)) m else .nil;
 }
@@ -430,8 +430,11 @@ fn resetMeta(args: []Value) E!Value {
 // ---------------------------------------------------------------- namespaces
 
 pub fn theNs(v: Value) E!*value.Namespace {
-    if (v.is(.namespace)) return v.as(value.Namespace);
-    if (v.is(.symbol)) return ns.findNs(v.as(value.Symbol)) orelse err.throwf(.Exception, "No namespace: {s} found", .{ns.symName(v)});
+    if (v.is(.namespace)) {
+        try rt.ensureLoaded(v.as(value.Namespace));
+        return v.as(value.Namespace);
+    }
+    if (v.is(.symbol)) return try rt.findNsLoaded(v.as(value.Symbol)) orelse err.throwf(.Exception, "No namespace: {s} found", .{ns.symName(v)});
     return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Symbol", .{try className(v)});
 }
 
@@ -442,7 +445,7 @@ fn theNsF(args: []Value) E!Value {
 
 fn findNsF(args: []Value) E!Value {
     try arity(args, 1, 1, "find-ns");
-    const n = ns.findNs(args[0].as(value.Symbol)) orelse return .nil;
+    const n = try rt.findNsLoaded(args[0].as(value.Symbol)) orelse return .nil;
     return Value.fromObj(n);
 }
 
@@ -460,7 +463,7 @@ fn allNs(args: []Value) E!Value {
     _ = args;
     var out = coll.empty_list;
     for (ns.allNs()) |d| {
-        if (ns.nsName(d.ns)[0] == ' ') continue;
+        if (d.removed) continue;
         out = try coll.cons(Value.fromObj(d.ns), out);
     }
     return out;

@@ -195,6 +195,9 @@ pub const NsData = struct {
     /// Symbols excluded from clojure.core by :refer-clojure :exclude.
     excludes: SymTable = .{},
     refer_core: bool = true,
+    /// remove-ns drops a namespace from the table but keeps its slot (and
+    /// name, for aliases still pointing at it), so indexes stay stable.
+    removed: bool = false,
 };
 
 pub const ns_max = 1024;
@@ -212,7 +215,7 @@ pub fn data(n: *value.Namespace) *NsData {
 pub fn findNs(name: *value.Symbol) ?*value.Namespace {
     var i: u32 = 0;
     while (i < ns_count) : (i += 1) {
-        if (nss[i].ns.name == name.base) return nss[i].ns;
+        if (nss[i].ns.name == name.base and !nss[i].removed) return nss[i].ns;
     }
     return null;
 }
@@ -232,9 +235,8 @@ pub fn findOrCreateNs(name: *value.Symbol) E!*value.Namespace {
 pub fn removeNs(name: *value.Symbol) bool {
     var i: u32 = 0;
     while (i < ns_count) : (i += 1) {
-        if (nss[i].ns.name == name.base) {
-            // Keep the slot (indexes are stable) but rename it away.
-            nss[i].ns.name = intern(null, " removed") catch return false;
+        if (nss[i].ns.name == name.base and !nss[i].removed) {
+            nss[i].removed = true;
             return true;
         }
     }

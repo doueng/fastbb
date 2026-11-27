@@ -69,6 +69,15 @@ fn boot() !void {
     _ = try rt.loadString(core_src, try str.fromBytes("clojure/core.clj"));
     rt.booting = false;
     eval.popBindings();
+    // bb preloads its libraries; fastbb creates their namespaces empty and
+    // fills one on first use (rt.ensureLoaded). The user namespace starts
+    // with bb's default aliases for the ones fastbb has.
+    for (embedded_libs) |l| _ = try ns.findOrCreateNs(try ns.intern(null, l.name));
+    const aliases = [_][2][]const u8{ .{ "str", "clojure.string" }, .{ "set", "clojure.set" } };
+    for (aliases) |a| {
+        const target = ns.findNs(try ns.intern(null, a[1])) orelse continue;
+        try ns.data(ns.user).aliases.put(try ns.intern(null, a[0]), Value.fromObj(target));
+    }
 }
 
 pub fn embeddedSource(name: []const u8) ?[]const u8 {

@@ -183,122 +183,211 @@
         (if (seq x) (first x) {}))
       x)))
 
-;; bb 1.13's map destructuring extensions: :keys! :syms! :strs! require
-;; their keys, :all binds the map with the :or defaults filled in, :select
-;; the submap of the destructured keys (nested map patterns select too).
-(def destructure-required*
+(def seq-to-map-for-destructuring (fn* seq-to-map-for-destructuring [s] (destructure-map* s)))
+
+;; bb 1.13's map destructuring, ported from SCI's sci.impl.destructure
+;; (Clojure's destructure plus :keys!/:syms!/:strs! required keys, keys
+;; after & in a directive, :all, :select, :excess and :missing).
+(def req!
   (fn* [m k]
     (if (contains? m k) (get m k)
       (throw (new IllegalArgumentException (str "Missing required key: " (pr-str k)))))))
-(def destructure-all*
-  (fn* [m defaults]
-    (reduce (fn* [acc e] (assoc acc (key e) (val e)))
-            (reduce (fn* [acc kv] (assoc acc (first kv) (second kv))) {} defaults)
-            m)))
-(def destructure-select*
-  (fn* [entries]
-    (reduce (fn* [m e] (if (nth e 2) (assoc m (first e) (second e)) m)) {} entries)))
+
+(def destructure-error* (fn* [msg] (throw (new Exception msg))))
+
+(def destructure-dir*
+  (fn* [mk]
+    (let* [n (name mk)]
+      (cond (and (>= (count n) 4) (= "keys" (subs n 0 4))) :keys
+            (and (>= (count n) 4) (= "syms" (subs n 0 4))) :syms
+            (and (>= (count n) 4) (= "strs" (subs n 0 4))) :strs
+            :else nil))))
+
+(def destructure-zipmap*
+  (fn* [ks vs] (loop* [m {} ks (seq ks) vs (seq vs)] (if (and ks vs) (recur (assoc m (first ks) (first vs)) (next ks) (next vs)) m))))
+
+(def destructure-req?* (fn* [n] (= "!" (subs n (dec (count n))))))
+
+(def destvec*
+  (fn* [pb bvec b val]
+    (let* [gvec (gensym "vec__")
+           gseq (gensym "seq__")
+           gfirst (gensym "first__")
+           has-rest (some (fn* [x] (= x '&)) b)]
+      (loop* [ret (let* [ret (conj bvec gvec val)]
+                    (if has-rest (conj ret gseq (list 'clojure.core/seq gvec)) ret))
+              n 0
+              bs b
+              seen-rest? false]
+        (if (seq bs)
+          (let* [firstb (first bs)]
+            (cond
+              (= firstb '&) (recur (pb ret (second bs) gseq) n (nnext bs) true)
+              (= firstb :as) (pb ret (second bs) gvec)
+              :else (if seen-rest?
+                      (destructure-error* "Unsupported binding form, only :as can follow & parameter")
+                      (recur (pb (if has-rest
+                                   (conj ret gfirst (list 'clojure.core/first gseq) gseq (list 'clojure.core/next gseq))
+                                   ret)
+                                 firstb
+                                 (if has-rest gfirst (list 'clojure.core/nth gvec n nil)))
+                             (inc n) (next bs) seen-rest?))))
+          ret)))))
+
+(def destmap*
+  (fn* [pb bvec b v]
+    (let* [gmap (gensym "map__")
+           gtemp (gensym "temp__")
+           defaults (:or b)
+           select (:select b)
+           all (:all b)
+           excess (:excess b)
+           missing (:missing b)
+           gnotfound (when missing (gensym "notfound__"))
+           gnotfound? (when missing (gensym "notfound?__"))
+           new-or-code (and defaults (or select all))
+           gdefaults (when new-or-code (destructure-zipmap* (keys defaults) (map (fn* [_] (gensym "default__")) (keys defaults))))
+           defexpr (fn* [k] (if gdefaults (gdefaults k) (defaults k)))
+           xf (fn* [mk]
+                (let* [mkns (namespace mk) d (destructure-dir* mk)]
+                  (cond (= d :keys) (fn* [x] (keyword (or (namespace x) mkns) (name x)))
+                        (= d :syms) (fn* [x] (list 'quote (symbol (or (namespace x) mkns) (name x))))
+                        (= d :strs) str
+                        :else (destructure-error* (str "Unsupported map directive: " mk)))))
+           xfk (fn* [mk]
+                 (let* [mkns (namespace mk)]
+                   (if (and (= :keys (destructure-dir* mk)) mkns)
+                     (fn* [x] (if (keyword? x) (keyword (or (namespace x) mkns) (name x)) x))
+                     identity)))
+           ret (reduce (fn* [ret e] (conj ret (val e) (defaults (key e)))) bvec gdefaults)
+           ret (-> ret (conj gmap) (conj v)
+                   (conj gmap)
+                   (conj (list 'if (list 'clojure.core/seq? gmap)
+                               (list 'clojure.core/seq-to-map-for-destructuring gmap)
+                               gmap)))
+           ret (if (:as b) (conj ret (:as b) gmap) ret)
+           ret (if missing (conj ret missing nil gnotfound '(new java.lang.Object)) ret)
+           bes (dissoc b :as :or :select :all :excess :missing)
+           localize (fn* [bb] (if (or (symbol? bb) (keyword? bb)) (with-meta (symbol nil (name bb)) (meta bb)) bb))
+           push1 (fn* [ret bb bk req?]
+                   (let* [local (localize bb)
+                          local-default? (contains? defaults local)
+                          key-default? (contains? defaults bk)
+                          bv (if (or local-default? key-default?)
+                               (if (and local-default? key-default?)
+                                 (destructure-error* (str "Multiple :or defaults for same key: " bk " '" local "'"))
+                                 (if req?
+                                   (destructure-error* (str "Can't supply default value for required key: " bk))
+                                   (list 'clojure.core/get gmap bk (defexpr (if local-default? local bk)))))
+                               (if req?
+                                 (if missing
+                                   (list 'clojure.core/get gmap bk gnotfound)
+                                   (list 'clojure.core/req! gmap bk))
+                                 (list 'clojure.core/get gmap bk)))
+                          ident? (or (keyword? bb) (symbol? bb))]
+                     (if (and req? missing)
+                       (let* [ret (conj ret
+                                        gtemp bv
+                                        gnotfound? (list 'clojure.core/identical? gtemp gnotfound)
+                                        missing (list 'if gnotfound? (list 'clojure.core/assoc missing bk nil) missing)
+                                        (if ident? local gtemp) (list 'if gnotfound? nil gtemp))]
+                         (if ident? ret (pb ret bb gtemp)))
+                       (if ident?
+                         (conj ret local bv)
+                         (pb ret bb bv)))))
+           retsel
+           (loop* [ret ret sel [] bes (seq bes) b->k {} subs nil suba nil subexcess nil submissing nil]
+             (if (seq bes)
+               (let* [be (first bes) bb (key be) bk (val be)]
+                 (if (keyword? bb)
+                   (let* [dir bb
+                          tr (xf bb)
+                          trk (xfk bb)
+                          nm (name bb)
+                          req? (destructure-req?* nm)
+                          retsel
+                          (loop* [ret ret sel sel bbs (seq bk) preamp? true b->k b->k]
+                            (if (seq bbs)
+                              (let* [bb (first bbs)]
+                                (if (= bb '&)
+                                  (if preamp?
+                                    (recur ret sel (next bbs) false b->k)
+                                    (destructure-error* (str "& can only appear once in " dir)))
+                                  (let* [_ (when (and (not preamp?) (symbol? bb))
+                                             (destructure-error* (str "'" bb "' - binding symbols can only appear before '&', use keys after")))
+                                         bk (if preamp? (tr bb) (trk bb))]
+                                    (recur (if (or preamp? req?)
+                                             (push1 ret (if preamp? bb gtemp) bk req?)
+                                             ret)
+                                           (if (some (fn* [x] (= x bk)) sel) sel (conj sel bk))
+                                           (next bbs) preamp?
+                                           (if preamp? (assoc b->k (localize bb) bk) b->k)))))
+                              [ret sel b->k]))]
+                     (recur (nth retsel 0) (nth retsel 1) (next bes) (nth retsel 2) subs suba subexcess submissing))
+                   (let* [subsel? (and select (map? bb))
+                          bb (if (or (not subsel?) (:select bb)) bb (assoc bb :select (gensym "select__")))
+                          subs (if subsel? (assoc subs bk (:select bb)) subs)
+                          suball? (and all (map? bb))
+                          bb (if (or (not suball?) (:all bb)) bb (assoc bb :all (gensym "all__")))
+                          suba (if suball? (assoc suba bk (:all bb)) suba)
+                          subexcess? (and excess (map? bb))
+                          bb (if (or (not subexcess?) (:excess bb)) bb (assoc bb :excess (gensym "excess__")))
+                          subexcess (if subexcess? (assoc subexcess bk (:excess bb)) subexcess)
+                          submissing? (and missing (map? bb))
+                          bb (if (or (not submissing?) (:missing bb)) bb (assoc bb :missing (gensym "missing__")))
+                          submissing (if submissing? (assoc submissing bk (:missing bb)) submissing)
+                          b->k (if (symbol? bb) (assoc b->k bb bk) b->k)]
+                     (recur (push1 ret bb bk false) (if (some (fn* [x] (= x bk)) sel) sel (conj sel bk)) (next bes) b->k subs suba subexcess submissing))))
+               {:ret ret :sel sel :b->k b->k :subs subs :suba suba :subexcess subexcess :submissing submissing}))
+           ret (:ret retsel) sel (:sel retsel) b->k (:b->k retsel)
+           bkf (fn* [x]
+                 (if (symbol? x)
+                   (let* [k (b->k x)]
+                     (when (and new-or-code (not k))
+                       (destructure-error* (str "symbol " x " in :or does not refer to a binding")))
+                     k)
+                   x))
+           dm (when defaults (destructure-zipmap* (map bkf (keys gdefaults)) (vals gdefaults)))
+           _ (and new-or-code (not= (count (select-keys dm sel)) (count defaults))
+                  (destructure-error* (str "keys " (apply disj (set (keys dm)) sel) " appear only in :or")))
+           dm (if (empty? dm) nil dm)
+           merged (fn* [subs] (list 'clojure.core/merge dm gmap (list 'clojure.core/some-vals subs)))
+           ret (if select
+                 (let* [mm (gensym "mm__")]
+                   (conj ret select (list 'clojure.core/when-let [mm (merged (:subs retsel))]
+                                          (list 'clojure.core/select-keys mm sel))))
+                 ret)
+           ret (if all (conj ret all (merged (:suba retsel))) ret)
+           ret (if excess
+                 (conj ret excess (list 'clojure.core/merge
+                                        (list 'clojure.core/not-empty (list 'clojure.core/apply 'clojure.core/dissoc gmap sel))
+                                        (list 'clojure.core/some-vals (:subexcess retsel))))
+                 ret)
+           ret (if missing
+                 (conj ret missing (list 'clojure.core/merge missing (list 'clojure.core/some-vals (:submissing retsel))))
+                 ret)]
+      ret)))
 
 (defn destructure [bindings]
-  (let* [pb (fn* pb [bvec b v]
-              (let* [pvec
-                     (fn* [bvec b val]
-                       (let* [gvec (gensym "vec__")
-                              gseq (gensym "seq__")
-                              gfirst (gensym "first__")
-                              has-rest (some (fn* [x] (= x '&)) b)]
-                         (loop* [ret (let* [ret (conj bvec gvec val)]
-                                       (if has-rest (conj ret gseq (list 'clojure.core/seq gvec)) ret))
-                                 n 0
-                                 bs b
-                                 seen-rest? false]
-                           (if (seq bs)
-                             (let* [firstb (first bs)]
-                               (cond
-                                 (= firstb '&) (recur (pb ret (second bs) gseq) n (nnext bs) true)
-                                 (= firstb :as) (pb ret (second bs) gvec)
-                                 :else (if seen-rest?
-                                         (throw (new Exception "Unsupported binding form, only :as can follow & parameter"))
-                                         (recur (pb (if has-rest
-                                                      (conj ret gfirst (list 'clojure.core/first gseq) gseq (list 'clojure.core/next gseq))
-                                                      ret)
-                                                    firstb
-                                                    (if has-rest gfirst (list 'clojure.core/nth gvec n nil)))
-                                                (inc n) (next bs) seen-rest?))))
-                             ret))))
-                     pmap
-                     (fn* pmap [bvec b v sel]
-                       (let* [gmap (gensym "map__")
-                              defaults (:or b)
-                              sel (or (:select b) sel)
-                              required (reduce (fn* [req mk]
-                                                 (if (and (keyword? mk) (#{"keys!" "syms!" "strs!"} (name mk)))
-                                                   (into req (map (fn* [k] (cond (= (name mk) "keys!") (keyword (or (namespace mk) (namespace k)) (name k))
-                                                                                 (= (name mk) "syms!") (symbol (or (namespace mk) (namespace k)) (name k))
-                                                                                 :else (str k)))
-                                                                  (get b mk)))
-                                                   req))
-                                               #{} (keys b))
-                              ret (conj bvec gmap v gmap (list 'clojure.core/destructure-map* gmap))
-                              ret (if (:as b) (conj ret (:as b) gmap) ret)
-                              bes (let* [transforms
-                                         (reduce
-                                           (fn* [transforms mk]
-                                             (if (keyword? mk)
-                                               (let* [mkns (namespace mk) mkn (name mk)]
-                                                 (cond (#{"keys" "keys!"} mkn) (assoc transforms mk (fn* [k] (keyword (or mkns (namespace k)) (name k))))
-                                                       (#{"syms" "syms!"} mkn) (assoc transforms mk (fn* [k] (list 'quote (symbol (or mkns (namespace k)) (name k)))))
-                                                       (#{"strs" "strs!"} mkn) (assoc transforms mk str)
-                                                       :else transforms))
-                                               transforms))
-                                           {}
-                                           (keys b))]
-                                    (reduce
-                                      (fn* [bes entry]
-                                        (reduce (fn* [m k] (assoc m k ((val entry) k)))
-                                                (dissoc bes (key entry))
-                                                ((key entry) bes)))
-                                      (dissoc b :as :or :all :select)
-                                      transforms))]
-                         (loop* [ret ret bs (seq bes) sels []]
-                           (if bs
-                             (let* [bb (key (first bs))
-                                    bk (val (first bs))
-                                    rk (if (and (seq? bk) (= 'quote (first bk))) (second bk) bk)
-                                    local (if (keyword? bb) (symbol nil (name bb)) (if (symbol? bb) (symbol nil (name bb)) bb))
-                                    has-default (and defaults (contains? defaults local))
-                                    bv (cond (contains? required rk) (list 'clojure.core/destructure-required* gmap bk)
-                                             has-default (list 'clojure.core/get gmap bk (get defaults local))
-                                             :else (list 'clojure.core/get gmap bk))
-                                    simple (or (keyword? bb) (symbol? bb))
-                                    nested-sel (when (and sel (map? bb)) (gensym "select__"))]
-                               (recur (cond simple (conj ret local bv)
-                                            (map? bb) (pmap ret bb bv nested-sel)
-                                            :else (pb ret bb bv))
-                                      (next bs)
-                                      (if sel
-                                        (conj sels [bk (cond simple local nested-sel nested-sel :else (list 'clojure.core/get gmap bk))
-                                                    (if has-default true (list 'clojure.core/contains? gmap bk))])
-                                        sels)))
-                             (let* [ret (if (:all b)
-                                          (conj ret (:all b) (list 'clojure.core/destructure-all* gmap
-                                                                   (vec (map (fn* [e] [(val e) (get defaults (if (keyword? (key e)) (symbol nil (name (key e))) (key e)))])
-                                                                             (filter (fn* [e] (and defaults (contains? defaults (if (keyword? (key e)) (symbol nil (name (key e))) (key e))))) bes)))))
-                                          ret)]
-                               (if sel (conj ret sel (list 'clojure.core/destructure-select* sels)) ret))))))]
-                (cond
-                  (symbol? b) (conj (conj bvec b) v)
-                  (vector? b) (pvec bvec b v)
-                  (map? b) (pmap bvec b v nil)
-                  :else (throw (new Exception (str "Unsupported binding form: " b))))))
+  (let* [bents (partition 2 bindings)
+         pb (fn* pb [bvec b v]
+              (cond
+                (symbol? b) (-> bvec (conj (if (namespace b) (symbol (name b)) b)) (conj v))
+                (keyword? b) (-> bvec (conj (symbol (name b))) (conj v))
+                (vector? b) (destvec* pb bvec b v)
+                (map? b) (destmap* pb bvec b v)
+                :else (destructure-error* (str "Unsupported binding form: " b))))
          process-entry (fn* [bvec b] (pb bvec (first b) (second b)))]
-    (if (every? symbol? (map first (partition 2 bindings)))
+    (if (every? symbol? (map first bents))
       bindings
-      (reduce process-entry [] (partition 2 bindings)))))
+      (let* [kwbs (seq (filter (fn* [e] (keyword? (first e))) bents))]
+        (if kwbs
+          (destructure-error* (str "Unsupported binding key: " (ffirst kwbs)))
+          (reduce process-entry [] bents))))))
 
 (defmacro let [bindings & body]
-  (when-not (vector? bindings) (throw (new IllegalArgumentException "let requires a vector for its binding")))
-  (when-not (even? (count bindings)) (throw (new IllegalArgumentException "let requires an even number of forms in binding vector")))
+  (when-not (vector? bindings) (throw (ex-info "let requires a vector for its binding" {:type :sci/error})))
+  (when-not (even? (count bindings)) (throw (ex-info "let requires an even number of forms in binding vector" {:type :sci/error})))
   (list* 'let* (destructure bindings) body))
 
 (defn maybe-destructured* [params body]
@@ -315,7 +404,7 @@
 (defn fn-arity* [sig]
   (let* [params (first sig)
          _ (when-not (vector? params)
-             (throw (new IllegalArgumentException (if (seq? (first sig)) (str "Parameter declaration " (first (first sig)) " should be a vector") "Parameter declaration missing"))))
+             (throw (ex-info (if (seq? (first sig)) (str "Parameter declaration " (first (first sig)) " should be a vector") "Parameter declaration missing") {:type :sci/error})))
          body (next sig)
          conds (when (and (next body) (map? (first body))) (first body))
          body (if conds (next body) body)
@@ -330,13 +419,13 @@
 (defmacro fn [& sigs]
   (let* [name (if (symbol? (first sigs)) (first sigs) nil)
          sigs (if name (next sigs) sigs)
-         sigs (if (vector? (first sigs)) (list sigs) (if (seq? (first sigs)) sigs (throw (new IllegalArgumentException (str "Parameter declaration missing")))))
+         sigs (if (vector? (first sigs)) (list sigs) (if (seq? (first sigs)) sigs (throw (ex-info (if (nil? (first sigs)) "Parameter declaration missing" (str "Parameter declaration " (first sigs) " should be a vector")) {:type :sci/error}))))
          new-sigs (map fn-arity* sigs)]
     (with-meta (if name (list* 'fn* name new-sigs) (cons 'fn* new-sigs)) (meta &form))))
 
 (defmacro loop [bindings & body]
-  (when-not (vector? bindings) (throw (new IllegalArgumentException "loop requires a vector for its binding")))
-  (when-not (even? (count bindings)) (throw (new IllegalArgumentException "loop requires an even number of forms in binding vector")))
+  (when-not (vector? bindings) (throw (ex-info "let requires a vector for its binding" {:type :sci/error})))
+  (when-not (even? (count bindings)) (throw (ex-info "let requires an even number of forms in binding vector" {:type :sci/error})))
   (let* [db (destructure bindings)]
     (if (= db bindings)
       (list* 'loop* bindings body)
@@ -373,16 +462,15 @@
 (defmacro if-let
   ([bindings then] (list 'clojure.core/if-let bindings then nil))
   ([bindings then else & oldform]
-   (when-not (vector? bindings) (throw (new IllegalArgumentException "if-let requires a vector for its binding")))
-   (when oldform (throw (new IllegalArgumentException "if-let requires 1 or 2 forms after binding vector")))
-   (when-not (= 2 (count bindings)) (throw (new IllegalArgumentException "if-let requires exactly 2 forms in binding vector")))
+   (when-not (vector? bindings) (throw (ex-info "if-let requires a vector for its binding" {:type :sci/error})))
+   (when-not (= 2 (count bindings)) (throw (ex-info "if-let requires exactly 2 forms in binding vector" {:type :sci/error})))
    (let [form (bindings 0) tst (bindings 1) temp (gensym "temp__")]
      (list 'clojure.core/let [temp tst]
            (list 'if temp (list 'clojure.core/let [form temp] then) else)))))
 
 (defmacro when-let [bindings & body]
-  (when-not (vector? bindings) (throw (new IllegalArgumentException "when-let requires a vector for its binding")))
-  (when-not (= 2 (count bindings)) (throw (new IllegalArgumentException "when-let requires exactly 2 forms in binding vector")))
+  (when-not (vector? bindings) (throw (ex-info "when-let requires a vector for its binding" {:type :sci/error})))
+  (when-not (= 2 (count bindings)) (throw (ex-info "when-let requires exactly 2 forms in binding vector" {:type :sci/error})))
   (let [form (bindings 0) tst (bindings 1) temp (gensym "temp__")]
     (list 'clojure.core/let [temp tst]
           (list 'clojure.core/when temp (list* 'clojure.core/let [form temp] body)))))
@@ -390,15 +478,15 @@
 (defmacro if-some
   ([bindings then] (list 'clojure.core/if-some bindings then nil))
   ([bindings then else]
-   (when-not (vector? bindings) (throw (new IllegalArgumentException "if-some requires a vector for its binding")))
-   (when-not (= 2 (count bindings)) (throw (new IllegalArgumentException "if-some requires exactly 2 forms in binding vector")))
+   (when-not (vector? bindings) (throw (ex-info "if-some requires a vector for its binding" {:type :sci/error})))
+   (when-not (= 2 (count bindings)) (throw (ex-info "if-some requires exactly 2 forms in binding vector" {:type :sci/error})))
    (let [form (bindings 0) tst (bindings 1) temp (gensym "temp__")]
      (list 'clojure.core/let [temp tst]
            (list 'if (list 'clojure.core/nil? temp) else (list 'clojure.core/let [form temp] then))))))
 
 (defmacro when-some [bindings & body]
-  (when-not (vector? bindings) (throw (new IllegalArgumentException "when-some requires a vector for its binding")))
-  (when-not (= 2 (count bindings)) (throw (new IllegalArgumentException "when-some requires exactly 2 forms in binding vector")))
+  (when-not (vector? bindings) (throw (ex-info "when-some requires a vector for its binding" {:type :sci/error})))
+  (when-not (= 2 (count bindings)) (throw (ex-info "when-some requires exactly 2 forms in binding vector" {:type :sci/error})))
   (let [form (bindings 0) tst (bindings 1) temp (gensym "temp__")]
     (list 'clojure.core/let [temp tst]
           (list 'if (list 'clojure.core/nil? temp) nil (list* 'clojure.core/let [form temp] body)))))
@@ -500,8 +588,8 @@
     (nth (step nil (seq seq-exprs)) 1)))
 
 (defmacro for [seq-exprs body-expr]
-  (when-not (vector? seq-exprs) (throw (new IllegalArgumentException "for requires a vector for its binding")))
-  (when-not (even? (count seq-exprs)) (throw (new IllegalArgumentException "for requires an even number of forms in binding vector")))
+  (when-not (vector? seq-exprs) (throw (ex-info "for requires a vector for its binding" {:type :sci/error})))
+  (when-not (even? (count seq-exprs)) (throw (ex-info "for requires an even number of forms in binding vector" {:type :sci/error})))
   (let [to-groups (fn [seq-exprs]
                     (reduce (fn [groups [k v]]
                               (if (keyword? k)
@@ -619,7 +707,9 @@
 (defmacro import [& specs] nil)
 (defmacro with-local-vars [name-vals-vec & body]
   (when-not (vector? name-vals-vec)
-    (throw (new IllegalArgumentException "with-local-vars requires a vector for its bindings")))
+    (throw (ex-info "with-local-vars requires a vector for its bindings" {:type :sci/error})))
+  (when-not (even? (count name-vals-vec))
+    (throw (ex-info "with-local-vars requires an even number of forms in binding vector" {:type :sci/error})))
   `(let [~@(interleave (take-nth 2 name-vals-vec) (repeat '(atom nil)))]
      ~@(map (fn [[n v]] `(reset! ~n ~v)) (partition 2 name-vals-vec))
      ~@body))
@@ -1120,7 +1210,6 @@
 (def char-escape-string {\newline "\\n" \tab "\\t" \return "\\r" \" "\\\"" \\ "\\\\" \formfeed "\\f" \backspace "\\b"})
 (defn bound-fn* [f] (let [bs (get-thread-bindings)] (fn [& args] (push-thread-bindings bs) (try (apply f args) (finally (pop-thread-bindings))))))
 (defmacro bound-fn [& fntail] `(bound-fn* (fn ~@fntail)))
-(defn seq-to-map-for-destructuring [s] (destructure-map* s))
 (defn abs* [x] (abs x))
 
 ;; ---------------------------------------------------------------- the long tail

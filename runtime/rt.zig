@@ -630,13 +630,13 @@ pub fn requireNs(s: *value.Symbol, reload: bool) E!void {
         const d = ns.data(ns.findNs(s).?);
         if (d.mappings.count > 0) return;
     }
-    if (@import("builtins.zig").builtinNs(ns.symName(Value.fromObj(s)))) return;
     const name = ns.symName(Value.fromObj(s));
     if (@import("main.zig").embeddedSource(name)) |src| {
         try loaded.put(s, .true);
         _ = try loadString(src, try str.fromBytes(name));
         return;
     }
+    if (@import("builtins.zig").builtinNs(name)) return;
     var rel: [512]u8 = undefined;
     if (name.len + 8 > rel.len) return err.throwf(.FileNotFoundException, "namespace name too long", .{});
     for (name, 0..) |c, i| rel[i] = switch (c) {
@@ -660,6 +660,22 @@ pub fn requireNs(s: *value.Symbol, reload: bool) E!void {
         }
     }
     return err.throwf(.FileNotFoundException, "Could not locate {s}.bb, {s}.clj or {s}.cljc on classpath.", .{ rel[0..name.len], rel[0..name.len], rel[0..name.len] });
+}
+
+/// Load an embedded library namespace on first use. Its namespace exists
+/// from boot, as bb's preloaded ones do, but is filled only when needed.
+pub fn ensureLoaded(n: *value.Namespace) E!void {
+    if (ns.data(n).mappings.count != 0) return;
+    if (loaded.get(n.name) != null) return;
+    if (@import("main.zig").embeddedSource(ns.nsName(n)) == null) return;
+    try requireNs(n.name, false);
+}
+
+/// The namespace named s, loading it when it is an embedded library.
+pub fn findNsLoaded(s: *value.Symbol) E!?*value.Namespace {
+    const n = ns.findNs(s) orelse return null;
+    try ensureLoaded(n);
+    return n;
 }
 
 pub fn markLoaded(s: *value.Symbol) E!void {

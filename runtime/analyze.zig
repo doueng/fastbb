@@ -286,6 +286,7 @@ pub fn resolveGlobal(form: Value, must: bool) E!Value {
         const nsname = ns.symNs(form).?;
         const nss = try ns.intern(null, nsname);
         if (ns.resolveNs(cur, nss)) |target| {
+            try rt.ensureLoaded(target);
             const nm = try ns.intern(null, ns.symName(form));
             if (ns.data(target).mappings.get(nm)) |m| return m;
             if (target == ns.core) {
