@@ -23,6 +23,11 @@ quint test --main generated --max-samples 1 model/quint/generated.qnt | grep -E 
 echo '== differential harness'
 bb diff bb
 if [ -x build/fbb ]; then bb diff fastbb; else echo 'diff fastbb: not built (stage 1)'; fi
+# The harness must catch a runtime that is wrong on purpose (bench/mutant.clj).
+if bb diff mutant > /tmp/fastbb-mutant.txt; then
+  echo 'diff mutant: the harness passed a broken runtime'; exit 1
+fi
+grep -E '^diff mutant' /tmp/fastbb-mutant.txt | sed 's/^/caught: /'
 
 if [ "${FAST:-}" != 1 ]; then
   echo '== benchmark budgets'

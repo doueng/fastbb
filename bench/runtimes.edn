@@ -1,4 +1,6 @@
 ;; How to start each runtime. A runtime whose :bin does not exist is skipped,
 ;; so the new one joins the benchmarks and the differential harness once built.
 {:bb     {:cmd ["bb"] :bin "bb"}
- :fastbb {:cmd ["build/fbb"] :bin "build/fbb"}}
+ :fastbb {:cmd ["build/fbb"] :bin "build/fbb"}
+ ;; bb made wrong on purpose (bench/mutant.clj): the harness must fail it.
+ :mutant {:cmd ["bb" "--init" "bench/mutant.clj"] :bin "bb"}}

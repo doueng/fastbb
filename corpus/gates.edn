@@ -4,4 +4,6 @@
 ;; (docs/design.html, the roadmap); stage 1 has no runtime yet.
 {:stage 1
  :min {:bb {:core 100.0 :builtins 100.0 :interop 100.0 :real 100.0 :model 100.0}
-       :fastbb {}}}
+       :fastbb {}
+       ;; The mutant must fail: check.sh requires bb diff mutant to exit non-zero.
+       :mutant {:core 100.0 :builtins 100.0}}}

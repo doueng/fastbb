@@ -86,55 +86,59 @@ td.r,th.r{text-align:right;font-variant-numeric:lining-nums tabular-nums}
 <h2>1. A script needs a program to run it</h2>
 <p><span class=newthought>Your scripts are text.</span> Something has to read them and make the machine do what they say. On this laptop that program is bb. It is one file, already compiled for this CPU. It holds Clojure, the libraries you use and an interpreter for your own code.</p>
 <p>Starting bb costs time and memory before your first line runs. A C program that only prints hello shows the floor the machine itself sets:</p>
-<pre><code>hyperfine -N --warmup 3 --runs 50 /tmp/fastbb-hello 'bb bench/programs/hello.clj'</code></pre>
-<pre class=out><code>/tmp/fastbb-hello            326.7 µs
-bb bench/programs/hello.clj    9.6 ms   (29.4x slower)</code></pre>
+<pre><code>hyperfine -N --runs 50 \
+  /tmp/fastbb-hello \
+  'bb bench/programs/hello.clj'</code></pre>
+<pre class=out><code>C hello    326.7 µs
+bb hello     9.6 ms  29.4x slower</code></pre>
 <figure>
 <figcaption>Start time and memory of a hello script. bb pays about 9 ms and 61 MB more than the machine requires. The red marks are the targets this design sets (step 13). Peak memory from bench/bin/peakrss; private memory of an idle process from /proc.</figcaption>
-<svg viewBox='0 0 360 170' role=img aria-label='bars of start time and memory'>
-<text x=0 y=14 font-size=13 fill='#66605c'>start, ms</text>
-<rect x=110 y=22 width=8 height=14 fill='#33302e'/><text x=0 y=34 font-size=13>C hello</text><text x=122 y=34 font-size=12>0.33</text>
-<rect x=110 y=42 width=232 height=14 fill='#33302e'/><text x=0 y=54 font-size=13>bb hello</text><text x=300 y=54 font-size=12 fill='#fff1e5'>9.7</text>
-<line x1=230 y1=20 x2=230 y2=60 stroke='#990f3d' stroke-width=2/><text x=234 y=70 font-size=12 fill='#990f3d'>target 5</text>
-<text x=0 y=96 font-size=13 fill='#66605c'>memory, MB</text>
-<rect x=110 y=104 width=4 height=14 fill='#33302e'/><text x=0 y=116 font-size=13>C hello</text><text x=118 y=116 font-size=12>1.0</text>
-<rect x=110 y=124 width=73 height=14 fill='#33302e'/><text x=0 y=136 font-size=13>bb, private</text><text x=187 y=136 font-size=12>19.6</text>
-<rect x=110 y=144 width=231 height=14 fill='#33302e'/><text x=0 y=156 font-size=13>bb, peak RSS</text><text x=305 y=156 font-size=12 fill='#fff1e5'>61.9</text>
-<line x1=147 y1=102 x2=147 y2=162 stroke='#990f3d' stroke-width=2/><text x=151 y=100 font-size=12 fill='#990f3d'>target 10</text>
+<svg viewBox='0 0 360 160' role=img aria-label='bars of start time and memory'>
+<g font-size=12>
+<text x=0 y=12 style='fill:#66605c'>start, ms</text>
+<text x=0 y=30>C hello</text><rect x=110 y=20 width=6 height=12 fill='#33302e'/><text x=120 y=30>0.33</text>
+<text x=0 y=48>bb hello</text><rect x=110 y=38 width=180 height=12 fill='#33302e'/><text x=294 y=48>9.7</text>
+<line x1=203 y1=18 x2=203 y2=56 stroke='#990f3d' stroke-width='2'/><text x=207 y=66 style='fill:#990f3d'>target 5</text>
+<text x=0 y=88 style='fill:#66605c'>memory, MB</text>
+<text x=0 y=106>C hello</text><rect x=110 y=96 width=3 height=12 fill='#33302e'/><text x=117 y=106>1.0</text>
+<text x=0 y=124>bb, private</text><rect x=110 y=114 width=57 height=12 fill='#33302e'/><text x=171 y=124>19.6</text>
+<text x=0 y=142>bb, peak RSS</text><rect x=110 y=132 width=180 height=12 fill='#33302e'/><text x=294 y=142>61.9</text>
+<line x1=139 y1=94 x2=139 y2=150 stroke='#990f3d' stroke-width='2'/><text x=143 y=92 style='fill:#990f3d'>target 10</text>
+</g>
 </svg>
 </figure>
-<p>Two memory numbers matter. <b>Peak RSS</b> is every page a process touched. <b>Private memory</b> is the part no other process shares, which is what each extra process really adds. T241 found that one idle bb costs 19 MB private, because the bb file's pages are shared by every bb on the machine.<span class=sn></span><span class=sidenote>T241's page: /home/engstrand/guix/docs/jolt-vs-bb.html , steps 2 and 3. It counted 21 long-running bb processes using 755 MB, nine tenths of it bbh.</span> Today it is 19.6 MB.</p>
+<p>Two memory numbers matter. <b>Peak RSS</b> is every page a process touched. <b>Private memory</b> is the part no other process shares, which is what each extra process really adds. T241 found that one idle bb costs 19 MB private, because the bb file's pages are shared by every bb on the machine.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>T241's page: /home/engstrand/guix/docs/jolt-vs-bb.html , steps 2 and 3. It counted 21 long-running bb processes using 755 MB, nine tenths of it bbh.</span> Today it is 19.6 MB.</p>
 <p class=so><b>So:</b> bb starts 30 times slower and uses 20 to 60 times more memory than the machine needs; that gap is the whole opportunity.</p>
 </section>
 
 <section id=s2>
 <h2>2. Where bb's time goes</h2>
-<p><span class=newthought>bb is two programs in one.</span> The libraries (clojure.core, babashka.fs, cheshire, the regex engine) are machine code, compiled ahead of time by GraalVM. Your own code is not. bb reads each form and hands it to <b>SCI</b>, an interpreter written in Clojure, which turns the form into a tree of small functions and calls them.<span class=sn></span><span class=sidenote>SCI's analyser and evaluator: /home/engstrand/.cache/checkouts/github.com/babashka/sci/src/sci/impl/analyzer.cljc and evaluator.cljc</span></p>
+<p><span class=newthought>bb is two programs in one.</span> The libraries (clojure.core, babashka.fs, cheshire, the regex engine) are machine code, compiled ahead of time by GraalVM. Your own code is not. bb reads each form and hands it to <b>SCI</b>, an interpreter written in Clojure, which turns the form into a tree of small functions and calls them.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>SCI's analyser and evaluator: /home/engstrand/.cache/checkouts/github.com/babashka/sci/src/sci/impl/analyzer.cljc and evaluator.cljc</span></p>
 <p>So code that mostly calls built-ins runs at native speed, and loops in your own functions do not. Eighteen workloads show it. Twelve are small programs that each stress one thing; four are your own code (the rexg reply filter from T225's relay, loading bbh's super state machine, cljsh starting, wf status); two are startup.</p>
 <pre><code>bb bench baseline</code></pre>
 <figure>
 <figcaption>bb's median wall time for each workload, start included, 15 runs each. The relay filter is your rexg/replies.clj, unchanged, over 0.8 MB of terminal output. Raw numbers: bench/baseline-bb.edn in the repo.</figcaption>
 <svg viewBox='0 0 360 300' role=img aria-label='bars of workload times'>
 <g font-size=12>
-<text x=0 y=12>relay (your filter)</text><rect x=120 y=2 width=230 height=11 fill='#990f3d'/><text x=300 y=12 fill='#fff1e5'>374</text>
-<text x=0 y=28>loop-sum</text><rect x=120 y=18 width=129 height=11 fill='#33302e'/><text x=253 y=28>210</text>
-<text x=0 y=44>edn read+print</text><rect x=120 y=34 width=126 height=11 fill='#33302e'/><text x=250 y=44>205</text>
-<text x=0 y=60>lazy seqs</text><rect x=120 y=50 width=97 height=11 fill='#33302e'/><text x=221 y=60>157</text>
-<text x=0 y=76>records, protocols</text><rect x=120 y=66 width=80 height=11 fill='#33302e'/><text x=204 y=76>129</text>
-<text x=0 y=92>maps</text><rect x=120 y=82 width=70 height=11 fill='#33302e'/><text x=194 y=92>114</text>
-<text x=0 y=108>atoms, binding</text><rect x=120 y=98 width=59 height=11 fill='#33302e'/><text x=183 y=108>96</text>
-<text x=0 y=124>vectors</text><rect x=120 y=114 width=49 height=11 fill='#33302e'/><text x=173 y=124>80</text>
-<text x=0 y=140>wf status (yours)</text><rect x=120 y=130 width=43 height=11 fill='#990f3d'/><text x=167 y=140>70</text>
-<text x=0 y=156>strings</text><rect x=120 y=146 width=42 height=11 fill='#33302e'/><text x=166 y=156>68</text>
-<text x=0 y=172>json</text><rect x=120 y=162 width=37 height=11 fill='#33302e'/><text x=161 y=172>60</text>
-<text x=0 y=188>cljsh -c (yours)</text><rect x=120 y=178 width=34 height=11 fill='#990f3d'/><text x=158 y=188>55</text>
-<text x=0 y=204>regex</text><rect x=120 y=194 width=31 height=11 fill='#33302e'/><text x=155 y=204>51</text>
-<text x=0 y=220>bbh model load (yours)</text><rect x=120 y=210 width=25 height=11 fill='#990f3d'/><text x=149 y=220>41</text>
-<text x=0 y=236>fib 25</text><rect x=120 y=226 width=19 height=11 fill='#33302e'/><text x=143 y=236>32</text>
-<text x=0 y=252>sandbox, 200 evals</text><rect x=120 y=242 width=7 height=11 fill='#33302e'/><text x=131 y=252>12</text>
-<text x=0 y=268>libs: fs, process, json</text><rect x=120 y=258 width=6 height=11 fill='#33302e'/><text x=130 y=268>9.8</text>
-<text x=0 y=284>hello</text><rect x=120 y=274 width=6 height=11 fill='#33302e'/><text x=130 y=284>9.7</text>
-<text x=120 y=299 fill='#66605c'>ms, median; red: your own code</text>
+<text x=0 y=12>relay (your filter)</text><rect x=142 y=2 width=180 height=11 fill='#990f3d'/><text x=326 y=12>374</text>
+<text x=0 y=28>loop-sum</text><rect x=142 y=18 width=101 height=11 fill='#33302e'/><text x=247 y=28>210</text>
+<text x=0 y=44>edn read+print</text><rect x=142 y=34 width=99 height=11 fill='#33302e'/><text x=245 y=44>205</text>
+<text x=0 y=60>lazy seqs</text><rect x=142 y=50 width=76 height=11 fill='#33302e'/><text x=222 y=60>157</text>
+<text x=0 y=76>records, protocols</text><rect x=142 y=66 width=62 height=11 fill='#33302e'/><text x=208 y=76>129</text>
+<text x=0 y=92>maps</text><rect x=142 y=82 width=55 height=11 fill='#33302e'/><text x=201 y=92>114</text>
+<text x=0 y=108>atoms, binding</text><rect x=142 y=98 width=46 height=11 fill='#33302e'/><text x=192 y=108>96</text>
+<text x=0 y=124>vectors</text><rect x=142 y=114 width=39 height=11 fill='#33302e'/><text x=185 y=124>80</text>
+<text x=0 y=140>wf status (yours)</text><rect x=142 y=130 width=34 height=11 fill='#990f3d'/><text x=180 y=140>70</text>
+<text x=0 y=156>strings</text><rect x=142 y=146 width=33 height=11 fill='#33302e'/><text x=179 y=156>68</text>
+<text x=0 y=172>json</text><rect x=142 y=162 width=29 height=11 fill='#33302e'/><text x=175 y=172>60</text>
+<text x=0 y=188>cljsh -c (yours)</text><rect x=142 y=178 width=26 height=11 fill='#990f3d'/><text x=172 y=188>55</text>
+<text x=0 y=204>regex</text><rect x=142 y=194 width=25 height=11 fill='#33302e'/><text x=171 y=204>51</text>
+<text x=0 y=220>bbh model load (yours)</text><rect x=142 y=210 width=20 height=11 fill='#990f3d'/><text x=166 y=220>41</text>
+<text x=0 y=236>fib 25</text><rect x=142 y=226 width=15 height=11 fill='#33302e'/><text x=161 y=236>32</text>
+<text x=0 y=252>sandbox, 200 evals</text><rect x=142 y=242 width=6 height=11 fill='#33302e'/><text x=152 y=252>12</text>
+<text x=0 y=268>libs: fs, process, json</text><rect x=142 y=258 width=5 height=11 fill='#33302e'/><text x=151 y=268>9.8</text>
+<text x=0 y=284>hello</text><rect x=142 y=274 width=5 height=11 fill='#33302e'/><text x=151 y=284>9.7</text>
+<text x=142 y=299 style='fill:#66605c'>ms, median; red: your own code</text>
 </g>
 </svg>
 </figure>
@@ -146,18 +150,22 @@ bb bench/programs/hello.clj    9.6 ms   (29.4x slower)</code></pre>
 <h2>3. What you actually use</h2>
 <p><span class=newthought>bb carries thousands of functions.</span> A replacement only has to match the ones your code calls. I read every Clojure file under /home/engstrand/guix and /home/engstrand/projects, resolved each symbol through its namespace's aliases and refers, and counted the ones that belong to a namespace bb itself provides.</p>
 <pre><code>bb usage</code></pre>
-<pre class=out><code>{:files 440, :distinct-vars 596, :var-occurrences 72157,
- :vars-to-cover {0.5 20, 0.8 83, 0.9 137, 0.95 196, 0.99 347, 1.0 596}}</code></pre>
+<pre class=out><code>{:files 440
+ :distinct-vars 596
+ :var-occurrences 72157
+ :vars-to-cover {0.5 20, 0.8 83,
+                 0.9 137, 0.95 196,
+                 0.99 347, 1.0 596}}</code></pre>
 <figure>
 <figcaption>How many distinct built-in vars, most used first, cover a share of all 72,157 uses. 196 vars cover 95%; 347 cover 99%. The list is usage/usage.edn in the repo.</figcaption>
 <svg viewBox='0 0 360 170' role=img aria-label='coverage curve'>
 <g font-size=12>
 <line x1=40 y1=140 x2=350 y2=140 stroke='#ccc1b7'/><line x1=40 y1=10 x2=40 y2=140 stroke='#ccc1b7'/>
 <polyline fill=none stroke='#33302e' stroke-width=2 points='40,140 50,75 83,36 111,23 142,16 220,11 350,10'/>
-<circle cx=142 cy=16 r=3 fill='#990f3d'/><text x=147 y=40 fill='#990f3d'>196 vars: 95%</text>
+<circle cx=142 cy=16 r=3 fill='#990f3d'/><text x=147 y=40 style='fill:#990f3d'>196 vars: 95%</text>
 <circle cx=220 cy=11 r=3 fill='#33302e'/><text x=226 y=26>347: 99%</text>
 <text x=52 y=80>20: 50%</text>
-<text x=40 y=156>0</text><text x=330 y=156>596</text><text x=150 y=166 fill='#66605c'>distinct vars</text>
+<text x=40 y=156>0</text><text x=330 y=156>596</text><text x=150 y=166 style='fill:#66605c'>distinct vars</text>
 <text x=0 y=14>100%</text><text x=8 y=143>0%</text>
 </g>
 </svg>
@@ -172,7 +180,7 @@ bb bench/programs/hello.clj    9.6 ms   (29.4x slower)</code></pre>
 <tr><td>cheshire.core</td><td class=r>3</td><td class=r>310</td></tr>
 <tr><td>babashka.ffi</td><td class=r>18</td><td class=r>105</td></tr>
 <tr><td>clojure.edn, clojure.java.io, http-client, httpkit, pprint, set, walk, others</td><td class=r>73</td><td class=r>413</td></tr></table>
-<p>Java interop is the other half. The top calls are Thread/sleep (285 uses), System/getenv (277), System/exit (176), System/currentTimeMillis (162), then String and StringBuilder methods, byte arrays, sockets and MessageDigest. About a hundred classes and methods cover nearly all of it.<span class=sn></span><span class=sidenote>Counts are of symbols, so a local named like a core function (name, key) is counted too; the order at the top is right, the tail is approximate.</span></p>
+<p>Java interop is the other half. The top calls are Thread/sleep (285 uses), System/getenv (277), System/exit (176), System/currentTimeMillis (162), then String and StringBuilder methods, byte arrays, sockets and MessageDigest. About a hundred classes and methods cover nearly all of it.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Counts are of symbols, so a local named like a core function (name, key) is counted too; the order at the top is right, the tail is approximate.</span></p>
 <p class=so><b>So:</b> about 350 functions and a hundred Java methods cover 99% of what your code calls; that, not all of bb, is the target.</p>
 </section>
 
@@ -186,12 +194,12 @@ bb bench/programs/hello.clj    9.6 ms   (29.4x slower)</code></pre>
 <g font-size=12>
 <text x=0 y=58>program</text>
 <line x1=52 y1=54 x2=100 y2=28 stroke='#33302e' marker-end='url(#ah)'/><line x1=52 y1=58 x2=100 y2=88 stroke='#33302e' marker-end='url(#ah)'/>
-<text x=104 y=30>bb</text><text x=104 y=92 fill='#990f3d'>new runtime</text>
+<text x=104 y=30>bb</text><text x=104 y=92 style='fill:#990f3d'>new runtime</text>
 <line x1=126 y1=26 x2=190 y2=26 stroke='#33302e' marker-end='url(#ah)'/><line x1=180 y1=88 x2=200 y2=88 stroke='#33302e' marker-end='url(#ah)'/>
 <text x=194 y=30>golden Outcome</text><text x=204 y=92>Outcome</text>
 <line x1=250 y1=34 x2=290 y2=54 stroke='#33302e' marker-end='url(#ah)'/><line x1=256 y1=84 x2=290 y2=64 stroke='#33302e' marker-end='url(#ah)'/>
 <text x=294 y=62>verdict</text>
-<text x=104 y=114 fill='#66605c'>value, output, error class, message</text>
+<text x=104 y=114 style='fill:#66605c'>value, output, error class, message</text>
 </g>
 </svg>
 </figure>
@@ -210,11 +218,12 @@ diff bb      real        10/10   100.0%</code></pre>
 <section id=s5>
 <h2>5. The oracle is bb, not Clojure</h2>
 <p><span class=newthought>bb is meant to behave like Clojure, but not always does.</span> Writing the corpus turned up three places where bb and JVM Clojure 1.12.6, run here with clojure -M, answer differently:</p>
-<table><tr><th>case</th><th>bb</th><th>Clojure 1.12</th></tr>
-<tr><td>a lazy-seq whose body throws, read twice</td><td>the second read is the empty seq; the body runs once</td><td>the body runs again, with its locals already cleared</td></tr>
-<tr><td>refer a name the namespace already defined</td><td>replaced, silently</td><td>kept, with a REJECTED warning</td></tr>
-<tr><td>recur outside tail position</td><td>runs, then ClassCastException</td><td>refused when compiled</td></tr></table>
-<p>Your scripts run on bb, so the new runtime follows bb in each. The list, with the model rule that covers each case, is corpus/divergences.edn.<span class=sn></span><span class=sidenote>A throw inside a chunked map is stranger still in bb: the whole chunk vanishes, so (map f (range 5)) that throws at 2 reads back as (). Corpus case core-lazy-throw-chunk.</span></p>
+<ul>
+<li><b>A lazy-seq whose body throws, read twice.</b> bb: the second read is the empty seq, and the body ran once. Clojure: the body runs again, with its locals already cleared.</li>
+<li><b>refer of a name the namespace already defined.</b> bb: replaced, silently. Clojure: kept, with a REJECTED warning.</li>
+<li><b>recur outside tail position.</b> bb: runs, then a ClassCastException. Clojure: refused when compiled.</li>
+</ul>
+<p>Your scripts run on bb, so the new runtime follows bb in each. The list, with the model rule that covers each case, is corpus/divergences.edn.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>A throw inside a chunked map is stranger still in bb: the whole chunk vanishes, so (map f (range 5)) that throws at 2 reads back as (). Corpus case core-lazy-throw-chunk.</span></p>
 <p class=so><b>So:</b> where bb and Clojure disagree, the replacement copies bb, and each such choice is written down.</p>
 </section>
 
@@ -222,8 +231,7 @@ diff bb      real        10/10   100.0%</code></pre>
 <h2>6. A model to test against</h2>
 <p><span class=newthought>Comparing with bb says that two runtimes differ, not why.</span> For the parts of Clojure where state and order matter, a precise statement of the rules helps: it can be checked on its own, and every case it covers names the rule it tests. That statement is a <b>Quint model</b>: a small state machine, plus rules that must hold in every state it can reach. TLC, a model checker, visits every reachable state and either finds each rule true or prints the shortest run that breaks it.</p>
 <p>A full model of bb would be as big as bb, so it comes in three layers. Layer (a) is the core semantics as SCI implements them. Layer (b) is the built-ins you use, specified by bb itself through the corpus. Layer (c) is the effects on the world, as an interface.</p>
-<figure>
-<figcaption>The models in model/quint and what TLC checked, with the distinct states it visited. Each rule is also a test name the runtime will assert in debug builds.</figcaption>
+<p>The models are in model/quint. The table says what each states and how many distinct states TLC visited; each rule is also a name the runtime will assert in debug builds.</p>
 <table><tr><th>model</th><th>what it states</th><th class=r>states</th></tr>
 <tr><td>eval.qnt (a)</td><td>a CEK machine (the textbook interpreter as a state machine: the expression in control, its environment, and a stack of what to do next) for SCI's core: if, do, let, fn, call, loop and recur, throw, try with catch and finally, println; closures capture environments that never change</td><td class=r>670</td></tr>
 <tr><td>unwind.qnt (a)</td><td>the binding stack and exception unwinding: a catch leaves the binding stack as deep as its try found it; each finally runs exactly once on every path out; set! needs a binding</td><td class=r>166,847</td></tr>
@@ -231,21 +239,23 @@ diff bb      real        10/10   100.0%</code></pre>
 <tr><td>refs.qnt (a)</td><td>atoms as a compare-and-set loop (no lost update, the validator always holds, each change seen by watches once); futures see the binding of their creation; a promise keeps its first value</td><td class=r>870</td></tr>
 <tr><td>vars.qnt (a)</td><td>namespaces and vars: def keeps the var, so callers see the new value; macros expand once, when the caller is analysed; ns-unmap then def makes a new var</td><td class=r>58,252</td></tr>
 <tr><td>effects.qnt (c)</td><td>files, writers, *out* and processes: open handles and processes bounded; with-open closes on every path; exit flushes; shell throws on a non-zero exit unless :continue</td><td class=r>195,866</td></tr></table>
-</figure>
 <pre><code>bb verify</code></pre>
-<pre class=out><code>ok   unwind.qnt small catchRestoresBindings  (166847 states)
-ok   unwind.qnt small goneTriesRanFinally  (166847 states)
-ok   lazy.qnt unchunked someStopsAtMatch  (14 states)
-ok   refs.qnt contention noLostUpdate  (575 states)
+<pre class=out><code>ok unwind catchRestoresBindings
+ok unwind goneTriesRanFinally
+ok lazy someStopsAtMatch
+ok refs noLostUpdate
 ...  38 rules, all ok</code></pre>
-<p>The lazy rule someStopsAtMatch is the one T241 saw Jolt break: Jolt's some read one line too many from kanata's socket, and hyprkan hung.<span class=sn></span><span class=sidenote>The models' first drafts said what Clojure does. Checking them against bb moved two rules to what bb does (step 5); that is the model doing its job.</span></p>
+<p>The lazy rule someStopsAtMatch is the one T241 saw Jolt break: Jolt's some read one line too many from kanata's socket, and hyprkan hung.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>The models' first drafts said what Clojure does. Checking them against bb moved two rules to what bb does (step 5); that is the model doing its job.</span></p>
 <p class=so><b>So:</b> six small Quint models state the core's rules where order and state matter, and TLC checks each over every reachable state.</p>
 </section>
 
 <section id=s7>
 <h2>7. The model must agree with bb</h2>
 <p><span class=newthought>A model is only a reference if it gives bb's answers.</span> So the core model runs programs too. A generator, kept apart from any judging, draws programs from the subset eval.qnt knows: integers, strings, keywords, if, let, fn, loop and recur, try, throw, println, and the macros when, and, or. Each runs on bb. Then each becomes a table of nodes for the Quint machine, with a test that expects bb's value and printed lines.</p>
-<pre><code>bb model 120; quint test --main generated --max-samples 1 model/quint/generated.qnt</code></pre>
+<pre><code>bb model 120
+quint test --main generated \
+  --max-samples 1 \
+  model/quint/generated.qnt</code></pre>
 <pre class=out><code>model: 102 programs written
   102 passing (36208ms)</code></pre>
 <p>The check earned its place at once. The first run failed two programs, and the fault was in my reference: it expanded or one step and not until it settled, so (or false (and true true)) became a call to a local named and. The 102 programs are also corpus layer model, so the new runtime is held to them.</p>
@@ -254,16 +264,27 @@ ok   refs.qnt contention noLostUpdate  (575 states)
 
 <section id=s8>
 <h2>8. Values, and the maps your output depends on</h2>
-<p><span class=newthought>Every Clojure value has to fit in a machine word or point to one.</span> The cheap way is a <b>tagged word</b>: 64 bits whose low bits say what kind of value it is.<span class=sn></span><span class=sidenote>Gudeman, Representing Type Information in Dynamically Typed Languages, University of Arizona TR 93-27, 1993. LuaJIT instead hides pointers inside the unused bits of a NaN double; that suits floats, but Clojure's integers are 64-bit longs and would mostly not fit.</span> Small integers and characters live in the word itself; everything else is a pointer. Clojure longs need all 64 bits and must throw on overflow, so an add is the CPU's adds with an overflow branch, and a result too big for the word moves to a boxed long.</p>
-<p>The collections are the heart. Clojure's vector is a 32-way tree with a tail, and its hash map is a <b>HAMT</b>, a hash array mapped trie: each node holds a 32-bit bitmap and only the children that exist.<span class=sn></span><span class=sidenote>Bagwell, Ideal Hash Trees, EPFL 2001; Hickey, A History of Clojure, HOPL IV 2020. RRB vectors add fast concatenation and slicing: Bagwell and Rompf, RRB-Trees, EPFL 2011; Stucki et al., RRB Vector, ICFP 2015. Your code uses subvec and into, not vector concatenation, so RRB is not needed yet.</span> <b>CHAMP</b> is a newer layout of the same trie: values first, child nodes after, each with its own bitmap. It is smaller and faster to iterate.<span class=sn></span><span class=sidenote>Steindorfer and Vinju, Optimizing Hash-Array Mapped Tries for Fast and Lean Immutable JVM Collections, OOPSLA 2015.</span></p>
+<p><span class=newthought>Every Clojure value has to fit in a machine word or point to one.</span> The cheap way is a <b>tagged word</b>: 64 bits whose low bits say what kind of value it is.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Gudeman, Representing Type Information in Dynamically Typed Languages, University of Arizona TR 93-27, 1993. LuaJIT instead hides pointers inside the unused bits of a NaN double; that suits floats, but Clojure's integers are 64-bit longs and would mostly not fit.</span> Small integers and characters live in the word itself; everything else is a pointer. Clojure longs need all 64 bits and must throw on overflow, so an add is the CPU's adds with an overflow branch, and a result too big for the word moves to a boxed long.</p>
+<p>The collections are the heart. Clojure's vector is a 32-way tree with a tail, and its hash map is a <b>HAMT</b>, a hash array mapped trie: each node holds a 32-bit bitmap and only the children that exist.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Bagwell, Ideal Hash Trees, EPFL 2001; Hickey, A History of Clojure, HOPL IV 2020. RRB vectors add fast concatenation and slicing: Bagwell and Rompf, RRB-Trees, EPFL 2011; Stucki et al., RRB Vector, ICFP 2015. Your code uses subvec and into, not vector concatenation, so RRB is not needed yet.</span> <b>CHAMP</b> is a newer layout of the same trie: values first, child nodes after, each with its own bitmap. It is smaller and faster to iterate.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Steindorfer and Vinju, Optimizing Hash-Array Mapped Tries for Fast and Lean Immutable JVM Collections, OOPSLA 2015.</span></p>
 <p>But iteration order is visible. Printing a map, keys, vals, seq and cheshire's JSON all walk the trie, so a map of more than eight keys prints in the order the trie stores it:</p>
-<pre><code>(zipmap (map #(keyword (str "k" %)) (range 20)) (range 20))</code></pre>
-<pre class=out><code>{:k19 19, :k8 8, :k11 11, :k18 18, :k5 5, :k12 12, :k7 7, ...}</code></pre>
-<div class=multiples>
-<figure><svg viewBox='0 0 120 50'><g font-size=12><rect x=1 y=14 width=26 height=20 fill=none stroke='#33302e'/><text x=6 y=29>a</text><rect x=31 y=14 width=26 height=20 fill='#33302e'/><text x=36 y=29 fill='#fff1e5'>N</text><rect x=61 y=14 width=26 height=20 fill=none stroke='#33302e'/><text x=66 y=29>b</text></g></svg><figcaption>a node: a, a child N, b, by hash bits</figcaption></figure>
-<figure><svg viewBox='0 0 120 50'><g font-size=12><text x=1 y=29>a, N..., b</text></g></svg><figcaption>Clojure walks them in bit order</figcaption></figure>
-<figure><svg viewBox='0 0 120 50'><g font-size=12><text x=1 y=29 fill='#990f3d'>a, b, N...</text></g></svg><figcaption>CHAMP walks values first: another order</figcaption></figure>
-</div>
+<pre><code>(zipmap (map #(keyword (str "k" %))
+             (range 20))
+        (range 20))</code></pre>
+<pre class=out><code>{:k19 19, :k8 8, :k11 11,
+ :k18 18, :k5 5, :k12 12, ...}</code></pre>
+<figure>
+<figcaption>One trie node holding a value a, a child node N and a value b, in hash-bit order. Clojure walks the node in that order; CHAMP walks its values first, so the same map prints in another order.</figcaption>
+<svg viewBox='0 0 360 90' role=img aria-label='iteration order of one node'>
+<g font-size=13>
+<rect x=1 y=6 width=34 height=24 fill=none stroke='#33302e'/><text x=13 y=23>a</text>
+<rect x=39 y=6 width=34 height=24 fill='#33302e'/><text x=50 y=23 style='fill:#fff1e5'>N</text>
+<rect x=77 y=6 width=34 height=24 fill=none stroke='#33302e'/><text x=89 y=23>b</text>
+<text x=130 y=23>one node, by hash bits</text>
+<text x=1 y=56>Clojure:</text><text x=80 y=56>a, then N's entries, then b</text>
+<text x=1 y=80 style='fill:#990f3d'>CHAMP:</text><text x=80 y=80 style='fill:#990f3d'>a, b, then N's entries</text>
+</g>
+</svg>
+</figure>
 <p>So the new runtime must hash exactly as Clojure does (Murmur3 over String.hashCode for strings, Clojure's own mixes for keywords and collections) and walk each node in bit order. It can still store nodes the CHAMP way, values and children in two packed arrays; the iterator then merges the two bitmaps and visits positions in order. Small maps stay array maps in insertion order, as in Clojure.</p>
 <p>Strings have the same trap. Java strings count UTF-16 units, so (count "😀") is 2 and subs cuts by units. The runtime stores UTF-8, marks strings that are pure ASCII so that indexing is direct, and counts units for the rest.</p>
 <p class=so><b>So:</b> values are tagged 64-bit words, and the persistent maps must reproduce Clojure's hash and order exactly, because your printed output and JSON depend on them.</p>
@@ -273,116 +294,125 @@ ok   refs.qnt contention noLostUpdate  (575 states)
 <h2>9. Interpreting fast</h2>
 <p><span class=newthought>An interpreter spends its time between instructions.</span> Fetching the next one, jumping to its code and keeping values where the CPU can reach them is the cost; the instructions themselves are cheap. Fifty years of work make that cost small.</p>
 <ul>
-<li><b>Threaded code</b> puts the jump to the next instruction at the end of each one, so the branch predictor learns each instruction's successors.<span class=sn></span><span class=sidenote>Bell, Threaded Code, CACM 1973; Ertl and Gregg, The Structure and Performance of Efficient Interpreters, JILP 2003.</span> Zig's labelled switch with continue compiles to exactly that, and C gets it with computed goto.</li>
-<li><b>Registers, not a stack.</b> Lua 5 moved from a stack machine to a register machine: fewer instructions, each doing more, and a faster interpreter.<span class=sn></span><span class=sidenote>Ierusalimschy, de Figueiredo and Celes, The Implementation of Lua 5.0, JUCS 2005.</span> Wasm3 goes further: each operation is a C function that tail-calls the next, with the hot values in argument registers, and it is among the fastest interpreters there are.<span class=sn></span><span class=sidenote>https://github.com/wasm3/wasm3 , its docs/Interpreter.md.</span></li>
-<li><b>Inline caches</b> remember, at each call site, what was found last time: the var a symbol resolved to, the slot a keyword lookup hit, the protocol method for the last type.<span class=sn></span><span class=sidenote>Deutsch and Schiffman, Efficient Implementation of the Smalltalk-80 System, POPL 1984.</span></li>
+<li><b>Threaded code</b> puts the jump to the next instruction at the end of each one, so the branch predictor learns each instruction's successors.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Bell, Threaded Code, CACM 1973; Ertl and Gregg, The Structure and Performance of Efficient Interpreters, JILP 2003.</span> Zig's labelled switch with continue compiles to exactly that, and C gets it with computed goto.</li>
+<li><b>Registers, not a stack.</b> Lua 5 moved from a stack machine to a register machine: fewer instructions, each doing more, and a faster interpreter.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Ierusalimschy, de Figueiredo and Celes, The Implementation of Lua 5.0, JUCS 2005.</span> Wasm3 goes further: each operation is a C function that tail-calls the next, with the hot values in argument registers, and it is among the fastest interpreters there are.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>https://github.com/wasm3/wasm3 , its docs/Interpreter.md.</span></li>
+<li><b>Inline caches</b> remember, at each call site, what was found last time: the var a symbol resolved to, the slot a keyword lookup hit, the protocol method for the last type.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Deutsch and Schiffman, Efficient Implementation of the Smalltalk-80 System, POPL 1984.</span></li>
 <li><b>Analyse once.</b> SCI already turns each form into a tree of closures before running it. A compact bytecode with resolved locals is the same idea made denser.</li>
 </ul>
-<p>Beyond interpretation lie compilers. LuaJIT records hot loops as traces and compiles them; it is the high-water mark, and it took one expert years.<span class=sn></span><span class=sidenote>Mike Pall, https://luajit.org ; his notes on the interpreter, written in assembler with DynASM, are in the LuaJIT sources.</span> Truffle and Graal specialise an interpreter to the program by partial evaluation, the first Futamura projection, and reach compiled speed, but on a JVM-sized runtime.<span class=sn></span><span class=sidenote>Würthinger et al., Practical Partial Evaluation for High-Performance Dynamic Language Runtimes, PLDI 2017. bb itself is a GraalVM native image, but SCI does not use Truffle.</span> <b>Copy-and-patch</b> compiles by copying machine-code templates, made ahead of time by an ordinary C compiler, and patching their holes; it compiles a hundred times faster than LLVM at -O0 and its code runs faster too.<span class=sn></span><span class=sidenote>Xu and Kjolstad, Copy-and-Patch Compilation, OOPSLA 2021. CPython 3.13's JIT is built this way (PEP 744).</span> That fits a scripting runtime: hot functions get native code in microseconds, with no compiler in the binary.</p>
-<p>Whole-program compilers show the other end. MLton optimises a program as a whole and erases most abstraction.<span class=sn></span><span class=sidenote>Weeks, Whole-Program Compilation in MLton, ML Workshop 2006.</span> Chez Scheme compiles through dozens of small passes, the nanopass design, and Dybvig's thesis is where its stack-based closures come from.<span class=sn></span><span class=sidenote>Keep and Dybvig, A Nanopass Framework for Commercial Compiler Development, ICFP 2013; Dybvig, Three Implementation Models for Scheme, PhD thesis, UNC 1987.</span> Jolt runs Clojure on Chez, and T241 measured both sides of that bargain here: tight loops 11 times faster than bb, but 86 to 140 ms to start and 67 MB private per process, because Chez loads its whole boot image on every start.</p>
+<p>Beyond interpretation lie compilers. LuaJIT records hot loops as traces and compiles them; it is the high-water mark, and it took one expert years.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Mike Pall, https://luajit.org ; his notes on the interpreter, written in assembler with DynASM, are in the LuaJIT sources.</span> Truffle and Graal specialise an interpreter to the program by partial evaluation, the first Futamura projection, and reach compiled speed, but on a JVM-sized runtime.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Würthinger et al., Practical Partial Evaluation for High-Performance Dynamic Language Runtimes, PLDI 2017. bb itself is a GraalVM native image, but SCI does not use Truffle.</span> <b>Copy-and-patch</b> compiles by copying machine-code templates, made ahead of time by an ordinary C compiler, and patching their holes; it compiles a hundred times faster than LLVM at -O0 and its code runs faster too.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Xu and Kjolstad, Copy-and-Patch Compilation, OOPSLA 2021. CPython 3.13's JIT is built this way (PEP 744).</span> That fits a scripting runtime: hot functions get native code in microseconds, with no compiler in the binary.</p>
+<p>Whole-program compilers show the other end. MLton optimises a program as a whole and erases most abstraction.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Weeks, Whole-Program Compilation in MLton, ML Workshop 2006.</span> Chez Scheme compiles through dozens of small passes, the nanopass design, and Dybvig's thesis is where its stack-based closures come from.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Keep and Dybvig, A Nanopass Framework for Commercial Compiler Development, ICFP 2013; Dybvig, Three Implementation Models for Scheme, PhD thesis, UNC 1987.</span> Jolt runs Clojure on Chez, and T241 measured both sides of that bargain here: tight loops 11 times faster than bb, but 86 to 140 ms to start and 67 MB private per process, because Chez loads its whole boot image on every start.</p>
 <p class=so><b>So:</b> a register bytecode with threaded dispatch and inline caches comes first; copy-and-patch is the later step for hot code; a full compiler host like Chez costs the startup this project exists to cut.</p>
 </section>
 
 <section id=s10>
 <h2>10. Starting in a few milliseconds</h2>
 <p><span class=newthought>Most of your scripts live for milliseconds, so start time is their whole cost.</span> The C hello shows the floor: 0.33 ms to exec, link libc and exit. Everything a runtime does before the first line adds to it.</p>
-<p>The trick every fast-starting Lisp uses is an <b>image</b>: the heap as it is after the core library has loaded, saved to a file, and brought back instead of rebuilt. SBCL saves a core with save-lisp-and-die; Chez loads boot files; Emacs dumps itself; GraalVM, which built bb, puts an image heap in the binary.<span class=sn></span><span class=sidenote>The cost is in how it comes back. T241 measured Jolt reading its Chez boot image at every start: 86 ms. bb maps its image heap, which is why it starts in under 10 ms.</span> How it comes back decides the cost. Reading and relocating an image costs time per byte; mapping it costs almost nothing until a page is touched, and the pages are shared between processes.</p>
+<p>The trick every fast-starting Lisp uses is an <b>image</b>: the heap as it is after the core library has loaded, saved to a file, and brought back instead of rebuilt. SBCL saves a core with save-lisp-and-die; Chez loads boot files; Emacs dumps itself; GraalVM, which built bb, puts an image heap in the binary.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>The cost is in how it comes back. T241 measured Jolt reading its Chez boot image at every start: 86 ms. bb maps its image heap, which is why it starts in under 10 ms.</span> How it comes back decides the cost. Reading and relocating an image costs time per byte; mapping it costs almost nothing until a page is touched, and the pages are shared between processes.</p>
 <p>So clojure.core, which in SCI and in Clojure is largely Clojure code, is analysed at build time. Its namespaces, vars, functions and bytecode go into a read-only section of the binary, with pointers stored as offsets so nothing needs fixing up. A start then maps the binary, sets up a few fixed tables, and reads your script. Only the pages a script touches are ever loaded, and they are shared like bb's.</p>
 <p class=so><b>So:</b> the core library lives in a mapped, shared, read-only image inside the binary, so starting costs a little more than the C floor rather than a load of the whole runtime.</p>
 </section>
 
 <section id=s11>
 <h2>11. Memory, and where static allocation fits</h2>
-<p><span class=newthought>A Clojure program allocates on almost every expression,</span> and most of what it allocates dies at once: the intermediate seqs of a ->> pipeline, the maps of one fold step. TigerBeetle allocates everything at start-up and never again.<span class=sn></span><span class=sidenote>TIGER_STYLE, https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md : static memory allocation, assertions, bounded loops and queues.</span> A dynamic language cannot do that for its values. It can do it for itself.</p>
+<p><span class=newthought>A Clojure program allocates on almost every expression,</span> and most of what it allocates dies at once: the intermediate seqs of a ->> pipeline, the maps of one fold step. TigerBeetle allocates everything at start-up and never again.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>TIGER_STYLE, https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md : static memory allocation, assertions, bounded loops and queues.</span> A dynamic language cannot do that for its values. It can do it for itself.</p>
 <ul>
 <li><b>The runtime's own structures are static.</b> Symbol and keyword tables, namespaces, the call stack, the binding stack, the handler stack, the GC's mark stack: each is sized once at start, from one limits file, and never grows. Exceeding one is a Clojure error that names it, never a crash.</li>
 <li><b>The value heap is one reservation.</b> One range of address space, sized at start the way bbh already caps bb's heap by role, with allocation by bumping a pointer. A short script often ends before the heap fills, so it never collects at all: the heap is an arena freed by exit.</li>
-<li><b>Collection is mark-region.</b> <b>Immix</b> divides the heap into 32 KB blocks of 128-byte lines, marks live objects and their lines, and reuses free lines by bump allocation, moving objects only to defragment.<span class=sn></span><span class=sidenote>Blackburn and McKinley, Immix, PLDI 2008. LXR adds reference counting to Immix for low pauses: Zhao, Blackburn and McKinley, PLDI 2022.</span> Sticky mark bits later make it generational, which suits Clojure's short-lived garbage.</li>
+<li><b>Collection is mark-region.</b> <b>Immix</b> divides the heap into 32 KB blocks of 128-byte lines, marks live objects and their lines, and reuses free lines by bump allocation, moving objects only to defragment.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Blackburn and McKinley, Immix, PLDI 2008. LXR adds reference counting to Immix for low pauses: Zhao, Blackburn and McKinley, PLDI 2022.</span> Sticky mark bits later make it generational, which suits Clojure's short-lived garbage.</li>
 </ul>
-<p>Reference counting is the alternative. Perceus counts precisely and reuses a value in place when its count is one, so a persistent update on unshared data becomes a mutation, like a transient for free.<span class=sn></span><span class=sidenote>Reinking, Xie, de Moura and Leijen, Perceus, PLDI 2021, in Koka; Lean 4 does the same: Ullrich and de Moura, Counting Immutable Beans, IFL 2019.</span> But Clojure makes cycles (an atom holding a closure over itself, a self-referential lazy seq like fibs), futures share values between threads, which makes every count atomic, and an interpreter pays the count on every value it touches. Its reuse trick stays on the list for stage 6, inside a tracing collector, where it is safe.</p>
+<p>Reference counting is the alternative. Perceus counts precisely and reuses a value in place when its count is one, so a persistent update on unshared data becomes a mutation, like a transient for free.<span class=sn></span><span class=sidenote style='overflow-wrap:anywhere'>Reinking, Xie, de Moura and Leijen, Perceus, PLDI 2021, in Koka; Lean 4 does the same: Ullrich and de Moura, Counting Immutable Beans, IFL 2019.</span> But Clojure makes cycles (an atom holding a closure over itself, a self-referential lazy seq like fibs), futures share values between threads, which makes every count atomic, and an interpreter pays the count on every value it touches. Its reuse trick stays on the list for stage 6, inside a tracing collector, where it is safe.</p>
 <p class=so><b>So:</b> everything the runtime owns is allocated once and bounded, the user's values live in one fixed heap with bump allocation, and Immix collects it when a long-lived process needs that.</p>
 </section>
 
 <section id=s12>
 <h2>12. The rest of the chip</h2>
 <p><span class=newthought>An M1 is more than eight cores.</span> It has a GPU, a Neural Engine, a matrix unit, video blocks, and instructions for vectors, hashing and crypto inside each core. Offloading work pays only when the work is big and flat enough to cover the cost of sending it and getting it back. I checked what Linux on this machine can use today, and measured what the cores themselves offer.</p>
-<pre><code>grep -m1 Features /proc/cpuinfo; cat /sys/devices/system/cpu/cpufreq/policy*/related_cpus</code></pre>
-<pre class=out><code>Features : fp asimd ... aes pmull sha1 sha2 crc32 atomics ... sha3 asimddp sha512 ...
-0 1 2 3   (efficiency cores, up to 2.06 GHz)
-4 5 6 7   (performance cores, up to 2.99 GHz)</code></pre>
-<pre><code>taskset -c 6 bench/bin/hw; taskset -c 1 bench/bin/hw</code></pre>
-<pre class=out><code>P core: crc32c table 0.24 GB/s, instruction 5.5 GB/s; delimiter scan 2.6 GB/s NEON;
-        Murmur3 of 1M strings 8.7 ms
-E core: crc32c table 0.15 GB/s, instruction 3.1 GB/s; delimiter scan 1.3 GB/s NEON;
-        Murmur3 of 1M strings 36.4 ms</code></pre>
-<table><tr><th>hardware</th><th>usable from Linux here</th><th>verdict for this runtime</th></tr>
-<tr><td>NEON SIMD in each core</td><td>yes, always</td><td><b>pays</b>: the reader's scan for delimiters, string search, UTF-8 checks. A branchy byte loop scanned 0.11 GB/s; the same loop vectorised by GCC 3.7 GB/s, 30 times faster.</td></tr>
-<tr><td>CRC32 instructions</td><td>yes (crc32)</td><td><b>pays</b> for internal tables (symbol interning, string dedup): 21 times the table version. Not for hash itself: Clojure's hash must stay Murmur3, because it decides map order (step 8).</td></tr>
-<tr><td>AES, SHA-1, SHA-2, SHA-3, SHA-512</td><td>yes</td><td><b>pays</b> for MessageDigest, which your code calls (17 .digest calls in the scan).</td></tr>
-<tr><td>efficiency cores</td><td>yes, with sched_setaffinity</td><td><b>pays in long-lived processes</b>: a concurrent GC marking thread for the bbh REPL can run on an E core at a third of the speed and little power. Never for a short script: it has one thread and ends first.</td></tr>
-<tr><td>GPU (AGX)</td><td>yes: the asahi driver is bound (/sys/class/drm/card1), and Mesa (26.0.2 in Guix) gives OpenGL 4.6, Vulkan 1.4 and OpenCL 3.0<span class=sn></span><span class=sidenote>From the Asahi Linux announcements, https://asahilinux.org/blog/ : OpenGL 4.6 in February 2024, OpenCL 3.0 in August 2024, Vulkan 1.4 in December 2024. Not measured here: no Vulkan driver is installed in your profile.</span></td><td><b>does not pay</b>. A dispatch goes through the kernel and the GPU's firmware, likely tens of microseconds at best (inferred, not measured), and Clojure's data is a graph of small nodes the GPU would first need copied into flat arrays. GC marking is pointer chasing, the GPU's worst case. It could pay only for bulk numeric work on millions of elements, which your code does not have.</td></tr>
-<tr><td>Neural Engine (ANE)</td><td>an out-of-tree driver is loaded (module ane, /dev/accel/accel0), not upstream</td><td><b>does not pay</b>: it runs precompiled FP16 neural-network graphs, with no general instructions.</td></tr>
-<tr><td>AMX matrix unit</td><td>no: its first instruction kills the process with SIGILL here, since the Asahi kernel does not enable AMX or save its state on a switch</td><td><b>unusable</b>, and matrix maths is not a Clojure runtime's work anyway.<span class=sn></span><span class=sidenote>The instructions are reverse-engineered at https://github.com/corsix/amx . Test: /tmp/fastbb-amx.c ran AMX_SET (.word 0x00201220) in a child; it died with signal 4.</span></td></tr>
-<tr><td>ProRes and video decode</td><td>the decoder has a driver (apple_avd)</td><td>irrelevant.</td></tr></table>
+<pre><code>grep -m1 Features /proc/cpuinfo
+cat /sys/devices/system/cpu/\
+cpufreq/policy*/related_cpus</code></pre>
+<pre class=out><code>Features : fp asimd ... aes pmull
+  sha1 sha2 crc32 atomics ... sha3
+  asimddp sha512 ...
+0 1 2 3  (E cores, up to 2.06 GHz)
+4 5 6 7  (P cores, up to 2.99 GHz)</code></pre>
+<pre><code>taskset -c 6 bench/bin/hw
+taskset -c 1 bench/bin/hw</code></pre>
+<pre class=out><code>             P core     E core
+crc32c table 0.24 GB/s  0.15 GB/s
+crc32c instr 5.5 GB/s   3.1 GB/s
+NEON scan    2.6 GB/s   1.3 GB/s
+Murmur3, 1M  8.7 ms     36.4 ms</code></pre>
+<ul>
+<li><b>NEON SIMD</b>, in every core, always usable. <b>Pays</b> for the reader's scan for delimiters, string search and UTF-8 checks. A branchy byte loop scanned 0.11 GB/s; the same loop vectorised by GCC, 3.7 GB/s, thirty times faster.</li>
+<li><b>CRC32 instructions</b>, usable. <b>Pay</b> for internal tables (symbol interning, string dedup): 21 times the table version. Not for hash itself: Clojure's hash must stay Murmur3, because it decides map order (step 8).</li>
+<li><b>AES, SHA-1, SHA-2, SHA-3, SHA-512 instructions</b>, usable. <b>Pay</b> for MessageDigest, which your code calls (17 .digest calls in the scan).</li>
+<li><b>Efficiency cores</b>, usable with sched_setaffinity. <b>Pay in long-lived processes</b>: a concurrent GC marking thread for the bbh REPL can run on an E core at a third of the speed and little power. Never for a short script: it has one thread and ends first.</li>
+<li><b>GPU (AGX)</b>, usable: the asahi driver is bound (/sys/class/drm/card1), and Mesa (26.0.2 in Guix) gives OpenGL 4.6, Vulkan 1.4 and OpenCL 3.0. <b>Does not pay.</b> A dispatch goes through the kernel and the GPU's firmware, likely tens of microseconds at best (inferred, not measured), and Clojure's data is a graph of small nodes the GPU would first need copied into flat arrays. GC marking is pointer chasing, the GPU's worst case. It could pay only for bulk numeric work on millions of elements, which your code does not have.</li>
+<li><b>Neural Engine (ANE)</b>: an out-of-tree driver is loaded (module ane, /dev/accel/accel0), not upstream. <b>Does not pay</b>: it runs precompiled FP16 neural-network graphs, with no general instructions.</li>
+<li><b>AMX matrix unit</b>: not usable. Its first instruction kills the process with SIGILL here, since the Asahi kernel does not enable AMX or save its state on a switch. Matrix maths is not a Clojure runtime's work anyway.</li>
+<li><b>ProRes and video decode</b>: the decoder has a driver (apple_avd). Irrelevant.</li>
+</ul>
+<p>Sources for the parts not measured here: the GPU's API levels are from the Asahi Linux announcements, https://asahilinux.org/blog/ (OpenGL 4.6 in February 2024, OpenCL 3.0 in August 2024, Vulkan 1.4 in December 2024); no Vulkan driver is installed in your profile. The AMX instructions are reverse-engineered at https://github.com/corsix/amx ; the test ran AMX_SET (.word 0x00201220) in a child process, which died with signal 4.</p>
 <p class=so><b>So:</b> the wins are on the cores themselves (NEON, CRC, crypto instructions, and E cores for a long-lived process's GC); the GPU, Neural Engine and AMX cost more to reach than a Clojure workload could gain.</p>
 </section>
 
 <section id=s13>
 <h2>13. Targets</h2>
 <p><span class=newthought>A target is only real if a check enforces it.</span> These are in bench/budgets.edn, and check.sh fails when a built runtime misses one. Wall times scale with the machine's load, measured by bb's own hello in the same run.</p>
-<table><tr><th>measure</th><th class=r>bb today</th><th class=r>stage 2</th><th class=r>stage 6</th></tr>
+<table><tr><th>measure</th><th class=r>bb today</th><th class=r>first gate</th><th class=r>stage 6</th></tr>
 <tr><td>hello, start to exit</td><td class=r>9.7 ms</td><td class=r>&le; 5 ms</td><td class=r>&le; 2 ms</td></tr>
 <tr><td>hello, peak RSS</td><td class=r>61.9 MB</td><td class=r>&le; 10 MB</td><td class=r>&le; 5 MB</td></tr>
 <tr><td>idle process, private memory</td><td class=r>19.6 MB</td><td class=r>&le; 4 MB</td><td class=r>&le; 2 MB</td></tr>
 <tr><td>fib 25 (calls in your code)</td><td class=r>32 ms</td><td class=r>2x faster</td><td class=r>8x</td></tr>
 <tr><td>loop-sum (a loop/recur)</td><td class=r>210 ms</td><td class=r>3x</td><td class=r>15x</td></tr>
 <tr><td>lazy seqs</td><td class=r>157 ms</td><td class=r>2x</td><td class=r>4x</td></tr>
-<tr><td>maps, vectors, EDN</td><td class=r>80 to 205 ms</td><td class=r>as fast</td><td class=r>2x</td></tr>
-<tr><td>relay filter (regex)</td><td class=r>374 ms</td><td class=r>stage 3: as fast</td><td class=r>2x</td></tr>
-<tr><td>cljsh -c, wf status</td><td class=r>55, 70 ms</td><td class=r>stage 5: half</td><td class=r>a quarter</td></tr></table>
-<p>The stage 2 numbers are modest on purpose: a first interpreter that meets them has proved the layout and the image. Maps, vectors and EDN are bb's strongest ground, since they are built-ins compiled ahead of time, so matching them is already work.</p>
+<tr><td>maps, vectors, EDN</td><td class=r>80&ndash;205&nbsp;ms</td><td class=r>as&nbsp;fast</td><td class=r>2x</td></tr>
+<tr><td>relay filter (regex), from stage 3</td><td class=r>374&nbsp;ms</td><td class=r>as&nbsp;fast</td><td class=r>2x</td></tr>
+<tr><td>cljsh -c, wf status, from stage 5</td><td class=r>55,&nbsp;70&nbsp;ms</td><td class=r>2x</td><td class=r>4x</td></tr></table>
+<p>The first gate is stage 2 except where a row says otherwise. Its numbers are modest on purpose: a first interpreter that meets them has proved the layout and the image. Maps, vectors and EDN are bb's strongest ground, since they are built-ins compiled ahead of time, so matching them is already work.</p>
 <p class=so><b>So:</b> the first runtime must start in 5 ms in 10 MB and beat bb twice over on your own loops; the later stages raise every number, and each is a check.</p>
 </section>
 
 <section id=s14>
 <h2>14. Choosing the language</h2>
 <p><span class=newthought>The runtime's language decides how much of TIGER_STYLE is free and how much is discipline.</span> The criteria come from the steps above: a start near the C floor, full control of memory layout, no allocation the reader cannot see, checks that stay on, and good aarch64 code.</p>
-<table><tr><th>candidate</th><th>for</th><th>against</th></tr>
-<tr><td><b>Zig</b> (0.16.0 in Guix, built for aarch64)</td><td>every allocation takes an explicit allocator, so a hot path that cannot allocate is visible in its signature; bounds and overflow checks stay on in ReleaseSafe; the labelled switch was added for threaded interpreters; comptime builds dispatch tables and copy-and-patch templates; imports C headers (PCRE2) directly; TigerBeetle wrote TIGER_STYLE in it</td><td>not 1.0, so each release breaks some code: pin the Guix version and upgrade on purpose</td></tr>
-<tr><td>C (GCC 16.2 here)</td><td>universal, every technique in step 9 was first done in C, computed goto, no churn</td><td>no safety net: bounds, overflow and allocation discipline are all by hand and lint</td></tr>
-<tr><td>Rust (1.93 in Guix)</td><td>memory safety for the parts that are not the heap; good tooling</td><td>a garbage-collected graph with cycles lives in unsafe code anyway; allocation is idiomatic and hidden (Vec, Box, String); slow builds</td></tr>
-<tr><td>OCaml (5.4 in Guix)</td><td>a superb language for the analyser and compiler passes; fast start</td><td>its own GC and value layout would own ours: no tagged-word design, no control of the heap</td></tr>
-<tr><td>Chez Scheme as host (10.4)</td><td>a world-class native compiler, measured 11x bb on loops</td><td>measured by T241 through Jolt: 86 to 140 ms start and 67 MB private per process</td></tr>
-<tr><td>a custom JIT emitting aarch64</td><td>the fastest possible code</td><td>a JIT is an addition to an interpreter, not a substitute: still needs one of the above; it is stage 6, as copy-and-patch</td></tr></table>
+<ul>
+<li><b>Zig</b> (0.16.0 in Guix, built for aarch64). For: every allocation takes an explicit allocator, so a hot path that cannot allocate shows it in its signature; bounds and overflow checks stay on in ReleaseSafe; the labelled switch was added for threaded interpreters; comptime builds dispatch tables and copy-and-patch templates; it imports C headers (PCRE2) directly; TigerBeetle wrote TIGER_STYLE in it. Against: not 1.0, so each release breaks some code; pin the Guix version and upgrade on purpose.</li>
+<li><b>C</b> (GCC 16.2 here). For: universal; every technique in step 9 was first done in C; computed goto; no churn. Against: no safety net; bounds, overflow and allocation discipline are all by hand and lint.</li>
+<li><b>Rust</b> (1.93 in Guix). For: memory safety for the parts that are not the heap; good tooling. Against: a garbage-collected graph with cycles lives in unsafe code anyway; allocation is idiomatic and hidden (Vec, Box, String); slow builds.</li>
+<li><b>OCaml</b> (5.4 in Guix). For: a superb language for analyser and compiler passes; fast start. Against: its own GC and value layout would own ours: no tagged-word design, no control of the heap.</li>
+<li><b>Chez Scheme as host</b> (10.4). For: a world-class native compiler, measured 11x bb on loops. Against: measured by T241 through Jolt, 86 to 140 ms to start and 67 MB private per process.</li>
+<li><b>A custom JIT emitting aarch64.</b> For: the fastest code. Against: a JIT adds to an interpreter rather than replacing it, so it still needs one of the above; it is stage 6, as copy-and-patch.</li>
+</ul>
 <p class=so><b>So:</b> Zig gives TIGER_STYLE's rules as language features at the price of version churn; C is the fallback with the same design; the others give up the control this design needs or the startup it exists for.</p>
 </section>
 
 <section id=s15>
-<h2>15. The architecture, and the decision for you</h2>
+<h2>15. The architecture, as decided</h2>
 <p><span class=newthought>Put together, the steps give one design.</span></p>
 <figure>
 <figcaption>The proposed runtime. A script flows left to right; the image and the heap sit under it. Red is what stage 6 adds. Each box names the model or corpus layer that specifies it.</figcaption>
 <svg viewBox='0 0 360 250' role=img aria-label='architecture'>
 <defs><marker id=ah2 viewBox='0 0 8 8' refX=7 refY=4 markerWidth=7 markerHeight=7 orient=auto><path d='M0,1 L7,4 L0,7' fill=none stroke='#33302e'/></marker></defs>
 <g font-size=12>
-<rect x=1 y=10 width=78 height=44 fill=none stroke='#33302e'/><text x=6 y=28>reader</text><text x=6 y=44 fill='#66605c'>NEON scan</text>
+<rect x=1 y=10 width=78 height=44 fill=none stroke='#33302e'/><text x=6 y=28>reader</text><text x=6 y=44 style='fill:#66605c'>NEON scan</text>
 <line x1=79 y1=32 x2=92 y2=32 stroke='#33302e' marker-end='url(#ah2)'/>
-<rect x=94 y=10 width=82 height=44 fill=none stroke='#33302e'/><text x=99 y=28>analyser</text><text x=99 y=44 fill='#66605c'>macros, vars</text>
+<rect x=94 y=10 width=82 height=44 fill=none stroke='#33302e'/><text x=99 y=28>analyser</text><text x=99 y=44 style='fill:#66605c'>macros, vars</text>
 <line x1=176 y1=32 x2=189 y2=32 stroke='#33302e' marker-end='url(#ah2)'/>
-<rect x=191 y=10 width=80 height=44 fill=none stroke='#33302e'/><text x=196 y=28>bytecode</text><text x=196 y=44 fill='#66605c'>registers</text>
+<rect x=191 y=10 width=80 height=44 fill=none stroke='#33302e'/><text x=196 y=28>bytecode</text><text x=196 y=44 style='fill:#66605c'>registers</text>
 <line x1=271 y1=32 x2=284 y2=32 stroke='#33302e' marker-end='url(#ah2)'/>
-<rect x=286 y=10 width=72 height=44 fill=none stroke='#33302e'/><text x=290 y=28>threaded</text><text x=290 y=44 fill='#66605c'>interpreter</text>
-<rect x=286 y=64 width=72 height=30 fill=none stroke='#990f3d'/><text x=290 y=83 fill='#990f3d'>copy+patch</text>
-<text x=94 y=72 fill='#66605c'>vars.qnt, eval.qnt</text><text x=196 y=72 fill='#66605c'>unwind, lazy</text>
+<rect x=286 y=10 width=72 height=44 fill=none stroke='#33302e'/><text x=290 y=28>threaded</text><text x=290 y=44 style='fill:#66605c'>interpreter</text>
+<rect x=286 y=64 width=72 height=30 fill=none stroke='#990f3d'/><text x=290 y=83 style='fill:#990f3d'>copy+patch</text>
+<text x=94 y=72 style='fill:#66605c'>vars.qnt, eval.qnt</text><text x=196 y=72 style='fill:#66605c'>unwind, lazy</text>
 <rect x=1 y=106 width=176 height=44 fill=none stroke='#33302e'/><text x=6 y=124>built-ins in Zig: ~350 vars,</text><text x=6 y=140>~100 Java methods, PCRE2 JIT</text>
 <rect x=182 y=106 width=176 height=44 fill=none stroke='#33302e'/><text x=187 y=124>effects layer: fs, process,</text><text x=187 y=140>streams (effects.qnt)</text>
-<rect x=1 y=160 width=176 height=44 fill=none stroke='#33302e'/><text x=6 y=178>image: clojure.core, mapped</text><text x=6 y=194 fill='#66605c'>read-only, shared</text>
-<rect x=182 y=160 width=176 height=44 fill=none stroke='#33302e'/><text x=187 y=178>heap: one reservation, bump,</text><text x=187 y=194>Immix; <tspan fill='#990f3d'>generational</tspan></text>
+<rect x=1 y=160 width=176 height=44 fill=none stroke='#33302e'/><text x=6 y=178>image: clojure.core, mapped</text><text x=6 y=194 style='fill:#66605c'>read-only, shared</text>
+<rect x=182 y=160 width=176 height=44 fill=none stroke='#33302e'/><text x=187 y=178>heap: one reservation, bump,</text><text x=187 y=194>Immix; <tspan style='fill:#990f3d'>generational</tspan></text>
 <rect x=1 y=214 width=357 height=30 fill=none stroke='#33302e'/><text x=6 y=233>static: symbol tables, stacks, handlers, mark stack (limits)</text>
 </g>
 </svg>
 </figure>
-<p>My recommendation, for you to accept or change before any runtime code is written:</p>
+<p>The recommendation below was put to you at the design gate, and on 27 November 2026 you chose Zig as recommended. It is now the plan for stage 2:</p>
 <ul>
 <li><b>Language: Zig</b>, pinned to the Guix package (0.16.0), ReleaseSafe builds, with C as the fallback should Zig's churn cost more than a week in any stage.</li>
 <li><b>Execution: an interpreter first</b>: analyse to register bytecode, threaded dispatch, inline caches for vars, keywords and protocols. Copy-and-patch for hot functions only in stage 6, once the interpreter is the measured bottleneck.</li>
@@ -392,26 +422,27 @@ E core: crc32c table 0.15 GB/s, instruction 3.1 GB/s; delimiter scan 1.3 GB/s NE
 <li><b>Regex: PCRE2 with its JIT</b>, behind a translator for the Java syntax your code uses, held to the relay filter's speed.</li>
 <li><b>Not in scope until stage 5:</b> pods, nREPL, JLine (cljsh's editor), babashka.ffi (cljsh's libc calls), http-kit's server, deps and uberscripts. Each is used, so each has a stage; none blocks the core.</li>
 </ul>
-<p class=so><b>So:</b> I recommend a Zig interpreter with a mapped core image, Clojure-exact persistent maps, a static runtime and a bounded Immix heap; this is the choice I am asking you to confirm.</p>
+<p class=so><b>So:</b> the design is a Zig interpreter with a mapped core image, Clojure-exact persistent maps, a static runtime and a bounded Immix heap; you confirmed it at the design gate, so stage 2 builds it.</p>
 </section>
 
 <section id=s16>
 <h2>16. The roadmap, gate by gate</h2>
 <p><span class=newthought>Each stage ends at a gate.</span> A gate is numbers from check.sh: the compatible share of each corpus layer (corpus/gates.edn) and the budgets (bench/budgets.edn). Go means every number holds. No-go means stop and change the design, not the target.</p>
-<table><tr><th>stage</th><th>delivers</th><th>compatible</th><th>benchmarks</th></tr>
-<tr><td>1. model and harness (done)</td><td>six Quint models, 1,591 cases, golden outcomes, budgets, usage scan, this design</td><td>bb against golden 100% on every layer; the model agrees with bb on 102 of 102</td><td>bb baseline recorded</td></tr>
-<tr><td>2. reader, values, collections, evaluator</td><td>the core layer of step 6, the image</td><td>model 100%, core 90%, builtins 30%</td><td>hello &le; 5 ms and 10 MB; idle &le; 4 MB; fib 2x, loop-sum 3x, lazy 2x bb; maps, vectors, EDN as fast</td></tr>
-<tr><td>3. the built-ins you use</td><td>the 347 vars that cover 99%, the Java shim, PCRE2, JSON and EDN</td><td>core 97%, builtins 95%, interop 60%</td><td>every synthetic workload at least as fast as bb; relay as fast</td></tr>
-<tr><td>4. fs and process</td><td>the effects layer, held to effects.qnt, babashka.fs and process</td><td>a new effects corpus 95%; real 50%</td><td>libs start &le; 5 ms</td></tr>
-<tr><td>5. your scripts and tools</td><td>bbh's scripts, desktop/bin, cljsh (JLine and ffi), rexg, nREPL</td><td>real 100% of a fixed list; core 99%</td><td>cljsh -c and wf status in half bb's time; private memory per bbh process &le; a quarter</td></tr>
-<tr><td>6. performance</td><td>copy-and-patch for hot code, generational Immix, Perceus-style reuse where safe</td><td>no layer falls</td><td>the stage 6 column of step 13</td></tr></table>
+<ol>
+<li><b>Model and harness (done).</b> Six Quint models, 1,591 cases with golden outcomes, budgets, the usage scan, this design. Gate: bb against golden 100% on every layer; the model agrees with bb on 102 of 102; bb's baseline recorded.</li>
+<li><b>Reader, values, collections, evaluator</b>, the core layer of step 6, and the image. Compatible: model 100%, core 90%, builtins 30%. Benchmarks: hello &le; 5 ms and 10 MB; idle &le; 4 MB private; fib 2x, loop-sum 3x, lazy 2x bb; maps, vectors and EDN as fast.</li>
+<li><b>The built-ins you use</b>: the 347 vars that cover 99%, the Java shim, PCRE2, JSON and EDN. Compatible: core 97%, builtins 95%, interop 60%. Benchmarks: every synthetic workload at least as fast as bb; the relay filter as fast.</li>
+<li><b>fs and process</b>: the effects layer, held to effects.qnt. Compatible: a new effects corpus 95%, real 50%. Benchmarks: libs starts in &le; 5 ms.</li>
+<li><b>Your scripts and tools</b>: bbh's scripts, desktop/bin, cljsh (JLine and ffi), rexg, nREPL. Compatible: real 100% of a fixed list, core 99%. Benchmarks: cljsh -c and wf status in half bb's time; private memory per bbh process a quarter of bb's.</li>
+<li><b>Performance</b>: copy-and-patch for hot code, generational Immix, Perceus-style reuse where safe. Compatible: no layer falls. Benchmarks: the stage 6 column of step 13.</li>
+</ol>
 <p>The no-go I would watch first is stage 2's 5 ms. If the image cannot be mapped without fix-ups, start time grows with the core's size, and the design changes before anything else is built.</p>
 <p class=so><b>So:</b> six stages, each with a compatibility share and a benchmark budget that check.sh enforces, and a known first risk.</p>
 </section>
 
 <section id=whole>
 <h2>The whole picture</h2>
-<p>A script costs bb 9.7 ms and 20 to 60 MB before it does anything, and interpreted loops in your own code are its slow part (steps 1 and 2). Your code needs about 350 functions and a hundred Java methods, not all of bb (step 3). Compatibility is measured, not argued: 1,591 programs run on bb and on the new runtime, compared by value, output and error (step 4), with bb as the oracle where it differs from Clojure (step 5). Six Quint models state the core's rules and TLC checks them (step 6); the core model computes bb's answer for 102 generated programs (step 7). The design follows from the research: tagged words and Clojure-exact maps (step 8), a threaded register interpreter now and copy-and-patch later (step 9), a mapped image for a fast start (step 10), static memory for the runtime and one Immix heap for values (step 11), and the cores' own SIMD, CRC and crypto rather than the GPU, ANE or AMX (step 12). Targets are checks (step 13). Zig is the recommendation (steps 14 and 15), and six gated stages get there (step 16).</p>
+<p>A script costs bb 9.7 ms and 20 to 60 MB before it does anything, and interpreted loops in your own code are its slow part (steps 1 and 2). Your code needs about 350 functions and a hundred Java methods, not all of bb (step 3). Compatibility is measured, not argued: 1,591 programs run on bb and on the new runtime, compared by value, output and error (step 4), with bb as the oracle where it differs from Clojure (step 5). Six Quint models state the core's rules and TLC checks them (step 6); the core model computes bb's answer for 102 generated programs (step 7). The design follows from the research: tagged words and Clojure-exact maps (step 8), a threaded register interpreter now and copy-and-patch later (step 9), a mapped image for a fast start (step 10), static memory for the runtime and one Immix heap for values (step 11), and the cores' own SIMD, CRC and crypto rather than the GPU, ANE or AMX (step 12). Targets are checks (step 13). Zig was recommended and you confirmed it at the design gate (steps 14 and 15), and six gated stages get there (step 16).</p>
 <p>Where your setup touches each part: your scripts in /home/engstrand/guix/desktop/bin and the bbh REPLs are the processes whose start and private memory matter; rexg's relay filter is the regex benchmark; bbh's super model and cljsh are the real-code layer; and the hyprkan hang T241 found is the lazy rule someStopsAtMatch.</p>
 <p>The repo is /home/engstrand/projects/fastbb . Its README lists the commands; ./check.sh runs every gate; the style guide is /home/engstrand/projects/fastbb/docs/style.md</p>
 </section>

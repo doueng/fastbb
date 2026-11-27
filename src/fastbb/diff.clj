@@ -88,7 +88,10 @@
         (into {} (map (fn [[id f]] [id (.get ^java.util.concurrent.Future f)])) futs))
       (finally (.shutdown pool)))))
 
-(defn runtime [id]
+(defn runtime
+  "Runtime ID from bench/runtimes.edn, with paths in its command made
+  absolute, since each case runs in its own temporary folder."
+  [id]
   (let [rt (get (bench/runtimes) id)]
     (assert rt (str "unknown runtime " id))
-    rt))
+    (update rt :cmd (fn [cmd] (mapv #(if (and (str/includes? % "/") (fs/exists? %)) (str (fs/absolutize %)) %) cmd)))))

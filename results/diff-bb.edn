@@ -217,7 +217,7 @@
   :core-promise-across-threads {:value ":done", :out "", :exit 0},
   :core-promise-deliver
   {:value
-   "[false #object[clojure.core$promise$reify__8621 0x4ed400e0 {:status :ready, :val 1}] nil 1 true]",
+   "[false #object[clojure.core$promise$reify__8621 0xe050571 {:status :ready, :val 1}] nil 1 true]",
    :out "",
    :exit 0},
   :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -333,7 +333,7 @@
   :gen-0028 {:value "-5", :out "", :exit 0},
   :gen-0029
   {:value
-   "#object[clojure.core$juxt$fn__5910 0x77f2dc9a \"clojure.core$juxt$fn__5910@77f2dc9a\"]",
+   "#object[clojure.core$juxt$fn__5910 0x53ceb93b \"clojure.core$juxt$fn__5910@53ceb93b\"]",
    :out "",
    :exit 0},
   :gen-0030 {:value "(-10 -8 2)", :out "", :exit 0},
@@ -1977,7 +1977,7 @@
   :mined-c5ac5231 {:value "1", :out "", :exit 0},
   :mined-c5c7bcf5
   {:value
-   "#object[sci.impl.fns$fun$arity_1__1522 0x7ffe3ef3 \"sci.impl.fns$fun$arity_1__1522@7ffe3ef3\"]",
+   "#object[sci.impl.fns$fun$arity_1__1522 0xfa1044c \"sci.impl.fns$fun$arity_1__1522@fa1044c\"]",
    :out "",
    :exit 0},
   :mined-c61f4456
@@ -2032,7 +2032,7 @@
   :mined-ccfe8b1b {:value "true", :out "", :exit 0},
   :mined-cd00f4ce
   {:value
-   "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x1efe6c64 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@1efe6c64\"]",
+   "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x1fc03906 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@1fc03906\"]",
    :out "",
    :exit 0},
   :mined-cd5b7f74 {:value "{:a 1}", :out "", :exit 0},
@@ -2197,10 +2197,7 @@
    "{:starts-with-prefix true, :hashcode-gt-999 true, :equals-self true, :not-equals-other true}",
    :out "",
    :exit 0},
-  :mined-ed39690f
-  {:value "{:expired 200, :self-signed 200, :untrusted-root 200}",
-   :out "",
-   :exit 0},
+  :mined-ed39690f {:crash :timeout},
   :mined-ed4d21fa {:value "2", :out "", :exit 0},
   :mined-ed773866 {:value ":changed", :out "", :exit 0},
   :mined-ed7f0fc3 {:value "\"forty-two\"", :out "", :exit 0},
