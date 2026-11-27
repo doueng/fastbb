@@ -39,6 +39,8 @@ pub const Id = enum(u16) {
     IllegalAccessError,
     URISyntaxException,
     MalformedURLException,
+    EndOfFileException,
+    UserInterruptException,
     // value classes
     Number,
     Long,
@@ -145,6 +147,7 @@ pub const Id = enum(u16) {
     Collection,
     List,
     RandomAccess,
+    Set,
     Iterable,
     Runnable,
     Callable,
@@ -173,7 +176,7 @@ const seq_ifaces = [_]Id{ .ISeq, .Sequential, .IPersistentCollection, .Seqable, 
 const lazy_ifaces = [_]Id{ .ISeq, .Sequential, .IPersistentCollection, .Seqable, .IObj, .IMeta, .IHashEq, .IPending, .Collection, .List, .Iterable };
 const vec_ifaces = [_]Id{ .IPersistentVector, .Associative, .Sequential, .IPersistentCollection, .Seqable, .Counted, .Indexed, .ILookup, .IFn, .IObj, .IMeta, .IHashEq, .Reversible, .Comparable, .List, .RandomAccess, .Collection, .Iterable, .IEditableCollection, .IReduceInit, .IKVReduce };
 const map_ifaces = [_]Id{ .IPersistentMap, .Associative, .IPersistentCollection, .Seqable, .Counted, .ILookup, .IFn, .IObj, .IMeta, .IHashEq, .Map, .Iterable, .IEditableCollection, .IKVReduce };
-const set_ifaces = [_]Id{ .IPersistentSet, .IPersistentCollection, .Seqable, .Counted, .IFn, .IObj, .IMeta, .IHashEq, .Collection, .Iterable, .IEditableCollection };
+const set_ifaces = [_]Id{ .IPersistentSet, .IPersistentCollection, .Seqable, .Counted, .IFn, .IObj, .IMeta, .IHashEq, .Set, .Collection, .Iterable, .IEditableCollection };
 const throw_ifaces = [_]Id{};
 
 const defs = [_]Def{
@@ -207,6 +210,8 @@ const defs = [_]Def{
     .{ .id = .IllegalAccessError, .name = "java.lang.IllegalAccessError", .super = .Error },
     .{ .id = .URISyntaxException, .name = "java.net.URISyntaxException", .super = .Exception },
     .{ .id = .MalformedURLException, .name = "java.net.MalformedURLException", .super = .IOException },
+    .{ .id = .EndOfFileException, .name = "org.jline.reader.EndOfFileException", .super = .RuntimeException },
+    .{ .id = .UserInterruptException, .name = "org.jline.reader.UserInterruptException", .super = .RuntimeException },
     .{ .id = .Number, .name = "java.lang.Number", .super = .Object },
     .{ .id = .Long, .name = "java.lang.Long", .super = .Number, .ifaces = &.{.Comparable} },
     .{ .id = .Integer, .name = "java.lang.Integer", .super = .Number, .ifaces = &.{.Comparable} },
@@ -311,6 +316,7 @@ const defs = [_]Def{
     .{ .id = .Collection, .name = "java.util.Collection", .super = null },
     .{ .id = .List, .name = "java.util.List", .super = null },
     .{ .id = .RandomAccess, .name = "java.util.RandomAccess", .super = null },
+    .{ .id = .Set, .name = "java.util.Set", .super = null, .ifaces = &.{.Collection} },
     .{ .id = .Iterable, .name = "java.lang.Iterable", .super = null },
     .{ .id = .Runnable, .name = "java.lang.Runnable", .super = null },
     .{ .id = .Callable, .name = "java.util.concurrent.Callable", .super = null },

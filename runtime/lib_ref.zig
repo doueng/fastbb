@@ -763,6 +763,8 @@ fn specialSymbolP(args: []Value) E!Value {
 fn slurpF(args: []Value) E!Value {
     try arity(args, 1, std.math.maxInt(usize), "slurp");
     if (@import("lib_io.zig").isReader(args[0])) return builtins.callNative("reader-rest*", &.{args[0]});
+    if ((try rt.objMethod(args[0], "readAllBytes")) != null)
+        return builtins.callNative("reader-rest*", &.{try @import("lib_io.zig").wrap(.InputStreamReader, args[0])});
     const path = try @import("interop.zig").pathArg(args[0]);
     const src = rt.readFile(path) orelse return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{path});
     return str.fromBytes(src);

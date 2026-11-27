@@ -52,6 +52,13 @@ pub fn source(id: classes.Id, body: Value) E!Value {
 
 /// A wrapper of class id around another reader.
 pub fn wrap(id: classes.Id, inner: Value) E!Value {
+    // An InputStream written in Clojure (clj/jdk.clj): read it all, as UTF-8.
+    if (!isReader(inner)) if (try rt.objMethod(inner, "readAllBytes")) |f| {
+        const bytes = try rt.callObjMethod(f, inner, &.{});
+        var b = str.Builder{};
+        for (bytes.as(value.Array).items()) |x| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(@import("num.zig").longOf(x)))))});
+        return source(id, try str.fromBytes(b.slice()));
+    };
     if (!isReader(inner)) return err.throwf(.IllegalArgumentException, "No matching ctor found for class {s}", .{classes.get(id).name.as(value.Str).bytes()});
     const r = try alloc(id, 1);
     r.fields()[0] = inner;

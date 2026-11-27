@@ -52,6 +52,8 @@
   [x & opts]
   (cond (reader? x) x
         (instance? java.io.File x) (java.io.BufferedReader. (java.io.FileReader. x))
+        (instance? java.io.InputStream x) (java.io.BufferedReader. (java.io.InputStreamReader. x))
+        (bytes? x) (java.io.BufferedReader. (java.io.StringReader. (String. ^bytes x)))
         (string? x) (if (re-find #"^(https?|jar):" x)
                       (throw (java.io.IOException. (str "fastbb cannot open URLs yet: " x)))
                       (java.io.BufferedReader. (java.io.FileReader. (if (str/starts-with? x "file:") (subs x 5) x))))

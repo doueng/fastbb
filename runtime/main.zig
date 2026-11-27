@@ -21,6 +21,7 @@ const Value = value.Value;
 
 const core_src = @embedFile("core.clj");
 const host_src = @embedFile("clj/host.clj");
+const jdk_src = @embedFile("clj/jdk.clj");
 
 pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.set", .src = @embedFile("clj/set.clj") },
@@ -82,6 +83,7 @@ fn boot() !void {
     _ = try rt.loadString(core_src, try str.fromBytes("clojure/core.clj"));
     rt.booting = false;
     _ = try rt.loadString(host_src, try str.fromBytes("fastbb/host.clj"));
+    _ = try rt.loadString(jdk_src, try str.fromBytes("fastbb/jdk.clj"));
     eval.popBindings();
     // bb preloads its libraries; fastbb creates their namespaces empty and
     // fills one on first use (rt.ensureLoaded). The user namespace starts

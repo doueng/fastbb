@@ -30,7 +30,8 @@
                                   (merge ~(method-fns* fields methods)
                                          ~(when (:new opts) {:fastbb/new (:new opts)})
                                          ~(when (:statics opts) {:fastbb/statics (:statics opts)})
-                                         ~(when (:pr opts) {:fastbb/pr (:pr opts)}))))))
+                                         ~(when (:pr opts) {:fastbb/pr (:pr opts)})
+                                         ~(when (:as opts) {:fastbb/as (:as opts)}))))))
 
 (defn new* [c & fields] (apply fastbb.impl/host-new* c fields))
 

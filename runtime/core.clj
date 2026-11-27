@@ -65,7 +65,7 @@
 (defn complement [f]
   (fn* ([] (not (f))) ([x] (not (f x))) ([x y] (not (f x y))) ([x y & zs] (not (apply f x y zs)))))
 (defn any? [x] true)
-(defn bytes? [x] false)
+(defn bytes? [x] (instance? (class (byte-array 0)) x))
 (defn nat-int? [x] (and (int? x) (not (neg? x))))
 (defn pos-int? [x] (and (int? x) (pos? x)))
 (defn neg-int? [x] (and (int? x) (neg? x)))
@@ -1427,7 +1427,10 @@
   ([f coll] (map f coll))
   ([f coll & colls] (apply map f coll colls)))
 (defn seque ([s] s) ([n-or-q s] s))
-(defn iterator-seq [it] (seq it))
+(defn iterator-seq [it]
+  (if (fastbb.impl/method* it :hasNext)
+    (seq ((fn step [] (lazy-seq (when (.hasNext it) (cons (.next it) (step)))))))
+    (seq it)))
 (defn enumeration-seq [e] (seq e))
 (defn supers [c] (when-let [s (seq (rest (fastbb.impl/class-supers* c)))] (set s)))
 
