@@ -116,6 +116,8 @@ pub fn strOf(b: *B, v: Value) E!void {
         if (try rt.objMethod(v, "toString")) |f| return strOf(b, try rt.callObjMethod(f, v, &.{}));
         if (!v.as(value.Record).class.record) return objectName(b, v);
     }
+    if (v.is(.bigint)) return b.print("{d}", .{v.as(value.BigInt).get()});
+    if (v.is(.atom) and v.obj().aux == 1) return b.print("java.lang.Object@{x}", .{identity(v)});
     if (v.is(.lazy_seq)) {
         // (str (map inc [1])) is "clojure.lang.LazySeq@hash".
         try b.append("clojure.lang.LazySeq@");
@@ -311,6 +313,11 @@ pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
             return b.append("\"]");
         },
         .atom => {
+            if (v.obj().aux == 1) {
+                // (Object.): a plain object, used as a lock.
+                try objectTag(b, "java.lang.Object", v);
+                return b.print("\"java.lang.Object@{x}\"]", .{identity(v)});
+            }
             try objectTag(b, "clojure.lang.Atom", v);
             try b.append("{:status :ready, :val ");
             try pr(b, v.as(value.Atom).val, ctx);

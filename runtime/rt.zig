@@ -333,7 +333,7 @@ pub fn classOf(v: Value) E!Value {
         .fn_, .native => if (try isMultiFn(v)) .MultiFn else .Fn,
         .var_ => .Var,
         .namespace => .Namespace,
-        .atom => .Atom,
+        .atom => if (v.obj().aux == 1) .Object else .Atom, // aux 1: (Object.), a lock
         .volatile_ => .Volatile,
         .delay => switch (v.as(value.Delay).kind) {
             0 => .Delay,

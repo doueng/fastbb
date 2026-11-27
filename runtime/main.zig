@@ -38,6 +38,8 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.template", .src = @embedFile("clj/template.clj") },
     .{ .name = "clojure.stacktrace", .src = @embedFile("clj/stacktrace.clj") },
     .{ .name = "clojure.test", .src = @embedFile("clj/test.clj") },
+    .{ .name = "cheshire.core", .src = @embedFile("clj/cheshire.clj") },
+    .{ .name = "cheshire.generate", .src = @embedFile("clj/cheshire_generate.clj") },
 };
 
 var exit_code: u8 = 0;

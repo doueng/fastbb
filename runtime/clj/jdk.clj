@@ -700,3 +700,48 @@
  {"UTF_8" (charsets "UTF-8")
   "ISO_8859_1" (charsets "ISO-8859-1")
   "US_ASCII" (charsets "US-ASCII")})
+
+;; ---------------------------------------------------------------- URL coding
+;; application/x-www-form-urlencoded, as java.net.URLEncoder and URLDecoder.
+
+(defn- url-encode
+  ([s] (url-encode s "UTF-8"))
+  ([s cs]
+   (let [sb (StringBuilder.)]
+     (doseq [b (.getBytes (str s) cs)]
+       (let [c (bit-and b 0xff)]
+         (cond (or (<= 97 c 122) (<= 65 c 90) (<= 48 c 57) (#{46 45 42 95} c)) (.append sb (char c))
+               (= c 32) (.append sb \+)
+               :else (.append sb (str "%" (clojure.string/upper-case (format "%02x" c)))))))
+     (str sb))))
+
+(defn- url-decode
+  ([s] (url-decode s "UTF-8"))
+  ([s cs]
+   (let [s (str s) n (count s) sb (StringBuilder.)]
+     (loop [i 0]
+       (if (>= i n)
+         (str sb)
+         (let [c (.charAt s i)]
+           (cond
+             (= c \+) (do (.append sb \space) (recur (inc i)))
+             (= c \%)
+             (let [[j bs] (loop [j i bs []]
+                            (if (and (< j n) (= \% (.charAt s j)))
+                              (do (when (> (+ j 3) n)
+                                    (throw (IllegalArgumentException. "URLDecoder: Incomplete trailing escape (%) pattern")))
+                                  (let [h (subs s (inc j) (+ j 3))
+                                        v (when (re-matches #"[0-9a-fA-F]{2}" h) (Integer/parseInt h 16))]
+                                    (when-not v
+                                      (let [bad (first (filter #(neg? (Character/digit % 16)) h))]
+                                        (throw (IllegalArgumentException. (str "URLDecoder: Illegal hex characters in escape (%) pattern - not a hexadecimal digit: \"" bad "\" = " (int bad))))))
+                                    (recur (+ j 3) (conj bs v))))
+                              [j bs]))]
+               (.append sb (String. (byte-array bs) cs))
+               (recur j))
+             :else (do (.append sb c) (recur (inc i))))))))))
+
+(def URLEncoder (fastbb.impl/host-class* "java.net.URLEncoder" nil [] [] {}))
+(def URLDecoder (fastbb.impl/host-class* "java.net.URLDecoder" nil [] [] {}))
+(fastbb.impl/host-statics!* URLEncoder {"encode" url-encode})
+(fastbb.impl/host-statics!* URLDecoder {"decode" url-decode})
