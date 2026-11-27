@@ -421,7 +421,13 @@ pub fn byName(name: []const u8) ?*value.Class {
 
 /// Is a a subclass of b, or b one of its interfaces, transitively?
 pub fn isa(a: *value.Class, b: *value.Class) bool {
+    return isaDepth(a, b, 0);
+}
+
+fn isaDepth(a: *value.Class, b: *value.Class, level: u32) bool {
     if (a == b) return true;
+    // Interfaces extend interfaces; a chain deeper than this is a cycle.
+    if (level > 16) return false;
     if (b == get(.Object)) return true;
     var c: ?*value.Class = a;
     var depth: u32 = 0;
@@ -434,7 +440,7 @@ pub fn isa(a: *value.Class, b: *value.Class) bool {
             const n = coll.vecCount(k.ifaces);
             while (i < n) : (i += 1) {
                 const f = coll.vecNth(k.ifaces, i);
-                if (f.as(value.Class) == b) return true;
+                if (f.as(value.Class) == b or isaDepth(f.as(value.Class), b, level + 1)) return true;
             }
         }
         c = if (k.super.is(.class)) k.super.as(value.Class) else null;

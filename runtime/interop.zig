@@ -218,6 +218,10 @@ fn noMethod(target: Value, method: []const u8) E {
     return err.throwf(.IllegalArgumentException, "No matching method {s} found taking {d} args for class {s}", .{ method, 0, b.slice() });
 }
 
+fn isSequential(v: Value) bool {
+    return v.is(.vector) or v.is(.list) or v.is(.cons) or v.is(.lazy_seq) or v.is(.chunked_cons) or v.is(.arr_seq) or v.is(.vec_seq) or v.is(.range);
+}
+
 /// (.method target args): dispatch on the target's type, then the name.
 pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
     if (target == .nil) return err.throwValue(try err.make(.NullPointerException, .nil, .nil, .nil));
@@ -270,6 +274,22 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
     if (is(method, "nth") and args.len >= 1) return builtins.callNative("nth", if (args.len == 1) &.{ target, args[0] } else &.{ target, args[0], args[1] });
     if ((is(method, "count") or is(method, "size") or is(method, "length")) and args.len == 0) return builtins.callNative("count", &.{target});
     if (is(method, "containsKey") and args.len == 1) return builtins.callNative("contains?", &.{ target, args[0] });
+    if (isSequential(target) and args.len == 1 and (is(method, "contains") or is(method, "indexOf") or is(method, "lastIndexOf"))) {
+        // java.util.List: by value, not by index as contains? is.
+        var s = try seq.seq(target);
+        var i: i64 = 0;
+        var found: i64 = -1;
+        while (s != .nil) : (i += 1) {
+            std.debug.assert(i < 1 << 40);
+            if (try eq.equiv(try seq.first(s), args[0])) {
+                found = i;
+                if (!is(method, "lastIndexOf")) break;
+            }
+            s = try seq.next(s);
+        }
+        if (is(method, "contains")) return Value.bool_(found >= 0);
+        return num.makeLong(found);
+    }
     if (is(method, "contains") and args.len == 1) return builtins.callNative("contains?", &.{ target, args[0] });
     if (is(method, "isEmpty") and args.len == 0) return builtins.callNative("empty?", &.{target});
     if (is(method, "seq") and args.len == 0) return seq.seq(target);

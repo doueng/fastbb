@@ -1357,6 +1357,28 @@ pub fn hostEntry(c: *value.Class, key: []const u8) E!?Value {
     return if (f == .unbound) null else f;
 }
 
+/// (host-statics!* class {name value}): add statics to a host class after
+/// it exists, for statics that are its own instances (enum constants).
+fn hostStaticsF(args: []Value) E!Value {
+    try arity(args, 2, 2, "host-statics!*");
+    if (!args[0].is(.class)) return err.throwf(.IllegalArgumentException, "host-statics!* needs a class", .{});
+    const c = args[0].as(value.Class);
+    const k = try ns.keyword(try str.fromBytes("fastbb"), try str.fromBytes("statics"));
+    const m = if (c.methods == .nil) coll.empty_map else c.methods;
+    const old = try coll.mapGet(m, k, .nil);
+    var merged = if (old == .nil) coll.empty_map else old;
+    var s = try seq.seq(args[1]);
+    var guard: u32 = 0;
+    while (s != .nil) : (guard += 1) {
+        std.debug.assert(guard < 1 << 20);
+        const e = try seq.first(s);
+        merged = try coll.mapAssoc(merged, try seq.first(e), try seq.first(try seq.rest(e)));
+        s = try seq.next(s);
+    }
+    c.methods = try coll.mapAssoc(m, k, merged);
+    return args[0];
+}
+
 /// (set-methods* class {kw fn}): the interface methods of a deftype or defrecord.
 fn setMethods(args: []Value) E!Value {
     try arity(args, 2, 2, "set-methods*");
@@ -1757,6 +1779,7 @@ pub const entries = [_]Entry{
     .{ .name = "host-new*", .f = hostNewF, .internal = true },
     .{ .name = "record-from-map*", .f = recordFromMap, .internal = true },
     .{ .name = "set-methods*", .f = setMethods, .internal = true },
+    .{ .name = "host-statics!*", .f = hostStaticsF, .internal = true },
     .{ .name = "make-reify-class*", .f = makeReifyClass, .internal = true },
     .{ .name = "reify*", .f = reifyInstance, .internal = true },
     .{ .name = "method*", .f = methodOf, .internal = true },

@@ -856,6 +856,9 @@ fn d1(args: []Value, name: []const u8) E!f64 {
 fn mathSqrt(args: []Value) E!Value {
     return num.makeDouble(@sqrt(try d1(args, "Math/sqrt")));
 }
+fn mathCbrt(args: []Value) E!Value {
+    return num.makeDouble(std.math.cbrt(try d1(args, "Math/cbrt")));
+}
 fn mathFloor(args: []Value) E!Value {
     return num.makeDouble(@floor(try d1(args, "Math/floor")));
 }
@@ -1113,6 +1116,7 @@ pub const entries = [_]Entry{
     .{ .name = "system-sleep", .f = sysSleep, .internal = true },
     .{ .name = "system-identityHashCode", .f = identityHash, .internal = true },
     .{ .name = "math-sqrt", .f = mathSqrt, .internal = true },
+    .{ .name = "math-cbrt", .f = mathCbrt, .internal = true },
     .{ .name = "math-floor", .f = mathFloor, .internal = true },
     .{ .name = "math-ceil", .f = mathCeil, .internal = true },
     .{ .name = "math-round", .f = mathRound, .internal = true },
