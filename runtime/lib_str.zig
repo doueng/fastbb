@@ -691,7 +691,7 @@ fn splitStr(args: []Value) E!Value {
 // ---------------------------------------------------------------- String methods
 
 /// A charset named by a string or a java.nio.charset.Charset (clj/jdk.clj).
-pub const Charset = enum { utf8, latin1, ascii };
+pub const Charset = enum { utf8, latin1, ascii, utf16, utf16be, utf16le };
 
 pub fn charsetOf(v: Value) E!Charset {
     const name = str.bytesOf(if (v.is(.string)) v else try builtins.callNative("str", &.{v}));
@@ -704,6 +704,9 @@ pub fn charsetOf(v: Value) E!Charset {
         for (utf8) |n| if (std.mem.eql(u8, u, n)) return .utf8;
         for (latin1) |n| if (std.mem.eql(u8, u, n)) return .latin1;
         for (ascii) |n| if (std.mem.eql(u8, u, n)) return .ascii;
+        if (std.mem.eql(u8, u, "UTF-16") or std.mem.eql(u8, u, "UTF16")) return .utf16;
+        if (std.mem.eql(u8, u, "UTF-16BE") or std.mem.eql(u8, u, "UNICODEBIGUNMARKED")) return .utf16be;
+        if (std.mem.eql(u8, u, "UTF-16LE") or std.mem.eql(u8, u, "UNICODELITTLEUNMARKED")) return .utf16le;
     }
     return err.throwf(.UnsupportedEncodingException, "{s}", .{name});
 }
@@ -712,6 +715,26 @@ pub fn charsetOf(v: Value) E!Charset {
 /// point becomes '?', as in Java.
 pub fn encode(s: []const u8, cs: Charset) E!Value {
     var b = B{};
+    if (cs == .utf16 or cs == .utf16be or cs == .utf16le) {
+        // Java's UTF-16 encoder writes a big-endian byte-order mark first.
+        if (cs == .utf16 and s.len > 0) try b.append(&.{ 0xFE, 0xFF });
+        const le = cs == .utf16le;
+        var i: usize = 0;
+        while (i < s.len) {
+            const n = std.unicode.utf8ByteSequenceLength(s[i]) catch 1;
+            const cp: u21 = if (i + n <= s.len) (wtf8Decode(s[i .. i + n]) orelse 0xFFFD) else 0xFFFD;
+            var units: [2]u16 = undefined;
+            var k: usize = 1;
+            if (cp >= 0x10000) {
+                units[0] = @intCast(0xD800 + ((cp - 0x10000) >> 10));
+                units[1] = @intCast(0xDC00 + ((cp - 0x10000) & 0x3FF));
+                k = 2;
+            } else units[0] = @intCast(cp);
+            for (units[0..k]) |u| try b.append(if (le) &.{ @truncate(u), @truncate(u >> 8) } else &.{ @truncate(u >> 8), @truncate(u) });
+            i += n;
+        }
+        return byteArray(b.slice());
+    }
     if (cs == .utf8) {
         try b.append(s);
     } else {
@@ -791,7 +814,43 @@ fn base64Decode(args: []Value) E!Value {
 }
 
 /// Bytes in charset cs as a string; a malformed byte becomes U+FFFD.
+/// A UTF-8 sequence's code point, or a WTF-8 surrogate's; null if malformed.
+fn wtf8Decode(s: []const u8) ?u21 {
+    if (std.unicode.utf8Decode(s)) |cp| return cp else |_| {}
+    if (s.len == 3 and s[0] == 0xED) return (@as(u21, s[0] & 0x0F) << 12) | (@as(u21, s[1] & 0x3F) << 6) | (s[2] & 0x3F);
+    return null;
+}
+
+fn decodeUtf16(bytes: []const u8, cs: Charset) E!Value {
+    var b = B{};
+    var le = cs == .utf16le;
+    var i: usize = 0;
+    // UTF-16 reads a byte-order mark, big-endian without one.
+    if (cs == .utf16 and bytes.len >= 2) {
+        if (bytes[0] == 0xFE and bytes[1] == 0xFF) i = 2 else if (bytes[0] == 0xFF and bytes[1] == 0xFE) {
+            le = true;
+            i = 2;
+        }
+    }
+    while (i + 1 < bytes.len) {
+        const u: u16 = if (le) @as(u16, bytes[i]) | (@as(u16, bytes[i + 1]) << 8) else (@as(u16, bytes[i]) << 8) | bytes[i + 1];
+        i += 2;
+        if (u >= 0xD800 and u <= 0xDBFF and i + 1 < bytes.len) {
+            const lo: u16 = if (le) @as(u16, bytes[i]) | (@as(u16, bytes[i + 1]) << 8) else (@as(u16, bytes[i]) << 8) | bytes[i + 1];
+            if (lo >= 0xDC00 and lo <= 0xDFFF) {
+                i += 2;
+                try b.char(0x10000 + ((@as(u21, u) - 0xD800) << 10) + (lo - 0xDC00));
+                continue;
+            }
+        }
+        try b.char(if (u >= 0xD800 and u <= 0xDFFF) 0xFFFD else u);
+    }
+    if (i < bytes.len) try b.char(0xFFFD);
+    return str.fromBytes(b.slice());
+}
+
 pub fn decode(bytes: []const u8, cs: Charset) E!Value {
+    if (cs == .utf16 or cs == .utf16be or cs == .utf16le) return decodeUtf16(bytes, cs);
     var b = B{};
     var i: usize = 0;
     while (i < bytes.len) {
@@ -817,6 +876,7 @@ pub fn decode(bytes: []const u8, cs: Charset) E!Value {
                 try b.char(0xFFFD);
                 i += 1;
             },
+            .utf16, .utf16be, .utf16le => unreachable,
         }
     }
     return str.fromBytes(b.slice());

@@ -46,6 +46,22 @@
 
 (defn- reader? [x] (instance? java.io.Reader x))
 (defn- writer? [x] (instance? StringBuilder x))
+(defn- url-string? [x] (and (string? x) (re-find #"^(https?|jar|file):" x)))
+
+(defn- http-stream
+  "The body of a GET of an http(s) URL as an input stream, as a
+  URLConnection gives it; an error status is an IOException."
+  [u]
+  (let [client (java.net.http.HttpClient/newBuilder)
+        _ (.followRedirects client (java.net.http.HttpClient$Redirect/valueOf "NORMAL"))
+        res (.send (.build client) (.build (.header (java.net.http.HttpRequest/newBuilder (java.net.URI. (str u))) "User-Agent" "Java/25.0.4"))
+                   (java.net.http.HttpResponse$BodyHandlers/ofInputStream))
+        status (.statusCode res)]
+    (cond (= 404 status) (throw (java.io.FileNotFoundException. (str u)))
+          (>= status 400) (throw (java.io.IOException. (str "Server returned HTTP response code: " status " for URL: " u)))
+          :else (.body res))))
+
+(declare input-stream)
 
 (defn reader
   "Attempts to coerce its argument into an open java.io.Reader."
@@ -54,9 +70,10 @@
         (instance? java.io.File x) (java.io.BufferedReader. (java.io.FileReader. x))
         (instance? java.io.InputStream x) (java.io.BufferedReader. (java.io.InputStreamReader. x))
         (bytes? x) (java.io.BufferedReader. (java.io.StringReader. (String. ^bytes x)))
-        (string? x) (if (re-find #"^(https?|jar):" x)
-                      (throw (java.io.IOException. (str "fastbb cannot open URLs yet: " x)))
-                      (java.io.BufferedReader. (java.io.FileReader. (if (str/starts-with? x "file:") (subs x 5) x))))
+        (fastbb.impl/method* x :getInputStream) (reader (.getInputStream x))
+        (string? x) (cond (re-find #"^https?:" x) (java.io.BufferedReader. (java.io.InputStreamReader. (http-stream x)))
+                          (re-find #"^jar:" x) (throw (java.io.IOException. (str "fastbb cannot open jar URLs: " x)))
+                          :else (java.io.BufferedReader. (java.io.FileReader. (if (str/starts-with? x "file:") (subs x 5) x))))
         (instance? java.net.URL x) (reader (str x))
         (instance? java.net.URI x) (reader (str x))
         :else (throw (IllegalArgumentException. (str "Cannot open <" (pr-str x) "> as a Reader.")))))
@@ -70,21 +87,60 @@
           (string? x) (fastbb.impl/file-writer* x append)
           :else (throw (IllegalArgumentException. (str "Cannot open <" (pr-str x) "> as a Writer."))))))
 
-(defn input-stream [x & opts] (apply reader x opts))
-(defn output-stream [x & opts] (apply writer x opts))
+(defn input-stream
+  "Attempts to coerce its argument into an open java.io.InputStream."
+  [x & opts]
+  (cond (instance? java.io.InputStream x) x
+        (bytes? x) (java.io.ByteArrayInputStream. x)
+        (instance? java.io.File x) (java.io.BufferedInputStream. (java.io.FileInputStream. x))
+        (url-string? x) (if (re-find #"^https?:" x) (http-stream x) (input-stream (java.io.File. (subs x 5))))
+        (string? x) (java.io.BufferedInputStream. (java.io.FileInputStream. x))
+        (instance? java.net.URL x) (input-stream (str x))
+        (instance? java.net.URI x) (input-stream (str x))
+        (fastbb.impl/method* x :getInputStream) (.getInputStream x)
+        :else (throw (IllegalArgumentException. (str "Cannot open <" (pr-str x) "> as an InputStream.")))))
+
+(defn output-stream
+  "Attempts to coerce its argument into an open java.io.OutputStream."
+  [x & opts]
+  (let [{:keys [append]} (apply hash-map opts)]
+    (cond (instance? java.io.OutputStream x) x
+          (instance? java.io.File x) (java.io.BufferedOutputStream. (java.io.FileOutputStream. x (boolean append)))
+          (string? x) (java.io.BufferedOutputStream. (java.io.FileOutputStream. (if (str/starts-with? x "file:") (subs x 5) x) (boolean append)))
+          (instance? java.net.URL x) (output-stream (.getPath x) :append append)
+          (fastbb.impl/method* x :getOutputStream) (.getOutputStream x)
+          :else (throw (IllegalArgumentException. (str "Cannot open <" (pr-str x) "> as an OutputStream."))))))
+
+(declare copy-text)
 
 (defn copy
-  "Copies input to output: input a String, File, Reader or byte array;
-  output a File or Writer."
+  "Copies input to output: input a String, File, Reader, InputStream or
+  byte array; output a File, Writer or OutputStream. Bytes go to an
+  OutputStream as they are, text as UTF-8."
   [input output & opts]
-  (let [text (cond (string? input) input
-                   (reader? input) (fastbb.impl/reader-rest* input)
-                   (bytes? input) (String. input)
-                   :else (slurp input))]
-    (if (writer? output)
-      (.write output text)
-      (with-open [w (writer output)] (.write w text)))
-    nil))
+  (if (instance? java.io.OutputStream output)
+    (let [bs (cond (bytes? input) input
+                   (instance? java.io.InputStream input) (.readAllBytes input)
+                   (instance? java.io.File input) (.readAllBytes (java.io.FileInputStream. input))
+                   (string? input) (.getBytes input "UTF-8")
+                   (reader? input) (.getBytes (fastbb.impl/reader-rest* input) "UTF-8")
+                   :else (.getBytes (slurp input) "UTF-8"))]
+      (.write output bs)
+      (.flush output)
+      nil)
+    (copy-text input output)))
+
+(defn- copy-text [input output]
+  (if (and (instance? java.io.File output) (or (bytes? input) (instance? java.io.InputStream input) (instance? java.io.File input)))
+    (with-open [o (java.io.FileOutputStream. output)] (copy input o))
+    (let [text (cond (string? input) input
+                     (reader? input) (fastbb.impl/reader-rest* input)
+                     (bytes? input) (String. input)
+                     :else (slurp input))]
+      (if (writer? output)
+        (.write output text)
+        (with-open [w (writer output)] (.write w text)))
+      nil)))
 
 (defn make-parents
   "Given the same arg(s) as for file, creates all parent directories of

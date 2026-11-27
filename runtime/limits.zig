@@ -66,10 +66,16 @@ pub const host_args_max: u32 = 16;
 
 /// Java classes written in Clojure (clj/host.clj, classes.hosts). The
 /// shim has about a hundred; scripts cannot add more.
-pub const host_classes_max: u32 = 256;
+pub const host_classes_max: u32 = 1024;
 
 /// Elements of one Java array.
 pub const array_len_max: usize = 1 << 28;
 
 /// Dimensions of make-array, and indexes of one aget or aset.
 pub const array_dims_max: usize = 8;
+
+/// Request and response headers of one HTTP exchange (lib_net.zig).
+pub const http_headers_max: u32 = 256;
+
+/// Bytes of one HTTP response body, read whole (lib_net.zig).
+pub const http_body_max: usize = 256 << 20;

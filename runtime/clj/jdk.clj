@@ -316,6 +316,105 @@
   (if-let [b @src] @b [])
   (connect [_ out] (vreset! src (fastbb.impl/field* out 0)) nil))
 
+;; Files: an input stream holds the file's bytes from when it opened; an
+;; output stream writes through, as Java's unbuffered one does.
+(defn- path-of-file [f] (if (string? f) f (.getPath f)))
+
+(definput FileInputStream "java.io.FileInputStream" [bs pos path]
+  {:super InputStream
+   :ifaces [java.io.Closeable]
+   :new (fn [f]
+          (let [p (path-of-file f)
+                b (when-not (.isDirectory (java.io.File. p)) (fastbb.impl/file-read-bytes* (fastbb.host/absolute* p)))]
+            (when-not b
+              (throw (java.io.FileNotFoundException. (str p (if (.isDirectory (java.io.File. p)) " (Is a directory)" " (No such file or directory)")))))
+            (new* FileInputStream (vec b) (volatile! 0) p)))}
+  bs)
+
+(declare new-file-output)
+
+(defhost FileOutputStream "java.io.FileOutputStream" [path]
+  {:super OutputStream
+   :ifaces [java.io.Closeable]
+   :new (fn ([f] (new-file-output f false))
+          ([f append] (new-file-output f append)))}
+  (write [this b] (if (integer? b) (.write this (byte-array [(signed-byte b)]) 0 1) (.write this b 0 (alength b))) nil)
+  (write [_ b off len] (fastbb.impl/file-write-bytes* path (if (and (zero? off) (= len (alength b))) b (byte-array (take len (drop off (seq b))))) true) nil)
+  (flush [_] nil)
+  (close [_] nil))
+
+(defn- new-file-output [f append]
+  (let [p (fastbb.host/absolute* (path-of-file f))]
+    (fastbb.impl/file-write-bytes* p (byte-array 0) (boolean append))
+    (new* FileOutputStream p)))
+
+;; Buffered and filter streams pass through to the stream they wrap.
+(defmacro ^:private defwrap-in [vname cname]
+  `(defhost ~vname ~cname [~'in]
+     {:super InputStream
+      :ifaces [java.io.Closeable]
+      :new (fn ([in#] (new* ~vname in#)) ([in# _size#] (new* ~vname in#)))}
+     (~'read [~'_] (.read ~'in))
+     (~'read [~'_ ~'arr] (.read ~'in ~'arr))
+     (~'read [~'_ ~'arr ~'off ~'len] (.read ~'in ~'arr ~'off ~'len))
+     (~'readAllBytes [~'_] (.readAllBytes ~'in))
+     (~'readNBytes [~'_ ~'n] (.readNBytes ~'in ~'n))
+     (~'available [~'_] (.available ~'in))
+     (~'skip [~'_ ~'n] (.skip ~'in ~'n))
+     (~'transferTo [~'_ ~'out] (.transferTo ~'in ~'out))
+     (~'markSupported [~'_] (boolean (try (.markSupported ~'in) (catch Exception _# false))))
+     (~'mark [~'_ ~'n] (.mark ~'in ~'n))
+     (~'reset [~'_] (.reset ~'in))
+     (~'close [~'_] (.close ~'in))))
+
+(defwrap-in BufferedInputStream "java.io.BufferedInputStream")
+(defwrap-in DataInputStream "java.io.DataInputStream")
+
+(defmacro ^:private defwrap-out [vname cname]
+  `(defhost ~vname ~cname [~'out]
+     {:super OutputStream
+      :ifaces [java.io.Closeable]
+      :new (fn ([out#] (new* ~vname out#)) ([out# _size#] (new* ~vname out#)))}
+     (~'write [~'_ ~'b] (.write ~'out ~'b) nil)
+     (~'write [~'_ ~'b ~'off ~'len] (.write ~'out ~'b ~'off ~'len) nil)
+     (~'flush [~'_] (.flush ~'out) nil)
+     (~'close [~'_] (.close ~'out) nil)))
+
+(defwrap-out BufferedOutputStream "java.io.BufferedOutputStream")
+(defwrap-out DataOutputStream "java.io.DataOutputStream")
+
+;; java.util.zip: the whole compressed stream is read when the stream
+;; opens and inflated at once; output collects and is framed on finish.
+(definput GZIPInputStream "java.util.zip.GZIPInputStream" [bs pos]
+  {:super InputStream
+   :ifaces [java.io.Closeable]
+   :new (fn ([in] (new* GZIPInputStream (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :gzip)) (volatile! 0)))
+          ([in _size] (new* GZIPInputStream (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :gzip)) (volatile! 0))))}
+  bs)
+
+(definput InflaterInputStream "java.util.zip.InflaterInputStream" [bs pos]
+  {:super InputStream
+   :ifaces [java.io.Closeable]
+   :new (fn ([in] (new* InflaterInputStream (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :zlib)) (volatile! 0)))
+          ([in _inflater] (new* InflaterInputStream (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :zlib)) (volatile! 0))))}
+  bs)
+
+(defmacro ^:private defzip-out [vname cname container]
+  `(defhost ~vname ~cname [~'out ~'buf ~'done]
+     {:super OutputStream
+      :ifaces [java.io.Closeable]
+      :new (fn ([out#] (new* ~vname out# (volatile! []) (volatile! false)))
+             ([out# _x#] (new* ~vname out# (volatile! []) (volatile! false)))
+             ([out# _x# _y#] (new* ~vname out# (volatile! []) (volatile! false))))}
+     (~'write [~'_ ~'b] (if (integer? ~'b) (vswap! ~'buf conj (signed-byte ~'b)) (write-bytes ~'buf ~'b 0 (alength ~'b))) nil)
+     (~'write [~'_ ~'b ~'off ~'len] (write-bytes ~'buf ~'b ~'off ~'len) nil)
+     (~'flush [~'_] nil)
+     (~'finish [~'_] (when-not @~'done (vreset! ~'done true) (.write ~'out (fastbb.impl/zip-deflate* (byte-array @~'buf) ~container))) nil)
+     (~'close [~'this] (.finish ~'this) (.close ~'out) nil)))
+
+(defzip-out GZIPOutputStream "java.util.zip.GZIPOutputStream" :gzip)
+(defzip-out DeflaterOutputStream "java.util.zip.DeflaterOutputStream" :zlib)
+
 ;; Pushback over any InputStream: unread bytes come back first.
 (defhost PushbackInputStream "java.io.PushbackInputStream" [in back size]
   {:super InputStream
@@ -740,7 +839,8 @@
   {"UTF-8" "UTF-8" "UTF8" "UTF-8"
    "ISO-8859-1" "ISO-8859-1" "ISO8859_1" "ISO-8859-1" "ISO8859-1" "ISO-8859-1" "ISO_8859_1" "ISO-8859-1"
    "LATIN1" "ISO-8859-1" "L1" "ISO-8859-1" "ISO-LATIN-1" "ISO-8859-1"
-   "US-ASCII" "US-ASCII" "ASCII" "US-ASCII" "US_ASCII" "US-ASCII"})
+   "US-ASCII" "US-ASCII" "ASCII" "US-ASCII" "US_ASCII" "US-ASCII"
+   "UTF-16" "UTF-16" "UTF16" "UTF-16" "UTF-16BE" "UTF-16BE" "UTF-16LE" "UTF-16LE"})
 
 (defhost Charset "java.nio.charset.Charset" [nm]
   {:ifaces [Comparable]}
@@ -1119,8 +1219,8 @@
   (checkError [_] false)
   (close [_] nil))
 
-(defhost StdinStream "java.io.BufferedInputStream" []
-  {}
+(defhost StdinStream "java.io.FileInputStream$Stdin" []
+  {:super InputStream}
   (available [_] 0)
   (read [_] (.read (.getRawRoot #'*in*)))
   (readAllBytes [_] (.getBytes (slurp (.getRawRoot #'*in*))))
@@ -1128,7 +1228,8 @@
 
 (intern 'fastbb.impl 'system-out (new* PrintStream #(.getRawRoot #'*out*)))
 (intern 'fastbb.impl 'system-err (new* PrintStream #(.getRawRoot #'*err*)))
-(intern 'fastbb.impl 'system-in (new* StdinStream))
+;; Java's System/in is a BufferedInputStream over fd 0.
+(intern 'fastbb.impl 'system-in (new* BufferedInputStream (new* StdinStream)))
 
 ;; ---------------------------------------------------------------- security
 ;; MessageDigest, Mac, SecretKeyFactory (PBKDF2) on lib_crypto.zig. A

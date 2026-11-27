@@ -1,0 +1,548 @@
+;; java.net and java.net.http over lib_net.zig: addresses, proxies, cookies
+;; and authenticators as Java has them, and HttpClient on one blocking
+;; exchange per send (http-send*). Redirects, authentication retries and
+;; cookies are done here as the JDK's filters do them; sendAsync runs the
+;; send and returns a completed CompletableFuture.
+(ns fastbb.net
+  (:require [fastbb.host :refer [defhost defenum new*]]))
+
+(defn- call-fn [f & args]
+  (if (fn? f) (apply f args) (let [m (some #(fastbb.impl/method* f %) [:apply :accept :get :test])] (apply m f args))))
+
+;; ---------------------------------------------------------------- addresses
+
+(defn- ipv4-bytes [s]
+  (when-let [[_ & parts] (re-matches #"(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})" s)]
+    (let [ns (map parse-long parts)]
+      (when (every? #(<= 0 % 255) ns) (vec ns)))))
+
+(defn- ipv6-bytes [s]
+  (let [s (if (and (clojure.string/starts-with? s "[") (clojure.string/ends-with? s "]")) (subs s 1 (dec (count s))) s)]
+    (when (and (clojure.string/includes? s ":") (re-matches #"[0-9a-fA-F:.]+" s))
+      (let [[head tail] (clojure.string/split s #"::" 2)
+            groups (fn [x] (if (clojure.string/blank? x) [] (clojure.string/split x #":")))
+            hs (groups head)
+            ts (groups tail)
+            v4 (some-> (last (if (clojure.string/includes? s "::") ts hs)) ipv4-bytes)
+            to-words (fn [gs] (mapcat (fn [g] (if-let [b (ipv4-bytes g)] [(+ (* 256 (b 0)) (b 1)) (+ (* 256 (b 2)) (b 3))] [(Long/parseLong g 16)])) gs))
+            hw (to-words hs)
+            tw (to-words ts)
+            words (if (clojure.string/includes? s "::")
+                    (concat hw (repeat (- 8 (count hw) (count tw)) 0) tw)
+                    hw)]
+        (when (and (= 8 (count words)) (every? #(<= 0 % 0xffff) words) (or v4 true))
+          (vec (mapcat (fn [w] [(quot w 256) (mod w 256)]) words)))))))
+
+(defn- ipv6-str [bs]
+  (clojure.string/join ":" (map (fn [[a b]] (format "%x" (+ (* 256 a) b))) (partition 2 bs))))
+
+(def InetAddress (fastbb.host/interface* "java.net.InetAddress"))
+
+(declare inet*)
+
+(defn- addr-str [bs] (if (= 4 (count bs)) (clojure.string/join "." bs) (ipv6-str bs)))
+
+(defmacro ^:private def-inet [vname cname]
+  `(defhost ~vname ~cname [~'host ~'bs]
+     {:ifaces [InetAddress]}
+     (~'getHostAddress [~'_] (addr-str ~'bs))
+     (~'getHostName [~'_] (or ~'host (addr-str ~'bs)))
+     (~'getCanonicalHostName [~'_] (or ~'host (addr-str ~'bs)))
+     (~'getAddress [~'_] (byte-array (map unchecked-byte ~'bs)))
+     (~'isLoopbackAddress [~'_] (if (= 4 (count ~'bs)) (= 127 (first ~'bs)) (= ~'bs (conj (vec (repeat 15 0)) 1))))
+     (~'isAnyLocalAddress [~'_] (every? zero? ~'bs))
+     (~'isLinkLocalAddress [~'_] (if (= 4 (count ~'bs)) (= [169 254] (subvec ~'bs 0 2)) (and (= 0xfe (~'bs 0)) (= 0x80 (bit-and (~'bs 1) 0xc0)))))
+     (~'isSiteLocalAddress [~'_] (and (= 4 (count ~'bs)) (let [[a# b#] ~'bs] (or (= a# 10) (and (= a# 172) (<= 16 b# 31)) (and (= a# 192) (= b# 168))))))
+     (~'isMulticastAddress [~'_] (if (= 4 (count ~'bs)) (<= 224 (first ~'bs) 239) (= 0xff (first ~'bs))))
+     (~'isReachable [~'_ ~'_t] true)
+     (~'equals [~'_ ~'o] (and (instance? InetAddress ~'o) (= ~'bs (mapv #(bit-and % 0xff) (.getAddress ~'o)))))
+     (~'hashCode [~'_] (hash ~'bs))
+     (~'toString [~'_] (str ~'host "/" (addr-str ~'bs)))))
+
+(def-inet Inet4Address "java.net.Inet4Address")
+(def-inet Inet6Address "java.net.Inet6Address")
+
+(defn inet* [host bs] (if (= 4 (count bs)) (new* Inet4Address host bs) (new* Inet6Address host bs)))
+
+(defn- literal-bytes [s] (or (ipv4-bytes s) (ipv6-bytes s)))
+
+(defn- all-by-name [host]
+  (cond (or (nil? host) (= "" host)) [(inet* "localhost" [127 0 0 1])]
+        (literal-bytes host) [(inet* nil (literal-bytes host))]
+        :else (let [addrs (fastbb.impl/net-resolve* host)]
+                (when (empty? addrs) (throw (java.net.UnknownHostException. (str host ": Name or service not known"))))
+                (mapv #(inet* host (literal-bytes %)) addrs))))
+
+(fastbb.impl/host-statics!*
+ InetAddress
+ {"getByName" (fn [h] (first (all-by-name h)))
+  "getAllByName" (fn [h] (into-array InetAddress (all-by-name h)))
+  "getLocalHost" (fn [] (let [h (fastbb.impl/net-hostname*)]
+                          (inet* h (or (some-> (try (first (fastbb.impl/net-resolve* h)) (catch Exception _ nil)) literal-bytes) [127 0 1 1]))))
+  "getLoopbackAddress" (fn [] (inet* "localhost" [127 0 0 1]))
+  "getByAddress" (fn ([bs] (inet* nil (mapv #(bit-and % 0xff) bs)))
+                     ([h bs] (inet* h (mapv #(bit-and % 0xff) bs))))})
+
+(def SocketAddress (fastbb.host/interface* "java.net.SocketAddress"))
+
+(defhost InetSocketAddress "java.net.InetSocketAddress" [host addr port]
+  {:ifaces [SocketAddress]
+   :new (fn ([port] (new* InetSocketAddress "0.0.0.0" (inet* nil [0 0 0 0]) port))
+          ([h port]
+           (when-not (<= 0 port 65535) (throw (IllegalArgumentException. (str "port out of range:" port))))
+           (if (instance? InetAddress h)
+             (new* InetSocketAddress (.getHostName h) h port)
+             (new* InetSocketAddress h (try (first (all-by-name h)) (catch Exception _ nil)) port))))
+   :statics {"createUnresolved" (fn [h port] (new* InetSocketAddress h nil port))}}
+  (getPort [_] port)
+  (getHostName [_] (or host (some-> addr .getHostName)))
+  (getHostString [_] (or host (some-> addr .getHostAddress)))
+  (getAddress [_] addr)
+  (isUnresolved [_] (nil? addr))
+  (equals [_ o] (and (instance? InetSocketAddress o) (= port (.getPort o)) (= (some-> addr .getHostAddress) (some-> (.getAddress o) .getHostAddress))
+                     (or addr (= host (.getHostName o)))))
+  (hashCode [_] (hash [host port]))
+  (toString [_] (if addr (str (when host (if (literal-bytes host) "" host)) "/" (.getHostAddress addr) ":" port) (str host "/<unresolved>:" port))))
+
+;; ---------------------------------------------------------------- proxies
+
+(defenum ProxyType "java.net.Proxy$Type" ["DIRECT" "HTTP" "SOCKS"])
+
+(defhost Proxy "java.net.Proxy" [t addr]
+  {:new (fn [t addr] (new* Proxy t addr))}
+  (type [_] t)
+  (address [_] addr)
+  (equals [_ o] (and (instance? Proxy o) (= t (.type o)) (= addr (.address o))))
+  (hashCode [_] (hash [(str t) addr]))
+  (toString [_] (if (= "DIRECT" (str t)) "DIRECT" (str t " @ " addr))))
+
+(def ^:private no-proxy (new* Proxy (java.net.Proxy$Type/valueOf "DIRECT") nil))
+
+(fastbb.impl/host-statics!* Proxy {"NO_PROXY" no-proxy})
+
+(defhost ProxySelector "java.net.ProxySelector" []
+  {}
+  (select [_ _uri] (java.util.ArrayList. [no-proxy]))
+  (connectFailed [_ _ _ _] nil))
+
+(def ^:private default-selector (new* ProxySelector))
+
+(fastbb.impl/host-statics!*
+ ProxySelector
+ {"getDefault" (fn [] default-selector)
+  "setDefault" (fn [_] nil)
+  "of" (fn [addr] (proxy [ProxySelector] [] (select [_] (java.util.ArrayList. [(new* Proxy (java.net.Proxy$Type/valueOf "HTTP") addr)]))))})
+
+;; ---------------------------------------------------------------- authentication
+
+(defhost PasswordAuthentication "java.net.PasswordAuthentication" [user pw]
+  {:new (fn [u pw] (new* PasswordAuthentication u (char-array pw)))}
+  (getUserName [_] user)
+  (getPassword [_] pw))
+
+(defhost Authenticator "java.net.Authenticator" []
+  {}
+  (getPasswordAuthentication [_] nil)
+  (requestPasswordAuthenticationInstance [this & _] (.getPasswordAuthentication this)))
+
+(fastbb.impl/host-statics!* Authenticator {"setDefault" (fn [_] nil)})
+
+;; ---------------------------------------------------------------- cookies
+
+(declare parse-set-cookie domain-matches?)
+
+(defhost HttpCookie "java.net.HttpCookie" [st]
+  {:new (fn [n v] (new* HttpCookie (volatile! {:name n :value v :max-age -1 :path nil :domain nil :version 1})))
+   :statics {"parse" (fn [header] (java.util.ArrayList. [(parse-set-cookie header nil)]))
+             "domainMatches" (fn [d h] (domain-matches? d h))}}
+  (getName [_] (:name @st))
+  (getValue [_] (:value @st))
+  (setValue [_ v] (vswap! st assoc :value v) nil)
+  (getDomain [_] (:domain @st))
+  (setDomain [_ d] (vswap! st assoc :domain (some-> d clojure.string/lower-case)) nil)
+  (getPath [_] (:path @st))
+  (setPath [_ p] (vswap! st assoc :path p) nil)
+  (getMaxAge [_] (:max-age @st))
+  (setMaxAge [_ n] (vswap! st assoc :max-age n) nil)
+  (getSecure [_] (boolean (:secure @st)))
+  (setSecure [_ b] (vswap! st assoc :secure b) nil)
+  (isHttpOnly [_] (boolean (:http-only @st)))
+  (setHttpOnly [_ b] (vswap! st assoc :http-only b) nil)
+  (getVersion [_] (:version @st))
+  (setVersion [_ v] (vswap! st assoc :version v) nil)
+  (hasExpired [_] (let [{:keys [max-age created]} @st]
+                    (and (some? max-age) (>= max-age 0) (or (zero? max-age) (> (System/currentTimeMillis) (+ (or created 0) (* 1000 max-age)))))))
+  (equals [_ o] (and (instance? HttpCookie o) (= (clojure.string/lower-case (:name @st)) (clojure.string/lower-case (.getName o)))
+                     (= (:domain @st) (.getDomain o)) (= (:path @st) (.getPath o))))
+  (hashCode [_] (hash [(clojure.string/lower-case (:name @st)) (:domain @st) (:path @st)]))
+  (toString [_] (str (:name @st) "=" (if (= 0 (:version @st)) (:value @st) (str "\"" (:value @st) "\"")))))
+
+(defn- domain-matches? [domain host]
+  (when (and domain host)
+    (let [d (clojure.string/lower-case (clojure.string/replace domain #"^\." ""))
+          h (clojure.string/lower-case host)]
+      (or (= d h) (clojure.string/ends-with? h (str "." d))))))
+
+(defn- parse-set-cookie [header host]
+  (let [[nv & attrs] (map clojure.string/trim (clojure.string/split (str header) #";"))
+        [n v] (clojure.string/split nv #"=" 2)
+        c (HttpCookie. (clojure.string/trim n) (clojure.string/trim (or v "")))]
+    (vswap! (fastbb.impl/field* c 0) assoc :created (System/currentTimeMillis) :version 0)
+    (doseq [a attrs]
+      (let [[k v] (clojure.string/split a #"=" 2)
+            k (clojure.string/lower-case (clojure.string/trim k))]
+        (case k
+          "domain" (.setDomain c v)
+          "path" (.setPath c v)
+          "max-age" (.setMaxAge c (or (parse-long (str v)) -1))
+          "secure" (.setSecure c true)
+          "httponly" (.setHttpOnly c true)
+          nil)))
+    c))
+
+(def CookieStore (fastbb.host/interface* "java.net.CookieStore"))
+
+(defhost InMemoryCookieStore "java.net.InMemoryCookieStore" [cookies]
+  {:ifaces [CookieStore]}
+  (add [_ uri c]
+    (vswap! cookies (fn [cs] (conj (vec (remove #(= % c) cs)) c)))
+    nil)
+  (get [_ uri] (java.util.ArrayList. (vec (filter #(and (not (.hasExpired %)) (domain-matches? (.getDomain %) (.getHost uri))) @cookies))))
+  (getCookies [_] (java.util.ArrayList. (vec (remove #(.hasExpired %) @cookies))))
+  (getURIs [_] (java.util.ArrayList.))
+  (remove [_ _uri c] (let [n (count @cookies)] (vswap! cookies (fn [cs] (vec (remove #(= % c) cs)))) (not= n (count @cookies))))
+  (removeAll [_] (let [had (seq @cookies)] (vreset! cookies []) (boolean had))))
+
+(defenum CookiePolicyKind "java.net.CookiePolicy$Kind" ["ACCEPT_ALL" "ACCEPT_NONE" "ACCEPT_ORIGINAL_SERVER"])
+
+(def CookiePolicy (fastbb.host/interface* "java.net.CookiePolicy"))
+
+(fastbb.impl/host-statics!*
+ CookiePolicy
+ {"ACCEPT_ALL" (java.net.CookiePolicy$Kind/valueOf "ACCEPT_ALL")
+  "ACCEPT_NONE" (java.net.CookiePolicy$Kind/valueOf "ACCEPT_NONE")
+  "ACCEPT_ORIGINAL_SERVER" (java.net.CookiePolicy$Kind/valueOf "ACCEPT_ORIGINAL_SERVER")})
+
+(defhost CookieHandler "java.net.CookieHandler" []
+  {:statics {"getDefault" (fn [] nil) "setDefault" (fn [_] nil)}}
+  (get [_ _uri _headers] {})
+  (put [_ _uri _headers] nil))
+
+(defhost CookieManager "java.net.CookieManager" [store policy]
+  {:super CookieHandler
+   :new (fn ([] (new* CookieManager (new* InMemoryCookieStore (volatile! [])) (volatile! "ACCEPT_ORIGINAL_SERVER")))
+          ([store policy] (new* CookieManager (or store (new* InMemoryCookieStore (volatile! []))) (volatile! (str (or policy "ACCEPT_ORIGINAL_SERVER"))))))}
+  (getCookieStore [_] store)
+  (setCookiePolicy [_ p] (vreset! policy (str p)) nil)
+  (get [_ uri _headers]
+    (let [cs (filter #(clojure.string/starts-with? (or (.getPath uri) "/") (or (.getPath %) "/")) (.get store uri))]
+      (if (seq cs)
+        {"Cookie" [(clojure.string/join "; " (map #(str (.getName %) "=" (.getValue %)) cs))]}
+        {})))
+  (put [_ uri headers]
+    (when-not (= "ACCEPT_NONE" @policy)
+      (doseq [[k vs] headers
+              :when (#{"set-cookie" "set-cookie2"} (clojure.string/lower-case (str k)))
+              v vs]
+        (let [c (parse-set-cookie v (.getHost uri))]
+          (when (nil? (.getDomain c)) (.setDomain c (.getHost uri)))
+          (when (nil? (.getPath c)) (.setPath c (let [p (or (.getPath uri) "")] (if-let [i (clojure.string/last-index-of p "/")] (subs p 0 (max 1 i)) "/"))))
+          (when (or (= "ACCEPT_ALL" @policy) (domain-matches? (.getDomain c) (.getHost uri)))
+            (.add store uri c)))))
+    nil))
+
+;; ---------------------------------------------------------------- java.net.http: headers
+
+(def ^:private ci-order (fn [a b] (compare (clojure.string/lower-case a) (clojure.string/lower-case b))))
+
+(defn- headers-map
+  "Pairs of name and value as Java's HttpHeaders map: case-insensitive
+  sorted names to lists of values, in order."
+  [pairs]
+  (reduce (fn [m [k v]] (let [k (or (some #(when (= 0 (ci-order % k)) %) (keys m)) k)]
+                          (assoc m k (conj (get m k []) v))))
+          (sorted-map-by ci-order) pairs))
+
+(defhost HttpHeaders "java.net.http.HttpHeaders" [m]
+  {:statics {"of" (fn [m _filter] (new* HttpHeaders (headers-map (for [[k vs] m v vs] [k v]))))}}
+  (map [_] m)
+  (firstValue [_ n] (java.util.Optional/ofNullable (first (get m n))))
+  (firstValueAsLong [_ n] (java.util.Optional/ofNullable (some-> (first (get m n)) parse-long)))
+  (allValues [_ n] (java.util.ArrayList. (vec (get m n []))))
+  (equals [_ o] (and (instance? HttpHeaders o) (= m (.map o))))
+  (hashCode [_] (hash m))
+  (toString [_] (str "java.net.http.HttpHeaders@" (format "%x" (hash m)) " { " m " }")))
+
+;; ---------------------------------------------------------------- body publishers
+
+(def BodyPublisher (fastbb.host/interface* "java.net.http.HttpRequest$BodyPublisher"))
+
+;; bytes-fn gives the body when the request is sent; len is -1 when unknown.
+(defhost Publisher "jdk.internal.net.http.RequestPublishers$ByteArrayPublisher" [bytes-fn len]
+  {:ifaces [BodyPublisher]}
+  (contentLength [_] len))
+
+(defn- publisher [f len] (new* Publisher f len))
+
+(defn- concat-bytes [arrays]
+  (let [out (java.io.ByteArrayOutputStream.)]
+    (doseq [a arrays] (.write out a))
+    (.toByteArray out)))
+
+(def BodyPublishers (fastbb.impl/host-class* "java.net.http.HttpRequest$BodyPublishers" nil [] [] {}))
+
+(fastbb.impl/host-statics!*
+ BodyPublishers
+ {"noBody" (fn [] (publisher (constantly nil) 0))
+  "ofString" (fn ([s] (let [b (.getBytes (str s) "UTF-8")] (publisher (constantly b) (alength b))))
+                 ([s cs] (let [b (.getBytes (str s) (str cs))] (publisher (constantly b) (alength b)))))
+  "ofByteArray" (fn ([b] (publisher (constantly b) (alength b)))
+                    ([b off n] (let [c (java.util.Arrays/copyOfRange b off (+ off n))] (publisher (constantly c) n))))
+  "ofByteArrays" (fn [bs] (publisher #(concat-bytes bs) -1))
+  "ofInputStream" (fn [supplier] (publisher #(.readAllBytes (call-fn supplier)) -1))
+  "ofFile" (fn [p]
+               (when-not (.exists (.toFile p)) (throw (java.io.FileNotFoundException. (str p " not found"))))
+               (publisher #(java.nio.file.Files/readAllBytes p) (.length (.toFile p))))
+  "concat" (fn [& ps] (let [ps (if (and (= 1 (count ps)) (some-> (first ps) class .isArray)) (seq (first ps)) ps)]
+                         (publisher #(concat-bytes (keep (fn [p] ((fastbb.impl/field* p 0))) ps)) -1)))})
+
+;; ---------------------------------------------------------------- body handlers
+
+(def BodyHandler (fastbb.host/interface* "java.net.http.HttpResponse$BodyHandler"))
+
+;; f takes the response's [status headers bytes] and gives the body.
+(defhost Handler "jdk.internal.net.http.ResponseBodyHandlers$Handler" [f]
+  {:ifaces [BodyHandler]})
+
+(defn- handler [f] (new* Handler f))
+
+(defn- charset-of [headers]
+  (or (some->> (.orElse (.firstValue headers "content-type") nil) (re-find #"(?i)charset=\"?([^;\"\s]+)") second) "UTF-8"))
+
+(def BodyHandlers (fastbb.impl/host-class* "java.net.http.HttpResponse$BodyHandlers" nil [] [] {}))
+
+(fastbb.impl/host-statics!*
+ BodyHandlers
+ {"ofString" (fn ([] (handler (fn [_ h b] (String. b (charset-of h)))))
+                 ([cs] (handler (fn [_ _ b] (String. b (str cs))))))
+  "ofByteArray" (fn [] (handler (fn [_ _ b] b)))
+  "ofInputStream" (fn [] (handler (fn [_ _ b] (java.io.ByteArrayInputStream. b))))
+  "discarding" (fn [] (handler (fn [_ _ _] nil)))
+  "replacing" (fn [v] (handler (fn [_ _ _] v)))
+  "ofLines" (fn [] (handler (fn [_ h b] (fastbb.jdk/stream* (clojure.string/split-lines (String. b (charset-of h)))))))
+  "ofFile" (fn ([p] (handler (fn [_ _ b] (java.nio.file.Files/write p b (make-array java.nio.file.OpenOption 0)) p)))
+               ([p _opts] (handler (fn [_ _ b] (java.nio.file.Files/write p b (make-array java.nio.file.OpenOption 0)) p))))})
+
+;; ---------------------------------------------------------------- requests
+
+(defenum Redirect "java.net.http.HttpClient$Redirect" ["NEVER" "ALWAYS" "NORMAL"])
+(defenum Version "java.net.http.HttpClient$Version" ["HTTP_1_1" "HTTP_2"])
+
+(def ^:private restricted #{"connection" "content-length" "expect" "host" "upgrade"})
+
+(defn- check-header [n v]
+  (when (contains? restricted (clojure.string/lower-case (str n)))
+    (throw (IllegalArgumentException. (str "restricted header name: \"" n "\""))))
+  (when-not (re-matches #"[!#$%&'*+\-.^_`|~0-9a-zA-Z]+" (str n))
+    (throw (IllegalArgumentException. (str "invalid header name: \"" n "\""))))
+  (when (re-find #"[\r\n]" (str v))
+    (throw (IllegalArgumentException. (str "invalid header value for header '" n "'")))))
+
+(def HttpRequest (fastbb.host/interface* "java.net.http.HttpRequest"))
+
+(defhost Request "jdk.internal.net.http.ImmutableHttpRequest" [m]
+  {:ifaces [HttpRequest]}
+  (uri [_] (:uri m))
+  (method [_] (:method m))
+  (headers [_] (new* HttpHeaders (headers-map (:headers m))))
+  (timeout [_] (java.util.Optional/ofNullable (:timeout m)))
+  (version [_] (java.util.Optional/ofNullable (:version m)))
+  (expectContinue [_] (boolean (:expect-continue m)))
+  (bodyPublisher [_] (java.util.Optional/ofNullable (:body m)))
+  (equals [_ o] (and (instance? Request o) (= (str (:uri m)) (str (.uri o))) (= (:method m) (.method o))))
+  (hashCode [_] (hash [(str (:uri m)) (:method m)]))
+  (toString [_] (str (:uri m) " " (:method m))))
+
+(defhost RequestBuilder "jdk.internal.net.http.HttpRequestBuilderImpl" [st]
+  {}
+  (uri [this u]
+    (when-not (#{"http" "https" "ws" "wss"} (some-> (.getScheme u) clojure.string/lower-case))
+      (throw (IllegalArgumentException. (str "invalid URI scheme " (.getScheme u)))))
+    (vswap! st assoc :uri u) this)
+  (header [this n v] (check-header n v) (vswap! st update :headers conj [n v]) this)
+  (setHeader [this n v] (check-header n v)
+    (vswap! st update :headers (fn [hs] (conj (vec (remove #(= 0 (ci-order (first %) n)) hs)) [n v]))) this)
+  (headers [this & kvs]
+    (let [kvs (if (and (= 1 (count kvs)) (some-> (first kvs) class .isArray)) (seq (first kvs)) kvs)]
+      (when (odd? (count kvs)) (throw (IllegalArgumentException. "wrong number, 1, of parameters")))
+      (doseq [[n v] (partition 2 kvs)] (.header this n v))
+      this))
+  (timeout [this d] (vswap! st assoc :timeout d) this)
+  (version [this v] (vswap! st assoc :version v) this)
+  (expectContinue [this b] (vswap! st assoc :expect-continue b) this)
+  (GET [this] (vswap! st assoc :method "GET" :body nil) this)
+  (HEAD [this] (vswap! st assoc :method "HEAD" :body nil) this)
+  (DELETE [this] (vswap! st assoc :method "DELETE" :body nil) this)
+  (POST [this b] (vswap! st assoc :method "POST" :body b) this)
+  (PUT [this b] (vswap! st assoc :method "PUT" :body b) this)
+  (method [this m b]
+    (when-not (re-matches #"[!#$%&'*+\-.^_`|~0-9a-zA-Z]+" (str m)) (throw (IllegalArgumentException. (str "illegal method \"" m "\""))))
+    (when (= "CONNECT" (clojure.string/upper-case m)) (throw (IllegalArgumentException. "method CONNECT is not supported")))
+    (vswap! st assoc :method (str m) :body b) this)
+  (copy [_] (new* RequestBuilder (volatile! @st)))
+  (build [_]
+    (when-not (:uri @st) (throw (IllegalStateException. "uri is null")))
+    (new* Request @st)))
+
+(fastbb.impl/host-statics!*
+ HttpRequest
+ {"newBuilder" (fn ([] (new* RequestBuilder (volatile! {:method "GET" :headers []})))
+                   ([u] (.uri (new* RequestBuilder (volatile! {:method "GET" :headers []})) u)))
+  "BodyPublishers" BodyPublishers})
+
+;; ---------------------------------------------------------------- responses
+
+(def HttpResponse (fastbb.host/interface* "java.net.http.HttpResponse"))
+
+(defhost Response "jdk.internal.net.http.HttpResponseImpl" [m]
+  {:ifaces [HttpResponse]}
+  (statusCode [_] (:status m))
+  (body [_] (:body m))
+  (headers [_] (:headers m))
+  (uri [_] (.uri (:request m)))
+  (request [_] (:request m))
+  (version [_] (:version m))
+  (previousResponse [_] (java.util.Optional/ofNullable (:previous m)))
+  (sslSession [_] (java.util.Optional/empty))
+  (toString [_] (str "(" (.method (:request m)) " " (.uri (:request m)) ") " (:status m))))
+
+;; ---------------------------------------------------------------- the client
+
+(defn- exchange
+  "One request on the wire: the response as {:status :version :headers :bytes}."
+  [method uri headers body-bytes]
+  (let [[status version hs bytes] (fastbb.impl/http-send* method (str uri) (vec (mapcat identity headers)) body-bytes)]
+    {:status status
+     :version (java.net.http.HttpClient$Version/valueOf version)
+     :headers (new* HttpHeaders (headers-map (partition 2 hs)))
+     :bytes bytes}))
+
+(defn- redirect-uri [uri location]
+  (.resolve uri (str location)))
+
+(defn- follow? [policy status from to]
+  (and (#{301 302 303 307 308} status)
+       (case (str policy)
+         "ALWAYS" true
+         "NORMAL" (not (and (= "https" (.getScheme from)) (= "http" (.getScheme to))))
+         false)))
+
+(defn- basic-auth [pa]
+  (str "Basic " (.encodeToString (java.util.Base64/getEncoder)
+                                 (.getBytes (str (.getUserName pa) ":" (String. (.getPassword pa))) "UTF-8"))))
+
+(defn- send* [cfg req handler]
+  (let [{:keys [redirect authenticator cookies]} cfg
+        body-pub (:body (fastbb.impl/field* req 0))
+        body (when body-pub ((fastbb.impl/field* body-pub 0)))]
+    (loop [req req method (.method req) body body n 0 auth nil previous nil]
+      (let [uri (.uri req)
+            hs (:headers (fastbb.impl/field* req 0))
+            cookie-hs (when cookies (for [[k vs] (.get cookies uri {}) v vs] [k v]))
+            auth-hs (when auth [["Authorization" auth]])
+            r (exchange method uri (concat hs cookie-hs auth-hs) body)
+            resp-headers (:headers r)
+            status (:status r)]
+        (when cookies (.put cookies uri (.map resp-headers)))
+        (let [location (.orElse (.firstValue resp-headers "location") nil)
+              to (when location (redirect-uri uri location))]
+          (cond
+            (and (= 401 status) authenticator (nil? auth) (< n 3)
+                 (re-find #"(?i)^basic" (str (.orElse (.firstValue resp-headers "www-authenticate") ""))))
+            (if-let [pa (.getPasswordAuthentication authenticator)]
+              (recur req method body (inc n) (basic-auth pa) previous)
+              (new* Response {:status status :version (:version r) :headers resp-headers :request req :previous previous
+                              :body ((fastbb.impl/field* handler 0) status resp-headers (:bytes r))}))
+
+            (and to (follow? redirect status uri to) (< n 5))
+            (let [get? (or (= 303 status) (and (#{301 302} status) (= "POST" method)))
+                  method (if get? "GET" method)
+                  next-req (new* Request (assoc (fastbb.impl/field* req 0) :uri to :method method :body (when-not get? body-pub)))
+                  prev (new* Response {:status status :version (:version r) :headers resp-headers :request req :previous previous :body nil})]
+              (recur next-req method (when-not get? body) (inc n) nil prev))
+
+            :else
+            (new* Response {:status status :version (:version r) :headers resp-headers :request req :previous previous
+                            :body ((fastbb.impl/field* handler 0) status resp-headers (:bytes r))})))))))
+
+(def HttpClient (fastbb.host/interface* "java.net.http.HttpClient"))
+
+(declare websocket-builder)
+
+(defhost Client "jdk.internal.net.http.HttpClientFacade" [cfg]
+  {:ifaces [HttpClient java.lang.AutoCloseable]}
+  (send [_ req handler] (send* cfg req handler))
+  (sendAsync [_ req handler]
+    (let [f (java.util.concurrent.CompletableFuture.)]
+      (try (.complete f (send* cfg req handler))
+           (catch Throwable e (.completeExceptionally f e)))
+      f))
+  (sendAsync [this req handler _push] (.sendAsync this req handler))
+  (followRedirects [_] (:redirect cfg))
+  (connectTimeout [_] (java.util.Optional/ofNullable (:connect-timeout cfg)))
+  (proxy [_] (java.util.Optional/ofNullable (:proxy cfg)))
+  (authenticator [_] (java.util.Optional/ofNullable (:authenticator cfg)))
+  (cookieHandler [_] (java.util.Optional/ofNullable (:cookies cfg)))
+  (executor [_] (java.util.Optional/ofNullable (:executor cfg)))
+  (version [_] (:version cfg))
+  (sslContext [_] (:ssl-context cfg))
+  (newWebSocketBuilder [_] (websocket-builder))
+  (shutdown [_] nil)
+  (shutdownNow [_] nil)
+  (close [_] nil)
+  (isTerminated [_] false)
+  (toString [_] "jdk.internal.net.http.HttpClientImpl@1"))
+
+(defhost ClientBuilder "jdk.internal.net.http.HttpClientBuilderImpl" [st]
+  {}
+  (followRedirects [this r] (vswap! st assoc :redirect r) this)
+  (connectTimeout [this d] (vswap! st assoc :connect-timeout d) this)
+  (proxy [this p] (vswap! st assoc :proxy p) this)
+  (authenticator [this a] (vswap! st assoc :authenticator a) this)
+  (cookieHandler [this c] (vswap! st assoc :cookies c) this)
+  (executor [this e] (vswap! st assoc :executor e) this)
+  (version [this v] (vswap! st assoc :version v) this)
+  (priority [this _] this)
+  (sslContext [this c] (vswap! st assoc :ssl-context c) this)
+  (sslParameters [this _] this)
+  (localAddress [this _] this)
+  (build [_] (new* Client @st)))
+
+(defn- new-builder []
+  (new* ClientBuilder (volatile! {:redirect (java.net.http.HttpClient$Redirect/valueOf "NEVER")
+                                  :version (java.net.http.HttpClient$Version/valueOf "HTTP_2")})))
+
+(fastbb.impl/host-statics!*
+ HttpClient
+ {"newBuilder" new-builder
+  "newHttpClient" (fn [] (.build (new-builder)))})
+
+;; ---------------------------------------------------------------- WebSocket
+;; There is no WebSocket client: the builder connects to see whether the
+;; server is there, so an absent one fails as Java's does.
+
+(defhost WebSocketBuilder "jdk.internal.net.http.websocket.BuilderImpl" []
+  {}
+  (header [this _ _] this)
+  (connectTimeout [this _] this)
+  (subprotocols [this & _] this)
+  (buildAsync [_ uri _listener]
+    (let [f (java.util.concurrent.CompletableFuture.)
+          port (let [p (.getPort uri)] (if (neg? p) (if (= "wss" (.getScheme uri)) 443 80) p))]
+      (try (fastbb.impl/sock-close* (fastbb.impl/sock-connect* (.getHost uri) port 10000))
+           (.completeExceptionally f (UnsupportedOperationException. "fastbb has no WebSocket client"))
+           (catch java.net.ConnectException _ (.completeExceptionally f (java.net.ConnectException.)))
+           (catch Throwable e (.completeExceptionally f e)))
+      f)))
+
+(defn- websocket-builder [] (new* WebSocketBuilder))
