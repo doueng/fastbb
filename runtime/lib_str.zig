@@ -231,6 +231,7 @@ fn strF(args: []Value) E!Value {
 
 fn subsF(args: []Value) E!Value {
     try arity(args, 2, 3, "subs");
+    if (args[0] == .nil) return err.throwValue(try err.make(.NullPointerException, .nil, .nil, .nil));
     if (!args[0].is(.string)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.String", .{try className(args[0])});
     const s = args[0].as(value.Str);
     const start = try num.toLong(args[1]);
@@ -712,12 +713,70 @@ pub fn encode(s: []const u8, cs: Charset) E!Value {
             i += n;
         }
     }
-    const bytes = b.slice();
+    return byteArray(b.slice());
+}
+
+/// A byte[] of bytes.
+pub fn byteArray(bytes: []const u8) E!Value {
     const a = try heap.alloc(value.Array, bytes.len * 8);
     a.kind = 2;
     a.len = @intCast(bytes.len);
     for (bytes, 0..) |c, j| a.items()[j] = Value.makeFix(@as(i8, @bitCast(c)));
     return Value.fromObj(a);
+}
+
+/// The bytes of a byte[] or the UTF-8 of a string.
+pub fn bytesArg(v: Value) E![]const u8 {
+    if (v.is(.string)) return str.bytesOf(v);
+    if (!v.is(.array)) return err.throwf(.ClassCastException, "{s} cannot be cast to [B", .{try builtins.showValue(v)});
+    const items = v.as(value.Array).items();
+    const buf = try heap.bytes(items.len + 1);
+    for (items, 0..) |x, k| buf[k] = @bitCast(@as(i8, @truncate(try num.toLong(x))));
+    return buf[0..items.len];
+}
+
+/// (base64-encode* bytes url? pad?): java.util.Base64's encoders.
+fn base64Encode(args: []Value) E!Value {
+    try arity(args, 3, 3, "base64-encode*");
+    const src = try bytesArg(args[0]);
+    const url = args[1].truthy();
+    const pad = args[2].truthy();
+    const enc = if (url) (if (pad) std.base64.url_safe.Encoder else std.base64.url_safe_no_pad.Encoder) else (if (pad) std.base64.standard.Encoder else std.base64.standard_no_pad.Encoder);
+    const n = enc.calcSize(src.len);
+    const buf = try heap.bytes(n + 1);
+    return str.fromBytes(enc.encode(buf[0..n], src));
+}
+
+/// (base64-decode* bytes-or-string url? mime?): java.util.Base64's
+/// decoders; padding is optional, and MIME skips characters outside the
+/// alphabet.
+fn base64Decode(args: []Value) E!Value {
+    try arity(args, 3, 3, "base64-decode*");
+    const raw = try bytesArg(args[0]);
+    const url = args[1].truthy();
+    var src = raw;
+    if (args[2].truthy()) {
+        const keep = try heap.bytes(raw.len + 1);
+        var n: usize = 0;
+        for (raw) |c| if (std.ascii.isAlphanumeric(c) or c == '+' or c == '/' or c == '=') {
+            keep[n] = c;
+            n += 1;
+        };
+        src = keep[0..n];
+    }
+    for (src, 0..) |c, k| {
+        const ok = std.ascii.isAlphanumeric(c) or c == '=' or (if (url) (c == '-' or c == '_') else (c == '+' or c == '/'));
+        if (!ok) return err.throwf(.IllegalArgumentException, "Illegal base64 character {x}", .{c});
+        if (c == '=' and k + 2 < src.len) return err.throwf(.IllegalArgumentException, "Input byte array has incorrect ending byte at {d}", .{k});
+    }
+    var body = src;
+    while (body.len > 0 and body[body.len - 1] == '=') body = body[0 .. body.len - 1];
+    if (body.len % 4 == 1) return err.throwf(.IllegalArgumentException, "Last unit does not have enough valid bits", .{});
+    const dec = if (url) std.base64.url_safe_no_pad.Decoder else std.base64.standard_no_pad.Decoder;
+    const n = dec.calcSizeForSlice(body) catch return err.throwf(.IllegalArgumentException, "Input byte array has wrong 4-byte ending unit", .{});
+    const buf = try heap.bytes(n + 1);
+    dec.decode(buf[0..n], body) catch return err.throwf(.IllegalArgumentException, "Input byte array has wrong 4-byte ending unit", .{});
+    return byteArray(buf[0..n]);
 }
 
 /// Bytes in charset cs as a string; a malformed byte becomes U+FFFD.
@@ -795,12 +854,22 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
             try writeTo(target, "\n");
             return .nil;
         }
-        if ((is(method, "write") or is(method, "append")) and args.len == 3 and args[0].is(.string)) {
-            const s = str.bytesOf(args[0]);
-            const off: usize = @intCast(try num.toLong(args[1]));
-            const len: usize = @intCast(try num.toLong(args[2]));
-            if (off > s.len or len > s.len - off) return err.throwf(.StringIndexOutOfBoundsException, "offset {d}, count {d}, length {d}", .{ off, len, s.len });
-            try writeTo(target, s[off .. off + len]);
+        // write(s, off, len) and append(char[], off, len) take a count;
+        // append(CharSequence, start, end) takes an end.
+        if ((is(method, "write") or is(method, "append")) and args.len == 3) {
+            const chars = args[0].is(.array);
+            const text = if (args[0].is(.string)) args[0] else if (chars) try @import("interop.zig").newString(@constCast(&[_]Value{args[0]})) else try builtins.callNative("str", &.{args[0]});
+            const sv = text.as(value.Str);
+            const a = try num.toLong(args[1]);
+            const b2 = try num.toLong(args[2]);
+            const by_count = is(method, "write") or chars;
+            const off = a;
+            const len = if (by_count) b2 else b2 - a;
+            if (off < 0 or len < 0 or off + len > sv.units) {
+                if (by_count) return err.throwf(.StringIndexOutOfBoundsException, "offset {d}, count {d}, length {d}", .{ off, len, sv.units });
+                return err.throwf(.IndexOutOfBoundsException, "start {d}, end {d}, length {d}", .{ a, b2, sv.units });
+            }
+            try writeTo(target, sv.bytes()[str.byteOffset(sv, @intCast(off))..str.byteOffset(sv, @intCast(off + len))]);
             return if (is(method, "append")) target else .nil;
         }
         if (is(method, "reverse")) {
@@ -879,6 +948,8 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
 }
 
 pub const entries = [_]Entry{
+    .{ .name = "base64-encode*", .f = base64Encode, .internal = true },
+    .{ .name = "base64-decode*", .f = base64Decode, .internal = true },
     .{ .name = "print", .f = printF },
     .{ .name = "println", .f = printlnF },
     .{ .name = "pr", .f = prF },

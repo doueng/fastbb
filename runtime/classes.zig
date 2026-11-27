@@ -89,6 +89,8 @@ pub const Id = enum(u16) {
     LongRange,
     Fn,
     Var,
+    SciVar,
+    IVar,
     Namespace,
     Atom,
     Volatile,
@@ -272,6 +274,9 @@ const defs = [_]Def{
     .{ .id = .LongRange, .name = "clojure.lang.LongRange", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{ .Counted, .IReduceInit }) },
     .{ .id = .Fn, .name = "clojure.lang.AFunction", .super = .Object, .ifaces = &.{ .IFn, .IObj, .IMeta, .Runnable, .Callable } },
     .{ .id = .Var, .name = "clojure.lang.Var", .super = .Object, .ifaces = &.{ .IFn, .IDeref, .IMeta } },
+    // bb's vars: sci.lang.Var, a clojure.lang.Var and a sci.lang.IVar.
+    .{ .id = .SciVar, .name = "sci.lang.Var", .super = .Var, .ifaces = &.{ .IFn, .IDeref, .IMeta, .IVar } },
+    .{ .id = .IVar, .name = "sci.lang.IVar", .super = null },
     .{ .id = .Namespace, .name = "clojure.lang.Namespace", .super = .Object, .ifaces = &.{.IMeta} },
     .{ .id = .Atom, .name = "clojure.lang.Atom", .super = .Object, .ifaces = &.{ .IDeref, .IRef, .IAtom2, .IAtom, .IMeta } },
     .{ .id = .Volatile, .name = "clojure.lang.Volatile", .super = .Object, .ifaces = &.{.IDeref} },

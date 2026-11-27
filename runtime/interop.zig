@@ -129,7 +129,7 @@ pub fn pathArg(v: Value) E![]const u8 {
 
 /// new String of nothing, a string, a StringBuilder, or a byte or char
 /// array (bytes as UTF-8).
-fn newString(args: []Value) E!Value {
+pub fn newString(args: []Value) E!Value {
     if (args.len == 0) return str.fromBytes("");
     // (bytes), (bytes cs), (bytes off len), (bytes off len cs) and (chars),
     // (chars off len).
@@ -208,6 +208,10 @@ pub fn construct(class: Value, args: []Value) E!Value {
             return Value.fromObj(e);
         }
         if (c == classes.get(.String)) return newString(args);
+        if (c == classes.get(.MapEntry)) {
+            if (args.len != 2) return err.throwf(.IllegalArgumentException, "No matching ctor found for class clojure.lang.MapEntry", .{});
+            return builtins.callNative("map-entry-new*", args);
+        }
         if (c == classes.get(.StringWriter)) return builtins.newStringBuilder(.nil);
         if (c == classes.get(.StringBuilder)) return builtins.newStringBuilder(if (args.len > 0 and args[0].is(.string)) args[0] else .nil);
         if (c == classes.get(.Object)) {
@@ -365,5 +369,43 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
         const k = try ns.keyword(.nil, try str.fromBytes(method));
         return rt.get(target, k, .nil);
     }
+    if (try builtinMethod(target, method)) |f| {
+        var tmp: [16]Value = undefined;
+        if (args.len + 1 > tmp.len) return noMethod(target, method);
+        tmp[0] = target;
+        @memcpy(tmp[1 .. args.len + 1], args);
+        return eval.call(f, tmp[0 .. args.len + 1]);
+    }
     return noMethod(target, method);
 }
+
+/// Methods of built-in classes written in Clojure (clj/jdk.clj):
+/// {class {"name" (fn [this & args])}}, set by builtin-methods!*.
+pub var builtin_methods: Value = .nil;
+
+fn builtinMethod(target: Value, method: []const u8) E!?Value {
+    if (builtin_methods == .nil) return null;
+    const c = try rt.classOf(target);
+    if (!c.is(.class)) return null;
+    const name = try str.fromBytes(method);
+    var s = try seq.seq(builtin_methods);
+    while (s != .nil) : (s = try seq.next(s)) {
+        const e = try seq.first(s);
+        const k = coll.vecNth(e, 0);
+        if (k.is(.class) and classes.isa(c.as(value.Class), k.as(value.Class))) {
+            const f = try coll.mapGet(coll.vecNth(e, 1), name, .unbound);
+            if (f != .unbound) return f;
+        }
+    }
+    return null;
+}
+
+fn builtinMethodsSet(args: []Value) E!Value {
+    try builtins.arity(args, 1, 1, "builtin-methods!*");
+    builtin_methods = args[0];
+    return .nil;
+}
+
+pub const entries = [_]builtins.Entry{
+    .{ .name = "builtin-methods!*", .f = builtinMethodsSet, .internal = true },
+};

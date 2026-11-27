@@ -331,7 +331,7 @@ pub fn classOf(v: Value) E!Value {
         .str_seq => .StringSeq,
         .range => .LongRange,
         .fn_, .native => if (try isMultiFn(v)) .MultiFn else .Fn,
-        .var_ => .Var,
+        .var_ => .SciVar,
         .namespace => .Namespace,
         .atom => if (v.obj().aux == 1) .Object else .Atom, // aux 1: (Object.), a lock
         .volatile_ => .Volatile,
@@ -663,13 +663,13 @@ pub fn loadString(src: []const u8, file: Value) E!Value {
     var r = reader.Reader{ .src = src, .locs = !booting };
     var last: Value = .nil;
     // As Clojure's load: *ns*, *file*, and the flags a file may set!.
-    var kvs: [8]Value = undefined;
+    var kvs: [10]Value = undefined;
     var n: usize = 0;
     for ([_]Value{ Value.fromObj(ns_var), Value.fromObj(currentNs()), Value.fromObj(file_var), file }) |x| {
         kvs[n] = x;
         n += 1;
     }
-    if (!booting) for ([_][]const u8{ "*warn-on-reflection*", "*unchecked-math*" }) |name| {
+    if (!booting) for ([_][]const u8{ "*warn-on-reflection*", "*unchecked-math*", "*data-readers*" }) |name| {
         if (ns.lookup(ns.core, try ns.intern(null, name))) |v| if (v.is(.var_)) {
             kvs[n] = v;
             kvs[n + 1] = try eval.deref(v.as(value.Var));

@@ -745,3 +745,105 @@
 (def URLDecoder (fastbb.impl/host-class* "java.net.URLDecoder" nil [] [] {}))
 (fastbb.impl/host-statics!* URLEncoder {"encode" url-encode})
 (fastbb.impl/host-statics!* URLDecoder {"decode" url-decode})
+
+;; ---------------------------------------------------------------- Base64
+
+(defhost Base64Encoder "java.util.Base64$Encoder" [url pad]
+  {}
+  (encodeToString [_ bs] (fastbb.impl/base64-encode* bs url pad))
+  (encode [_ bs] (.getBytes (fastbb.impl/base64-encode* bs url pad) "ISO-8859-1"))
+  (withoutPadding [_] (new* Base64Encoder url false)))
+
+(defhost Base64Decoder "java.util.Base64$Decoder" [url mime]
+  {}
+  (decode [_ x] (fastbb.impl/base64-decode* x url mime)))
+
+(def Base64 (fastbb.impl/host-class* "java.util.Base64" nil [] [] {}))
+
+(fastbb.impl/host-statics!*
+ Base64
+ {"getEncoder" (fn [] (new* Base64Encoder false true))
+  "getUrlEncoder" (fn [] (new* Base64Encoder true true))
+  "getMimeEncoder" (fn [] (new* Base64Encoder false true))
+  "getDecoder" (fn [] (new* Base64Decoder false false))
+  "getUrlDecoder" (fn [] (new* Base64Decoder true false))
+  "getMimeDecoder" (fn [] (new* Base64Decoder false true))})
+
+;; ---------------------------------------------------------------- Arrays
+
+(defn- array-kind [a] (subs (.getName (class a)) 1 2))
+
+(defn- array-of [a xs]
+  (case (array-kind a)
+    "B" (byte-array xs) "I" (int-array xs) "J" (long-array xs) "D" (double-array xs)
+    "F" (float-array xs) "C" (char-array xs) "S" (short-array xs) "Z" (boolean-array xs)
+    (to-array xs)))
+
+(defn- arrays-copy-range [a from to]
+  (let [n (alength a)]
+    (when (or (neg? from) (> from n)) (throw (ArrayIndexOutOfBoundsException. (str "Array index out of range: " from))))
+    (when (> from to) (throw (IllegalArgumentException. (str from " > " to))))
+    (let [fill (case (array-kind a) "Z" false "C" (char 0) ("D" "F") 0.0 ("B" "I" "J" "S") 0 nil)]
+      (array-of a (map (fn [i] (if (< i n) (aget a i) fill)) (range from to))))))
+
+(def Arrays (fastbb.impl/host-class* "java.util.Arrays" nil [] [] {}))
+
+(fastbb.impl/host-statics!*
+ Arrays
+ {"equals" (fn [a b] (or (identical? a b) (and a b (= (alength a) (alength b)) (= (seq a) (seq b)))))
+  "copyOf" (fn [a n] (arrays-copy-range a 0 n))
+  "copyOfRange" arrays-copy-range
+  "fill" (fn ([a v] (dotimes [i (alength a)] (aset a i v)) nil)
+             ([a from to v] (doseq [i (range from to)] (aset a i v)) nil))
+  "asList" (fn [& xs] (let [xs (if (and (= 1 (count xs)) (.isArray (class (first xs)))) (seq (first xs)) xs)]
+                         (java.util.ArrayList. (vec xs))))
+  "toString" (fn [a] (if (nil? a) "null" (str "[" (clojure.string/join ", " (map #(if (nil? %) "null" (str %)) a)) "]")))
+  "hashCode" (fn [a] (if (nil? a) 0 (reduce (fn [h x] (unchecked-int (+ (* 31 h) (hash x)))) 1 a)))
+  "sort" (fn ([a] (let [s (sort (seq a))] (dorun (map-indexed (fn [i x] (aset a i x)) s)) nil))
+             ([a c] (let [s (sort c (seq a))] (dorun (map-indexed (fn [i x] (aset a i x)) s)) nil)))
+  "stream" (fn [a] (seq a))})
+
+;; ---------------------------------------------------------------- HexFormat
+
+(defhost HexFormat "java.util.HexFormat" [upper]
+  {}
+  (formatHex [_ bs] (apply str (map (fn [b] (let [s (format "%02x" (bit-and b 0xff))] (if upper (clojure.string/upper-case s) s))) bs)))
+  (parseHex [_ s]
+    (let [s (str s)]
+      (when (odd? (count s)) (throw (IllegalArgumentException. (str "string length not even: " (count s)))))
+      (byte-array (map (fn [[a b]] (unchecked-byte (Integer/parseInt (str a b) 16))) (partition 2 s)))))
+  (withUpperCase [_] (new* HexFormat true))
+  (withLowerCase [_] (new* HexFormat false))
+  (toHexDigits [_ b] (let [s (format "%02x" (bit-and b 0xff))] (if upper (clojure.string/upper-case s) s))))
+
+(fastbb.impl/host-statics!*
+ HexFormat
+ {"of" (fn [] (new* HexFormat false))
+  "fromHexDigits" (fn [s] (Long/parseLong (str s) 16))})
+
+;; ---------------------------------------------------------------- built-in classes
+;; Methods of fastbb's built-in classes that are simplest in Clojure, found
+;; by interop after its own (interop.zig, builtinMethod).
+
+(fastbb.impl/builtin-methods!*
+ {clojure.lang.MultiFn
+  {"addMethod" (fn [mf k f] (swap! (multifn-state* mf) assoc-in [:methods k] f) mf)
+   "removeMethod" (fn [mf k] (remove-method mf k) mf)
+   "getMethod" (fn [mf k] (get-method mf k))
+   "getMethodTable" (fn [mf] (methods mf))
+   "getPreferTable" (fn [mf] (prefers mf))
+   "preferMethod" (fn [mf a b] (prefer-method mf a b) mf)
+   "reset" (fn [mf] (remove-all-methods mf) mf)}
+  clojure.lang.Atom
+  {"getWatches" (fn [a] (fastbb.impl/ref-watches* a))}
+  java.lang.Iterable
+  {"iterator" (fn [c] (iterator* c))
+   "forEach" (fn [c f] (run! #(call-fn f %) c))}
+  java.util.Map
+  {"entrySet" (fn [m] (set (seq m)))
+   "keySet" (fn [m] (set (keys m)))
+   "values" (fn [m] (vec (vals m)))
+   "getOrDefault" (fn [m k d] (get m k d))}})
+
+;; clojure.lang.RT/iter (interop.zig resolves RT/x to fastbb.impl/rt-x).
+(intern 'fastbb.impl 'rt-iter (fn [c] (iterator* (if (nil? c) () c))))

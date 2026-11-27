@@ -140,6 +140,13 @@ fn addWatch(args: []Value) E!Value {
     return args[0];
 }
 
+/// (ref-watches* a): the atom's watches, a map.
+fn refWatches(args: []Value) E!Value {
+    try arity(args, 1, 1, "ref-watches*");
+    const a = try atomArg(args[0], "getWatches");
+    return if (a.watches == .nil) coll.empty_map else a.watches;
+}
+
 fn removeWatch(args: []Value) E!Value {
     try arity(args, 2, 2, "remove-watch");
     const a = try atomArg(args[0], "remove-watch");
@@ -863,8 +870,9 @@ fn sysProperty(args: []Value) E!Value {
     return if (args.len == 2) args[1] else .nil;
 }
 fn sysSleep(args: []Value) E!Value {
-    try arity(args, 1, 1, "Thread/sleep");
-    const ms = try num.toLong(args[0]);
+    try arity(args, 1, 2, "Thread/sleep");
+    // A java.time.Duration (clj/time.clj) sleeps its millis.
+    const ms = if (args[0].is(.record)) (if (try rt.objMethod(args[0], "toMillis")) |f| try num.toLong(try rt.callObjMethod(f, args[0], &.{})) else try num.toLong(args[0])) else try num.toLong(args[0]);
     if (ms > 0) std.Thread.sleep(@as(u64, @intCast(ms)) * std.time.ns_per_ms);
     return .nil;
 }
@@ -1193,6 +1201,7 @@ pub const entries = [_]Entry{
     .{ .name = "NaN?", .f = nanP },
     .{ .name = "infinite?", .f = infiniteP },
     .{ .name = "char-isDigit", .f = charDigit, .internal = true },
+    .{ .name = "ref-watches*", .f = refWatches, .internal = true },
     .{ .name = "char-toChars", .f = charToChars, .internal = true },
     .{ .name = "char-charCount", .f = charCharCount, .internal = true },
     .{ .name = "char-isLetter", .f = charLetter, .internal = true },

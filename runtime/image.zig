@@ -26,6 +26,7 @@ const reader = @import("reader.zig");
 const regex = @import("regex.zig");
 const lib_host = @import("lib_host.zig");
 const lib_io = @import("lib_io.zig");
+const interop = @import("interop.zig");
 
 const magic = "FBBIMG02".*;
 const trailer_magic = "FBBTRLR2".*;
@@ -49,7 +50,7 @@ const roots = .{
     &rt.unbound_class,      &rt.data_readers_var,     &rt.default_reader_var,
     &rt.builtin_meta,       &rt.record_classes,       &rt.record_count,
     &rt.unbound_cls,        &rt.loaded,               &classes.hosts,
-    &classes.host_count,
+    &classes.host_count,    &interop.builtin_methods, &ns.var_serial,
 };
 
 fn globalsLen() usize {

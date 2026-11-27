@@ -40,6 +40,7 @@ pub const flag = struct {
     pub const literal: u32 = 16;
     pub const dotall: u32 = 32;
     pub const unicode_case: u32 = 64;
+    pub const canon_eq: u32 = 128; // accepted, not applied: PCRE2 has no canonical equivalence
     pub const unicode_character_class: u32 = 256;
 };
 
@@ -758,7 +759,7 @@ pub fn staticMember(member: []const u8) E!?Value {
         .{ .n = "UNIX_LINES", .v = flag.unix_lines },             .{ .n = "CASE_INSENSITIVE", .v = flag.case_insensitive },
         .{ .n = "COMMENTS", .v = flag.comments },                 .{ .n = "MULTILINE", .v = flag.multiline },
         .{ .n = "LITERAL", .v = flag.literal },                   .{ .n = "DOTALL", .v = flag.dotall },
-        .{ .n = "UNICODE_CASE", .v = flag.unicode_case },         .{ .n = "UNICODE_CHARACTER_CLASS", .v = flag.unicode_character_class },
+        .{ .n = "UNICODE_CASE", .v = flag.unicode_case },         .{ .n = "CANON_EQ", .v = flag.canon_eq },         .{ .n = "UNICODE_CHARACTER_CLASS", .v = flag.unicode_character_class },
     };
     for (flags) |f| if (isM(member, f.n)) return Value.makeFix(f.v);
     return null;
