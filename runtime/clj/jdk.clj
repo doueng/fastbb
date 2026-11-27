@@ -4,6 +4,8 @@
 (ns fastbb.jdk
   (:require [fastbb.host :refer [defhost defenum new*]]))
 
+(declare stream*)
+
 (defn- state [this] (fastbb.impl/field* this 0))
 
 (defn- call-fn
@@ -27,15 +29,25 @@
 
 ;; ---------------------------------------------------------------- Iterator
 
-(defhost Iterator "java.util.Iterator" [s]
+(defhost Iterator "java.util.Iterator" [s pos remove-fn]
   {}
+  ;; pos: [elements returned, elements removed, the last one or ::none]
   (hasNext [_] (some? (seq @s)))
   (next [_] (if-let [xs (seq @s)]
-              (do (vreset! s (rest xs)) (first xs))
+              (do (vreset! s (rest xs)) (vswap! pos (fn [[n r _]] [(inc n) r (first xs)])) (first xs))
               (throw (java.util.NoSuchElementException.))))
+  (remove [_]
+    (let [[n r x] @pos]
+      (cond (nil? remove-fn) (throw (UnsupportedOperationException. "remove"))
+            (= x ::none) (throw (IllegalStateException.))
+            :else (do (remove-fn x (- n r 1)) (vreset! pos [n (inc r) ::none]) nil))))
   (forEachRemaining [this f] (while (.hasNext this) (call-fn f (.next this)))))
 
-(defn iterator* [xs] (new* Iterator (volatile! (seq xs))))
+(defn iterator*
+  "An Iterator over xs; remove-fn, given the last element and its index
+  in the collection, makes Iterator.remove work."
+  ([xs] (iterator* xs nil))
+  ([xs remove-fn] (new* Iterator (volatile! (seq xs)) (volatile! [0 0 ::none]) remove-fn)))
 
 ;; ---------------------------------------------------------------- lists
 
@@ -74,8 +86,8 @@
      (~'forEach [~'_ ~'f] (run! #(call-fn ~'f %) @~'a))
      (~'toArray [~'_] (object-array @~'a))
      (~'toArray [~'_ ~'_arr] (into-array (or (some-> (first @~'a) class) Object) @~'a))
-     (~'iterator [~'_] (iterator* @~'a))
-     (~'stream [~'_] (seq @~'a))
+     (~'iterator [~'_] (iterator* @~'a (fn [_# i#] (vswap! ~'a vec-remove i#))))
+     (~'stream [~'_] (stream* @~'a))
      (~'seq [~'_] (seq @~'a))
      (~'nth [~'_ ~'i] (nth @~'a ~'i))
      (~'toString [~'_] (join-str "[" @~'a "]"))
@@ -210,8 +222,8 @@
      (~'clear [~'_] (vreset! ~'st {:m {} :ks ~(when ordered? [])}) nil)
      (~'forEach [~'_ ~'f] (run! #(call-fn ~'f %) (map-keys @~'st)))
      (~'seq [~'_] (seq (map-keys @~'st)))
-     (~'iterator [~'_] (iterator* (map-keys @~'st)))
-     (~'stream [~'_] (seq (map-keys @~'st)))
+     (~'iterator [~'_] (iterator* (map-keys @~'st) (fn [x# _#] (vswap! ~'st map-del x#))))
+     (~'stream [~'_] (stream* (map-keys @~'st)))
      (~'toArray [~'_] (object-array (map-keys @~'st)))
      (~'toString [~'_] (join-str "[" (map-keys @~'st) "]"))
      (~'equals [~'_ ~'o] (and (instance? java.util.Set ~'o) (= (set (keys (:m @~'st))) (set ~'o))))
@@ -838,6 +850,7 @@
   {"getWatches" (fn [a] (fastbb.impl/ref-watches* a))}
   java.lang.Iterable
   {"iterator" (fn [c] (iterator* c))
+   "stream" (fn [c] (stream* c))
    "forEach" (fn [c f] (run! #(call-fn f %) c))}
   java.util.Map
   {"entrySet" (fn [m] (set (seq m)))
@@ -847,3 +860,173 @@
 
 ;; clojure.lang.RT/iter (interop.zig resolves RT/x to fastbb.impl/rt-x).
 (intern 'fastbb.impl 'rt-iter (fn [c] (iterator* (if (nil? c) () c))))
+
+;; ---------------------------------------------------------------- Optional
+
+(defhost Optional "java.util.Optional" [v]
+  {}
+  (isPresent [_] (some? v))
+  (isEmpty [_] (nil? v))
+  (get [_] (if (some? v) v (throw (java.util.NoSuchElementException. "No value present"))))
+  (orElseThrow [_] (if (some? v) v (throw (java.util.NoSuchElementException. "No value present"))))
+  (orElse [_ d] (if (some? v) v d))
+  (orElseGet [_ f] (if (some? v) v (call-fn f)))
+  (ifPresent [_ f] (when (some? v) (call-fn f v)) nil)
+  (map [this f] (if (some? v) (new* Optional (call-fn f v)) this))
+  (filter [this p] (if (and (some? v) (call-fn p v)) this (new* Optional nil)))
+  (toString [_] (if (some? v) (str "Optional[" v "]") "Optional.empty"))
+  (equals [_ o] (and (instance? Optional o) (= v (.orElse o nil))))
+  (hashCode [_] (hash v)))
+
+(fastbb.impl/host-statics!*
+ Optional
+ {"of" (fn [v] (when (nil? v) (throw (NullPointerException.))) (new* Optional v))
+  "ofNullable" (fn [v] (new* Optional v))
+  "empty" (fn [] (new* Optional nil))})
+
+;; ---------------------------------------------------------------- streams
+;; java.util.stream over a lazy seq: lazy until a terminal operation, like
+;; Java's, and run once.
+
+(def Stream (fastbb.host/interface* "java.util.stream.Stream"))
+(def IntStream (fastbb.host/interface* "java.util.stream.IntStream"))
+(def BaseStream (fastbb.host/interface* "java.util.stream.BaseStream"))
+
+(defhost Collector "java.util.stream.Collectors$CollectorImpl" [f]
+  {})
+
+(declare stream-of)
+
+(defhost StreamImpl "java.util.stream.ReferencePipeline$Head" [s]
+  {:ifaces [Stream IntStream BaseStream]}
+  (filter [_ p] (stream-of (filter #(call-fn p %) s)))
+  (map [_ f] (stream-of (map #(call-fn f %) s)))
+  (mapToObj [_ f] (stream-of (map #(call-fn f %) s)))
+  (mapToInt [_ f] (stream-of (map #(call-fn f %) s)))
+  (mapToLong [_ f] (stream-of (map #(call-fn f %) s)))
+  (mapToDouble [_ f] (stream-of (map #(double (call-fn f %)) s)))
+  (flatMap [_ f] (stream-of (mapcat #(seq (fastbb.impl/field* (call-fn f %) 0)) s)))
+  (boxed [this] this)
+  (parallel [this] this)
+  (sequential [this] this)
+  (unordered [this] this)
+  (onClose [this _] this)
+  (close [_] nil)
+  (limit [_ n] (stream-of (take n s)))
+  (skip [_ n] (stream-of (drop n s)))
+  (takeWhile [_ p] (stream-of (take-while #(call-fn p %) s)))
+  (dropWhile [_ p] (stream-of (drop-while #(call-fn p %) s)))
+  (distinct [_] (stream-of (distinct s)))
+  (sorted [_] (stream-of (sort s)))
+  (sorted [_ c] (stream-of (sort #(call-fn c %1 %2) s)))
+  (peek [_ f] (stream-of (map #(do (call-fn f %) %) s)))
+  (iterator [_] (iterator* s))
+  (forEach [_ f] (run! #(call-fn f %) s))
+  (forEachOrdered [_ f] (run! #(call-fn f %) s))
+  (count [_] (count s))
+  (sum [_] (reduce + 0 s))
+  (average [_] (new* Optional (when (seq s) (/ (double (reduce + 0 s)) (count s)))))
+  (min [_] (new* Optional (when (seq s) (reduce #(if (neg? (compare %2 %1)) %2 %1) s))))
+  (min [_ c] (new* Optional (when (seq s) (reduce #(if (neg? (call-fn c %2 %1)) %2 %1) s))))
+  (max [_] (new* Optional (when (seq s) (reduce #(if (pos? (compare %2 %1)) %2 %1) s))))
+  (max [_ c] (new* Optional (when (seq s) (reduce #(if (pos? (call-fn c %2 %1)) %2 %1) s))))
+  (findFirst [_] (new* Optional (first s)))
+  (findAny [_] (new* Optional (first s)))
+  (anyMatch [_ p] (boolean (some #(call-fn p %) s)))
+  (allMatch [_ p] (every? #(call-fn p %) s))
+  (noneMatch [_ p] (not-any? #(call-fn p %) s))
+  (reduce [_ f] (new* Optional (when (seq s) (reduce #(call-fn f %1 %2) s))))
+  (reduce [_ init f] (reduce #(call-fn f %1 %2) init s))
+  (reduce [_ init f _combine] (reduce #(call-fn f %1 %2) init s))
+  (toList [_] (java.util.ArrayList. (vec s)))
+  (toArray [_] (to-array s))
+  (toArray [_ _gen] (to-array s))
+  (collect [_ c] ((fastbb.impl/field* c 0) s)))
+
+(defn- stream-of [s] (new* StreamImpl s))
+
+(defn stream* [coll] (stream-of (seq coll)))
+
+(fastbb.impl/host-statics!*
+ Stream
+ {"of" (fn [& xs] (stream-of (if (and (= 1 (count xs)) (some-> (first xs) class .isArray)) (seq (first xs)) xs)))
+  "empty" (fn [] (stream-of ()))
+  "iterate" (fn ([x f] (stream-of (iterate #(call-fn f %) x)))
+                ([x p f] (stream-of (take-while #(call-fn p %) (iterate #(call-fn f %) x)))))
+  "generate" (fn [f] (stream-of (repeatedly #(call-fn f))))
+  "concat" (fn [a b] (stream-of (concat (fastbb.impl/field* a 0) (fastbb.impl/field* b 0))))
+  "ofNullable" (fn [x] (stream-of (when (some? x) [x])))})
+
+(fastbb.impl/host-statics!*
+ IntStream
+ {"range" (fn [a b] (stream-of (range a b)))
+  "rangeClosed" (fn [a b] (stream-of (range a (inc b))))
+  "of" (fn [& xs] (stream-of (if (and (= 1 (count xs)) (some-> (first xs) class .isArray)) (seq (first xs)) xs)))
+  "empty" (fn [] (stream-of ()))
+  "iterate" (fn [x f] (stream-of (iterate #(call-fn f %) x)))
+  "generate" (fn [f] (stream-of (repeatedly #(call-fn f))))})
+
+(def Collectors (fastbb.impl/host-class* "java.util.stream.Collectors" nil [] [] {}))
+
+(defn- collector [f] (new* Collector f))
+
+(fastbb.impl/host-statics!*
+ Collectors
+ {"toList" (fn [] (collector #(java.util.ArrayList. (vec %))))
+  "toUnmodifiableList" (fn [] (collector vec))
+  "toSet" (fn [] (collector #(java.util.HashSet. (set %))))
+  "toUnmodifiableSet" (fn [] (collector set))
+  "joining" (fn ([] (collector #(apply str %)))
+                ([sep] (collector #(clojure.string/join (str sep) %)))
+                ([sep pre post] (collector #(str pre (clojure.string/join (str sep) %) post))))
+  "counting" (fn [] (collector #(long (count %))))
+  "toMap" (fn ([kf vf] (collector #(java.util.HashMap. (into {} (map (fn [x] [(call-fn kf x) (call-fn vf x)])) %))))
+              ([kf vf merge-f] (collector #(java.util.HashMap. (reduce (fn [m x] (let [k (call-fn kf x) v (call-fn vf x)]
+                                                                                      (assoc m k (if (contains? m k) (call-fn merge-f (m k) v) v))))
+                                                                       {} %)))))
+  "groupingBy" (fn ([kf] (collector #(java.util.HashMap. (update-vals (group-by (fn [x] (call-fn kf x)) %) (fn [v] (java.util.ArrayList. v))))))
+                   ([kf down] (collector #(java.util.HashMap. (update-vals (group-by (fn [x] (call-fn kf x)) %) (fn [v] ((fastbb.impl/field* down 0) v)))))))
+  "mapping" (fn [f down] (collector #((fastbb.impl/field* down 0) (map (fn [x] (call-fn f x)) %))))
+  "summingInt" (fn [f] (collector #(reduce + 0 (map (fn [x] (call-fn f x)) %))))
+  "summingLong" (fn [f] (collector #(reduce + 0 (map (fn [x] (call-fn f x)) %))))})
+
+(intern 'clojure.core 'stream-seq!
+        (fn stream-seq! [stream] (fastbb.impl/field* stream 0)))
+
+;; ---------------------------------------------------------------- System
+;; System/x resolves to fastbb.impl/system-x (interop.zig): properties set
+;; here shadow the native ones, and System/out, err and in are streams over
+;; the root *out*, *err* and *in*.
+
+(let [native-get fastbb.impl/system-getProperty
+      props (atom {})
+      get-prop (fn ([k] (if (contains? @props k) (@props k) (native-get k)))
+                 ([k d] (if (contains? @props k) (if (nil? (@props k)) d (@props k)) (native-get k d))))]
+  (intern 'fastbb.impl 'system-getProperty get-prop)
+  (intern 'fastbb.impl 'system-setProperty (fn [k v] (let [old (get-prop k)] (swap! props assoc k v) old)))
+  (intern 'fastbb.impl 'system-clearProperty (fn [k] (let [old (get-prop k)] (swap! props assoc k nil) old))))
+
+(defhost PrintStream "java.io.PrintStream" [w]
+  {}
+  (print [_ x] (.write (w) (str (if (nil? x) "null" x))) nil)
+  (println [_] (.write (w) "\n") nil)
+  (println [_ x] (.write (w) (str (if (nil? x) "null" x) "\n")) nil)
+  (printf [this fmt & args] (.write (w) (apply format fmt args)) this)
+  (format [this fmt & args] (.write (w) (apply format fmt args)) this)
+  (append [this x] (.write (w) (str x)) this)
+  (write [_ x] (.write (w) (if (int? x) (str (char x)) (if (string? x) x (String. x)))) nil)
+  (write [_ bs off len] (.write (w) (String. bs off len)) nil)
+  (flush [_] (.flush (w)) nil)
+  (checkError [_] false)
+  (close [_] nil))
+
+(defhost StdinStream "java.io.BufferedInputStream" []
+  {}
+  (available [_] 0)
+  (read [_] (.read (.getRawRoot #'*in*)))
+  (readAllBytes [_] (.getBytes (slurp (.getRawRoot #'*in*))))
+  (close [_] nil))
+
+(intern 'fastbb.impl 'system-out (new* PrintStream #(.getRawRoot #'*out*)))
+(intern 'fastbb.impl 'system-err (new* PrintStream #(.getRawRoot #'*err*)))
+(intern 'fastbb.impl 'system-in (new* StdinStream))

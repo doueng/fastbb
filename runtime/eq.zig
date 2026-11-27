@@ -45,6 +45,12 @@ pub fn equiv(a: Value, b: Value) E!bool {
         return num.equiv(a, b);
     }
     if (!a.isObj() or !b.isObj()) return false;
+    // A Clojure collection against a java.util one (clj/jdk.clj): compare
+    // with the Java collection's Clojure value, as APersistentSet.equiv
+    // takes any java.util.Set.
+    if (b.is(.record) and !a.is(.record)) {
+        if (try @import("builtins.zig").hostEntry(b.as(value.Record).class, "as")) |f| return equiv(a, try @import("eval.zig").call(f, &.{b}));
+    }
     const ta = a.obj().tag;
     const tb = b.obj().tag;
     switch (ta) {

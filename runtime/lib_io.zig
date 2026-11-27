@@ -168,6 +168,15 @@ pub fn method(target: Value, name: []const u8, args: []Value) E!?Value {
         return .nil;
     }
     if (eqs(u8, name, "close") and args.len == 0) return .nil;
+    if (eqs(u8, name, "getLineNumber") and args.len == 0) {
+        // Lines read so far: the newlines before the shared position.
+        const r = try src(target);
+        const t = text(r);
+        const p = pos(r);
+        // readLine also counts a last line that ends the text.
+        const tail: usize = if (p > 0 and p == t.len and t[p - 1] != '\n') 1 else 0;
+        return Value.makeFix(@intCast(std.mem.count(u8, t[0..p], "\n") + tail));
+    }
     if (eqs(u8, name, "ready") and args.len == 0) {
         const r = try src(target);
         return Value.bool_(pos(r) < text(r).len);
