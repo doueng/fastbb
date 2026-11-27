@@ -23,6 +23,9 @@ pub fn build(b: *std.Build) void {
         // The canary check costs every call of the evaluator about 5%; the
         // runtime's own bounds checks (ReleaseSafe) stay on.
         .stack_protector = false,
+        // -Dstrip drops debug info before the image is appended; a strip
+        // afterwards would cut the image off (guix.scm).
+        .strip = b.option(bool, "strip", "strip debug info (default false)"),
     });
     addPcre2(b, mod, pcre2_dir);
     const exe = b.addExecutable(.{ .name = "fbb", .root_module = mod, .linkage = .static });
