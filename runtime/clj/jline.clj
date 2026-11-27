@@ -3,7 +3,7 @@
 ;; JLine's colors, key maps and enums. Interactive line editing (vi and
 ;; emacs keymaps, widgets, history) is stage 5's, for cljsh.
 (ns fastbb.jline
-  (:require [fastbb.host :refer [defhost new* interface*]]))
+  (:require [fastbb.host :refer [defhost defenum new*]]))
 
 (defn- iface [cname & supers] (fastbb.impl/host-class* cname nil (vec supers) [] {}))
 
@@ -20,22 +20,6 @@
 
 ;; ---------------------------------------------------------------- enums
 
-(defmacro ^:private defenum
-  "An enum class: its constants as statics, with valueOf and values."
-  [vname cname names]
-  `(do (def ~vname (fastbb.impl/host-class* ~cname nil [Comparable] '[~'nm ~'ord] {}))
-       (let [consts# (mapv (fn [n# i#] (fastbb.impl/host-new* ~vname n# i#)) ~names (range))
-             by-name# (zipmap ~names consts#)
-             nm# (fn [this#] (fastbb.impl/field* this# 0))]
-         (fastbb.impl/set-methods*
-          ~vname
-          {:toString nm#
-           :name nm#
-           :ordinal (fn [this#] (fastbb.impl/field* this# 1))
-           :compareTo (fn [this# o#] (compare (fastbb.impl/field* this# 1) (fastbb.impl/field* o# 1)))
-           :fastbb/statics (assoc by-name#
-                                  "valueOf" (fn [n#] (or (by-name# n#) (throw (IllegalArgumentException. (str "No enum constant " ~cname "." n#)))))
-                                  "values" (fn [] (object-array consts#)))}))))
 
 (defenum Signal "org.jline.terminal.Terminal$Signal"
   ["INT" "QUIT" "TSTP" "CONT" "INFO" "WINCH"])

@@ -2,14 +2,14 @@
 ;; java.io byte streams, as host classes (host.clj) over a volatile holding
 ;; a Clojure value. Collections print as that value, as bb prints them.
 (ns fastbb.jdk
-  (:require [fastbb.host :refer [defhost new*]]))
+  (:require [fastbb.host :refer [defhost defenum new*]]))
 
 (defn- state [this] (fastbb.impl/field* this 0))
 
 (defn- call-fn
   "A Clojure fn or a functional interface object (Function, Consumer...)."
   [f & args]
-  (if-let [m (and (not (fn? f)) (some #(fastbb.impl/method* f %) [:apply :accept :test :compare :run :call]))]
+  (if-let [m (and (not (fn? f)) (some #(fastbb.impl/method* f %) [:apply :accept :test :compare :run :call :get :applyAsInt :applyAsLong :applyAsDouble :applyAsBoolean]))]
     (apply m f args)
     (apply f args)))
 
@@ -39,12 +39,18 @@
 
 ;; ---------------------------------------------------------------- lists
 
-(defmacro ^:private deflist [vname cname extra-ifaces & extra]
+(defmacro ^:private deflist
+  "A list class over a volatile vector. as is how it prints: :vector,
+  :list, or nil for #object."
+  [vname cname ifaces as & extra]
   `(defhost ~vname ~cname [~'a]
-     {:ifaces [java.util.List java.util.Collection java.lang.Iterable ~@extra-ifaces]
-      :new (fn ([] (new* ~vname (volatile! [])))
-             ([x#] (new* ~vname (volatile! (if (number? x#) [] (vec x#))))))
-      :as (fn [this#] (deref (state this#)))}
+     ~(merge {:ifaces `[~@ifaces java.util.Collection java.lang.Iterable]
+              :new `(fn ([] (new* ~vname (volatile! [])))
+                      ([x#] (new* ~vname (volatile! (if (number? x#) [] (vec x#))))))}
+             (case as
+               :vector {:as `(fn [this#] (deref (state this#)))}
+               :list {:as `(fn [this#] (apply list (deref (state this#))))}
+               nil))
      (~'add [~'_ ~'x] (vswap! ~'a conj ~'x) true)
      (~'add [~'_ ~'i ~'x] (check-index ~'i (inc (count @~'a))) (vswap! ~'a vec-insert ~'i ~'x) nil)
      (~'addAll [~'_ ~'c] (let [n# (count @~'a)] (vswap! ~'a into ~'c) (not= n# (count @~'a))))
@@ -77,9 +83,9 @@
      (~'hashCode [~'_] (reduce #(unchecked-int (+ (unchecked-multiply-int 31 %1) (hash %2))) 1 @~'a))
      ~@extra))
 
-(deflist ArrayList "java.util.ArrayList" [java.util.RandomAccess])
+(deflist ArrayList "java.util.ArrayList" [java.util.List java.util.RandomAccess] :vector)
 
-(deflist LinkedList "java.util.LinkedList" []
+(deflist LinkedList "java.util.LinkedList" [java.util.List] :list
   (addFirst [_ x] (vswap! a #(into [x] %)) nil)
   (addLast [_ x] (vswap! a conj x) nil)
   (push [_ x] (vswap! a #(into [x] %)) nil)
@@ -96,7 +102,7 @@
   (removeFirst [_] (if (seq @a) (let [x (first @a)] (vswap! a subvec 1) x) (throw (java.util.NoSuchElementException.))))
   (removeLast [_] (if (seq @a) (let [x (peek @a)] (vswap! a pop) x) (throw (java.util.NoSuchElementException.)))))
 
-(deflist ArrayDeque "java.util.ArrayDeque" []
+(deflist ArrayDeque "java.util.ArrayDeque" [] nil
   (addFirst [_ x] (vswap! a #(into [x] %)) nil)
   (addLast [_ x] (vswap! a conj x) nil)
   (push [_ x] (vswap! a #(into [x] %)) nil)
@@ -297,3 +303,324 @@
           ([out _size] (new* PipedInputStream (volatile! (fastbb.impl/field* out 0)) (volatile! 0))))}
   (if-let [b @src] @b [])
   (connect [_ out] (vreset! src (fastbb.impl/field* out 0)) nil))
+
+;; ---------------------------------------------------------------- threads
+;; fastbb runs one thread (docs/design.html): a Thread runs its body when
+;; started, an executor when a task is submitted, so join and get find the
+;; work done. Code that waits on a thread that never finishes cannot run.
+
+(defn- run-task
+  "Run a Runnable, Callable or fn; its value."
+  [t]
+  (cond (fn? t) (t)
+        (fastbb.impl/method* t :call) (.call t)
+        (fastbb.impl/method* t :run) (.run t)
+        (fastbb.impl/method* t :get) (.get t)
+        :else (t)))
+
+(declare Thread)
+
+(def ^:private thread-ids (volatile! 1))
+
+(defn- new-thread [f nm]
+  (let [id (vswap! thread-ids inc)]
+    (new* Thread (volatile! {:f f :name (or nm (str "Thread-" (- id 2))) :id id :state :new :daemon false :interrupted false}))))
+
+(def ^:private main-thread (delay (new* Thread (volatile! {:name "main" :id 1 :state :runnable :daemon false :interrupted false}))))
+
+(def ^:private current-thread (volatile! nil))
+
+(defn- current [] (or @current-thread @main-thread))
+
+(defn- uncaught [t e]
+  (binding [*out* *err*]
+    (println (str "Exception in thread \"" (:name @(state t)) "\" " (.getName (class e)) (when (ex-message e) (str ": " (ex-message e)))))))
+
+(defhost Thread "java.lang.Thread" [st]
+  {:ifaces [java.lang.Runnable]
+   :new (fn ([] (new-thread nil nil))
+          ([a] (if (string? a) (new-thread nil a) (new-thread a nil)))
+          ([a b] (if (string? b) (new-thread a b) (new-thread b nil)))
+          ([_group f nm] (new-thread f nm))
+          ([_group f nm _stack] (new-thread f nm)))
+   :statics {"currentThread" current
+             "interrupted" (fn [] (let [t (current) i (:interrupted @(state t))] (vswap! (state t) assoc :interrupted false) i))
+             "onSpinWait" (fn [] nil)
+             "yield" (fn [] nil)
+             "activeCount" (fn [] 1)
+             "startVirtualThread" (fn [f] (doto (new-thread f nil) (.start)))
+             "MIN_PRIORITY" 1
+             "NORM_PRIORITY" 5
+             "MAX_PRIORITY" 10}}
+  (start [this]
+    (when-not (= :new (:state @st)) (throw (IllegalStateException. "Thread already started")))
+    (vswap! st assoc :state :runnable)
+    (let [saved @current-thread]
+      (vreset! current-thread this)
+      (try (when-let [f (:f @st)] (run-task f))
+           (catch Throwable e
+             (if-let [h (:handler @st)] (.uncaughtException h this e) (uncaught this e)))
+           (finally (vreset! current-thread saved) (vswap! st assoc :state :terminated))))
+    nil)
+  (run [_] (when-let [f (:f @st)] (run-task f)) nil)
+  (join [_] nil)
+  (join [_ _ms] true)
+  (isAlive [_] (= :runnable (:state @st)))
+  (getName [_] (:name @st))
+  (setName [_ n] (vswap! st assoc :name n) nil)
+  (isDaemon [_] (:daemon @st))
+  (setDaemon [_ b] (vswap! st assoc :daemon b) nil)
+  (interrupt [_] (vswap! st assoc :interrupted true) nil)
+  (isInterrupted [_] (:interrupted @st))
+  (getId [_] (:id @st))
+  (threadId [_] (:id @st))
+  (getState [_] (str (clojure.string/upper-case (name (:state @st)))))
+  (getPriority [_] 5)
+  (setPriority [_ _p] nil)
+  (isVirtual [_] false)
+  (setUncaughtExceptionHandler [_ h] (vswap! st assoc :handler h) nil)
+  (getStackTrace [_] (object-array 0))
+  (getContextClassLoader [_] nil)
+  (toString [_] (str "Thread[#" (:id @st) "," (:name @st) ",5,main]")))
+
+;; ---------------------------------------------------------------- futures
+
+(def ^:private Future (fastbb.impl/host-class* "java.util.concurrent.Future" nil [] [] {}))
+
+(defn- done-future [cls f]
+  (let [r (try {:value (run-task f)} (catch Throwable e {:error e}))]
+    (new* cls (volatile! r))))
+
+(defn- future-get [st]
+  (let [{:keys [value error cancelled]} @st]
+    (cond cancelled (throw (java.util.concurrent.CancellationException.))
+          error (throw (java.util.concurrent.ExecutionException. error))
+          :else value)))
+
+(defhost FutureTask "java.util.concurrent.FutureTask" [st]
+  {:ifaces [Future java.lang.Runnable]
+   :new (fn ([f] (new* FutureTask (volatile! {:task f})))
+          ([f v] (new* FutureTask (volatile! {:task (fn [] (run-task f) v)}))))}
+  (run [_] (when-let [t (:task @st)]
+             (vreset! st (try {:value (run-task t)} (catch Throwable e {:error e}))))
+       nil)
+  (get [_] (future-get st))
+  (get [_ _timeout _unit] (future-get st))
+  (deref [_] (future-get st))
+  (isDone [_] (not (contains? @st :task)))
+  (isCancelled [_] (boolean (:cancelled @st)))
+  (cancel [_ _interrupt] (if (contains? @st :task) (do (vreset! st {:cancelled true}) true) false))
+  (resultNow [_] (future-get st))
+  (state [_] (cond (:cancelled @st) "CANCELLED" (:error @st) "FAILED" :else "SUCCESS")))
+
+(defhost ExecutorService "java.util.concurrent.ThreadPoolExecutor" [st]
+  {:ifaces [java.io.Closeable]}
+  (submit [_ task] (done-future FutureTask task))
+  (submit [_ task v] (done-future FutureTask (fn [] (run-task task) v)))
+  (execute [_ task] (try (run-task task) (catch Throwable e (uncaught (current) e))) nil)
+  (invokeAll [_ tasks] (java.util.ArrayList. (map #(done-future FutureTask %) tasks)))
+  (invokeAll [_ tasks _timeout _unit] (java.util.ArrayList. (map #(done-future FutureTask %) tasks)))
+  (invokeAny [_ tasks] (run-task (first tasks)))
+  (schedule [_ task _delay _unit] (done-future FutureTask task))
+  (scheduleAtFixedRate [_ task _delay _period _unit] (done-future FutureTask task))
+  (scheduleWithFixedDelay [_ task _delay _period _unit] (done-future FutureTask task))
+  (shutdown [_] (vswap! st assoc :shutdown true) nil)
+  (shutdownNow [_] (vswap! st assoc :shutdown true) (java.util.ArrayList.))
+  (isShutdown [_] (boolean (:shutdown @st)))
+  (isTerminated [_] (boolean (:shutdown @st)))
+  (awaitTermination [_ _timeout _unit] true)
+  (close [_] (vswap! st assoc :shutdown true) nil))
+
+(defn- executor [& _] (new* ExecutorService (volatile! {})))
+
+(defhost Executors "java.util.concurrent.Executors" []
+  {:statics {"newCachedThreadPool" executor
+             "newFixedThreadPool" executor
+             "newSingleThreadExecutor" executor
+             "newWorkStealingPool" executor
+             "newVirtualThreadPerTaskExecutor" executor
+             "newThreadPerTaskExecutor" executor
+             "newScheduledThreadPool" executor
+             "newSingleThreadScheduledExecutor" executor
+             "callable" (fn ([t] t) ([t v] (fn [] (run-task t) v)))}})
+
+(declare CompletableFuture)
+
+(defn- completed [v] (new* CompletableFuture (volatile! {:value v})))
+
+(defn- cf-then [st f]
+  (let [{:keys [value error]} @st]
+    (if error
+      (new* CompletableFuture (volatile! {:error error}))
+      (new* CompletableFuture (volatile! (try {:value (f value)} (catch Throwable e {:error e})))))))
+
+(defhost CompletableFuture "java.util.concurrent.CompletableFuture" [st]
+  {:ifaces [Future]
+   :new (fn [] (new* CompletableFuture (volatile! {:task :pending})))
+   :statics {"supplyAsync" (fn ([f] (done-future CompletableFuture f)) ([f _ex] (done-future CompletableFuture f)))
+             "runAsync" (fn ([f] (done-future CompletableFuture (fn [] (run-task f) nil))) ([f _ex] (done-future CompletableFuture (fn [] (run-task f) nil))))
+             "completedFuture" completed
+             "allOf" (fn [& _fs] (completed nil))
+             "anyOf" (fn [& fs] (let [fs (if (and (= 1 (count fs)) (not (instance? Future (first fs)))) (seq (first fs)) fs)] (first fs)))}}
+  (get [_] (future-get st))
+  (get [_ _timeout _unit] (future-get st))
+  (join [_] (future-get st))
+  (getNow [_ dflt] (if (contains? @st :task) dflt (future-get st)))
+  (deref [_] (future-get st))
+  (isDone [_] (not (contains? @st :task)))
+  (isCompletedExceptionally [_] (some? (:error @st)))
+  (complete [_ v] (if (contains? @st :task) (do (vreset! st {:value v}) true) false))
+  (completeExceptionally [_ e] (if (contains? @st :task) (do (vreset! st {:error e}) true) false))
+  (thenApply [_ f] (cf-then st #(call-fn f %)))
+  (thenApplyAsync [_ f] (cf-then st #(call-fn f %)))
+  (thenAccept [_ f] (cf-then st #(do (call-fn f %) nil)))
+  (thenRun [_ f] (cf-then st (fn [_] (run-task f) nil)))
+  (thenCompose [_ f] (cf-then st #(.get (call-fn f %))))
+  (exceptionally [_ f] (if-let [e (:error @st)] (completed (call-fn f e)) (new* CompletableFuture (volatile! @st))))
+  (handle [_ f] (completed (call-fn f (:value @st) (:error @st))))
+  (whenComplete [this f] (call-fn f (:value @st) (:error @st)) this))
+
+;; ---------------------------------------------------------------- synchronizers
+
+(defn- time-unit-ms [unit n]
+  (case (str unit)
+    "NANOSECONDS" (quot n 1000000)
+    "MICROSECONDS" (quot n 1000)
+    "MILLISECONDS" n
+    "SECONDS" (* n 1000)
+    "MINUTES" (* n 60000)
+    "HOURS" (* n 3600000)
+    "DAYS" (* n 86400000)))
+
+(def ^:private unit-ns
+  {"NANOSECONDS" 1 "MICROSECONDS" 1000 "MILLISECONDS" 1000000 "SECONDS" 1000000000
+   "MINUTES" 60000000000 "HOURS" 3600000000000 "DAYS" 86400000000000})
+
+(defn- unit-to [target] (fn [this n] (quot (* n (unit-ns (str this))) (unit-ns target))))
+
+(defenum TimeUnit "java.util.concurrent.TimeUnit"
+  ["NANOSECONDS" "MICROSECONDS" "MILLISECONDS" "SECONDS" "MINUTES" "HOURS" "DAYS"]
+  {:toNanos (unit-to "NANOSECONDS") :toMicros (unit-to "MICROSECONDS") :toMillis (unit-to "MILLISECONDS")
+   :toSeconds (unit-to "SECONDS") :toMinutes (unit-to "MINUTES") :toHours (unit-to "HOURS") :toDays (unit-to "DAYS")
+   :convert (fn [this n unit] (quot (* n (unit-ns (str unit))) (unit-ns (str this))))
+   :sleep (fn [this n] (Thread/sleep (long (time-unit-ms this n))))})
+
+(defhost CountDownLatch "java.util.concurrent.CountDownLatch" [n]
+  {:new (fn [c] (new* CountDownLatch (volatile! c)))}
+  (countDown [_] (when (pos? @n) (vswap! n dec)) nil)
+  (getCount [_] @n)
+  (await [_] nil)
+  (await [_ _timeout _unit] (zero? @n))
+  (toString [_] (str "java.util.concurrent.CountDownLatch[Count = " @n "]")))
+
+(defhost Semaphore "java.util.concurrent.Semaphore" [n]
+  {:new (fn ([c] (new* Semaphore (volatile! c))) ([c _fair] (new* Semaphore (volatile! c))))}
+  (acquire [_] (vswap! n dec) nil)
+  (acquire [_ k] (vswap! n - k) nil)
+  (tryAcquire [_] (if (pos? @n) (do (vswap! n dec) true) false))
+  (tryAcquire [_ a b] (let [k (if (integer? b) 1 a)] (if (>= @n k) (do (vswap! n - k) true) false)))
+  (tryAcquire [_ k _timeout _unit] (if (>= @n k) (do (vswap! n - k) true) false))
+  (release [_] (vswap! n inc) nil)
+  (release [_ k] (vswap! n + k) nil)
+  (availablePermits [_] @n)
+  (drainPermits [_] (let [k @n] (vreset! n 0) k)))
+
+(defhost ReentrantLock "java.util.concurrent.locks.ReentrantLock" [n]
+  {:new (fn ([] (new* ReentrantLock (volatile! 0))) ([_fair] (new* ReentrantLock (volatile! 0))))}
+  (lock [_] (vswap! n inc) nil)
+  (lockInterruptibly [_] (vswap! n inc) nil)
+  (tryLock [_] (vswap! n inc) true)
+  (tryLock [_ _timeout _unit] (vswap! n inc) true)
+  (unlock [_] (when-not (pos? @n) (throw (IllegalStateException. "unlock of an unheld lock"))) (vswap! n dec) nil)
+  (isLocked [_] (pos? @n))
+  (isHeldByCurrentThread [_] (pos? @n))
+  (getHoldCount [_] @n))
+
+(defhost LockSupport "java.util.concurrent.locks.LockSupport" []
+  {:statics {"park" (fn [& _] nil)
+             "parkNanos" (fn [& args] (Thread/sleep (long (quot (last args) 1000000))))
+             "parkUntil" (fn [& _] nil)
+             "unpark" (fn [_t] nil)}})
+
+(defhost ThreadLocal "java.lang.ThreadLocal" [v init]
+  {:new (fn [] (new* ThreadLocal (volatile! ::unset) nil))
+   :statics {"withInitial" (fn [f] (new* ThreadLocal (volatile! ::unset) f))}}
+  (get [_] (when (= ::unset @v) (vreset! v (when init (run-task init)))) @v)
+  (set [_ x] (vreset! v x) nil)
+  (remove [_] (vreset! v ::unset) nil))
+
+(defhost ThreadLocalRandom "java.util.concurrent.ThreadLocalRandom" []
+  {:statics {"current" (fn [] (new* ThreadLocalRandom))}}
+  (nextInt [_] (- (rand-int Integer/MAX_VALUE) (rand-int Integer/MAX_VALUE)))
+  (nextInt [_ n] (rand-int n))
+  (nextInt [_ lo hi] (+ lo (rand-int (- hi lo))))
+  (nextLong [_] (long (- (rand Long/MAX_VALUE) (rand Long/MAX_VALUE))))
+  (nextLong [_ n] (long (rand n)))
+  (nextLong [_ lo hi] (+ lo (long (rand (- hi lo)))))
+  (nextDouble [_] (rand))
+  (nextDouble [_ n] (rand n))
+  (nextDouble [_ lo hi] (+ lo (rand (- hi lo))))
+  (nextBoolean [_] (< (rand) 0.5)))
+
+;; ---------------------------------------------------------------- atomics
+
+(defmacro ^:private defatomic [vname cname wrap]
+  `(defhost ~vname ~cname [~'v]
+     {:new (fn ([] (new* ~vname (volatile! ~(if wrap 0 nil)))) ([x#] (new* ~vname (volatile! x#))))
+      :as (fn [this#] (deref (state this#)))}
+     (~'get [~'_] @~'v)
+     (~'getPlain [~'_] @~'v)
+     (~'getAcquire [~'_] @~'v)
+     (~'deref [~'_] @~'v)
+     (~'set [~'_ ~'x] (vreset! ~'v ~'x) nil)
+     (~'lazySet [~'_ ~'x] (vreset! ~'v ~'x) nil)
+     (~'setPlain [~'_ ~'x] (vreset! ~'v ~'x) nil)
+     (~'getAndSet [~'_ ~'x] (let [o# @~'v] (vreset! ~'v ~'x) o#))
+     (~'compareAndSet [~'_ ~'e ~'x] (if ~(if wrap `(== @~'v ~'e) `(identical? @~'v ~'e)) (do (vreset! ~'v ~'x) true) false))
+     (~'weakCompareAndSet [~'_ ~'e ~'x] (if ~(if wrap `(== @~'v ~'e) `(identical? @~'v ~'e)) (do (vreset! ~'v ~'x) true) false))
+     (~'updateAndGet [~'_ ~'f] (vswap! ~'v #(~@(if wrap [wrap] []) (call-fn ~'f %))))
+     (~'getAndUpdate [~'_ ~'f] (let [o# @~'v] (vswap! ~'v #(~@(if wrap [wrap] []) (call-fn ~'f %))) o#))
+     (~'accumulateAndGet [~'_ ~'x ~'f] (vswap! ~'v #(~@(if wrap [wrap] []) (call-fn ~'f % ~'x))))
+     (~'getAndAccumulate [~'_ ~'x ~'f] (let [o# @~'v] (vswap! ~'v #(~@(if wrap [wrap] []) (call-fn ~'f % ~'x))) o#))
+     ~@(when wrap
+         [`(~'incrementAndGet [~'_] (vswap! ~'v #(~wrap (inc %))))
+          `(~'decrementAndGet [~'_] (vswap! ~'v #(~wrap (dec %))))
+          `(~'getAndIncrement [~'_] (let [o# @~'v] (vswap! ~'v #(~wrap (inc %))) o#))
+          `(~'getAndDecrement [~'_] (let [o# @~'v] (vswap! ~'v #(~wrap (dec %))) o#))
+          `(~'addAndGet [~'_ ~'d] (vswap! ~'v #(~wrap (+ % ~'d))))
+          `(~'getAndAdd [~'_ ~'d] (let [o# @~'v] (vswap! ~'v #(~wrap (+ % ~'d))) o#))
+          `(~'intValue [~'_] (unchecked-int @~'v))
+          `(~'longValue [~'_] (long @~'v))
+          `(~'doubleValue [~'_] (double @~'v))])
+     (~'toString [~'_] (str @~'v))))
+
+(defatomic AtomicInteger "java.util.concurrent.atomic.AtomicInteger" unchecked-int)
+(defatomic AtomicLong "java.util.concurrent.atomic.AtomicLong" unchecked-long)
+(defatomic AtomicReference "java.util.concurrent.atomic.AtomicReference" nil)
+
+;; ---------------------------------------------------------------- queues
+
+(defn- empty-take []
+  (throw (IllegalStateException. "take on an empty queue: no other thread can fill it in fastbb")))
+
+(defmacro ^:private defqueue [vname cname]
+  `(deflist ~vname ~cname [java.util.Queue] nil
+     (~'put [~'_ ~'x] (vswap! ~'a conj ~'x) nil)
+     (~'offer [~'_ ~'x] (vswap! ~'a conj ~'x) true)
+     (~'offer [~'_ ~'x ~'_timeout ~'_unit] (vswap! ~'a conj ~'x) true)
+     (~'take [~'_] (if (seq @~'a) (let [x# (first @~'a)] (vswap! ~'a subvec 1) x#) (empty-take)))
+     (~'poll [~'_] (when (seq @~'a) (let [x# (first @~'a)] (vswap! ~'a subvec 1) x#)))
+     (~'poll [~'_ ~'timeout ~'unit] (if (seq @~'a)
+                                      (let [x# (first @~'a)] (vswap! ~'a subvec 1) x#)
+                                      (do (Thread/sleep (long (time-unit-ms ~'unit ~'timeout))) nil)))
+     (~'peek [~'_] (first @~'a))
+     (~'element [~'_] (if (seq @~'a) (first @~'a) (throw (java.util.NoSuchElementException.))))
+     (~'remainingCapacity [~'_] Integer/MAX_VALUE)
+     (~'drainTo [~'_ ~'c] (let [xs# @~'a] (vreset! ~'a []) (doseq [x# xs#] (.add ~'c x#)) (count xs#)))
+     (~'drainTo [~'_ ~'c ~'n] (let [xs# (take ~'n @~'a)] (vswap! ~'a #(vec (drop ~'n %))) (doseq [x# xs#] (.add ~'c x#)) (count xs#)))))
+
+(def ^:private Queue (fastbb.impl/host-class* "java.util.Queue" nil [java.util.Collection] [] {}))
+
+(defqueue LinkedBlockingQueue "java.util.concurrent.LinkedBlockingQueue")
+(defqueue ArrayBlockingQueue "java.util.concurrent.ArrayBlockingQueue")
+(defqueue SynchronousQueue "java.util.concurrent.SynchronousQueue")

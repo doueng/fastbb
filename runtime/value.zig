@@ -486,6 +486,8 @@ pub const Var = extern struct {
     /// Set while a thread binding exists, so deref of a var never bound
     /// skips the binding stack.
     bound_count: u32,
+    /// Creation order: SCI's namespace maps list vars in it (ns-interns).
+    serial: u32 = 0,
 };
 
 pub const Namespace = extern struct {

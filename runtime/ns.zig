@@ -251,6 +251,9 @@ pub fn nsName(n: *value.Namespace) []u8 {
     return n.name.name.as(value.Str).bytes();
 }
 
+/// Vars made so far, numbering them in creation order (Var.serial).
+pub var var_serial: u32 = 0;
+
 /// The var ns/sym, created unbound if absent (def, declare, intern).
 pub fn internVar(n: *value.Namespace, s: *value.Symbol) E!*value.Var {
     const d = data(n);
@@ -258,7 +261,8 @@ pub fn internVar(n: *value.Namespace, s: *value.Symbol) E!*value.Var {
         if (m.is(.var_) and m.as(value.Var).ns == n) return m.as(value.Var);
     }
     const v = try heap.alloc(value.Var, 0);
-    v.* = .{ .h = .{ .tag = .var_ }, .ns = n, .sym = s.base, .root = .unbound, .meta = .nil, .dynamic = false, .macro = false, .private = false, .meta_done = false, .bound_count = 0 };
+    var_serial += 1;
+    v.* = .{ .h = .{ .tag = .var_ }, .ns = n, .sym = s.base, .root = .unbound, .meta = .nil, .dynamic = false, .macro = false, .private = false, .meta_done = false, .bound_count = 0, .serial = var_serial };
     try d.mappings.put(s, Value.fromObj(v));
     return v;
 }

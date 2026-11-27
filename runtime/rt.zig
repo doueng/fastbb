@@ -662,7 +662,21 @@ pub var loaded: ns.SymTable = .{};
 pub fn loadString(src: []const u8, file: Value) E!Value {
     var r = reader.Reader{ .src = src, .locs = !booting };
     var last: Value = .nil;
-    try eval.pushBindings(try coll.mapFromKvs(&.{ Value.fromObj(ns_var), Value.fromObj(currentNs()), Value.fromObj(file_var), file }, false));
+    // As Clojure's load: *ns*, *file*, and the flags a file may set!.
+    var kvs: [8]Value = undefined;
+    var n: usize = 0;
+    for ([_]Value{ Value.fromObj(ns_var), Value.fromObj(currentNs()), Value.fromObj(file_var), file }) |x| {
+        kvs[n] = x;
+        n += 1;
+    }
+    if (!booting) for ([_][]const u8{ "*warn-on-reflection*", "*unchecked-math*" }) |name| {
+        if (ns.lookup(ns.core, try ns.intern(null, name))) |v| if (v.is(.var_)) {
+            kvs[n] = v;
+            kvs[n + 1] = try eval.deref(v.as(value.Var));
+            n += 2;
+        };
+    };
+    try eval.pushBindings(try coll.mapFromKvs(kvs[0..n], false));
     defer eval.popBindings();
     var forms: u64 = 0;
     while (try r.read()) |form| : (forms += 1) {

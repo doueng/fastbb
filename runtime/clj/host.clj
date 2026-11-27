@@ -37,6 +37,25 @@
 
 (defn interface* [cname] (fastbb.impl/host-class* cname nil [] [] {}))
 
+(defmacro defenum
+  "An enum class: its constants as statics, with valueOf and values."
+  [vname cname names & [extra-methods]]
+  `(do (def ~vname (fastbb.impl/host-class* ~cname nil [Comparable] '[~'nm ~'ord] {}))
+       (let [consts# (mapv (fn [n# i#] (fastbb.impl/host-new* ~vname n# i#)) ~names (range))
+             by-name# (zipmap ~names consts#)
+             nm# (fn [this#] (fastbb.impl/field* this# 0))]
+         (fastbb.impl/set-methods*
+          ~vname
+          (merge
+           {:toString nm#
+            :name nm#
+            :ordinal (fn [this#] (fastbb.impl/field* this# 1))
+            :compareTo (fn [this# o#] (compare (fastbb.impl/field* this# 1) (fastbb.impl/field* o# 1)))
+            :fastbb/statics (assoc by-name#
+                                   "valueOf" (fn [n#] (or (by-name# n#) (throw (IllegalArgumentException. (str "No enum constant " ~cname "." n#)))))
+                                   "values" (fn [] (object-array consts#)))}
+           ~extra-methods)))))
+
 ;; ---------------------------------------------------------------- paths
 
 (defn normalize-path*

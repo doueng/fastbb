@@ -425,6 +425,21 @@
          new-sigs (map fn-arity* sigs)]
     (with-meta (if name (list* 'fn* name new-sigs) (cons 'fn* new-sigs)) (meta &form))))
 
+;; defmacro again, now that fn destructures its parameters.
+(def defmacro
+  (fn* defmacro [&form &env name & decl]
+    (let* [doc (if (string? (first decl)) (first decl) nil)
+           decl (if doc (next decl) decl)
+           attr (if (map? (first decl)) (first decl) nil)
+           decl (if attr (next decl) decl)
+           arities (if (vector? (first decl)) (list decl) decl)
+           add-env (fn* [arity] (cons (vec (list* '&form '&env (first arity))) (rest arity)))]
+      (list 'do
+            (list 'def (with-meta name (merge-meta* (if doc {:doc doc} nil) attr)) (cons 'clojure.core/fn (cons name (map add-env arities))))
+            (list 'fastbb.impl/set-macro* (list 'var name))
+            (list 'var name)))))
+(fastbb.impl/set-macro* (var defmacro))
+
 (defmacro loop [bindings & body]
   (when-not (vector? bindings) (throw (ex-info "let requires a vector for its binding" {:type :sci/error})))
   (when-not (even? (count bindings)) (throw (ex-info "let requires an even number of forms in binding vector" {:type :sci/error})))

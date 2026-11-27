@@ -511,7 +511,33 @@ fn inNs(args: []Value) E!Value {
 fn nsTable(n: *value.Namespace, which: u8) E!Value {
     var m = coll.empty_map;
     const d = ns.data(n);
+    // Vars in creation order, as SCI's maps assoc them; a namespace past
+    // the buffer keeps its table order.
+    const Mapping = struct { serial: u32, k: ?*value.Symbol, v: Value };
+    var buf: [2048]Mapping = undefined;
+    var ks: [2048]?*value.Symbol = undefined;
+    var vs: [2048]Value = undefined;
+    var count: usize = 0;
     for (d.mappings.keys, d.mappings.vals) |k, v| {
+        if (k == null) continue;
+        if (count < buf.len) buf[count] = .{ .serial = if (v.is(.var_)) v.as(value.Var).serial else std.math.maxInt(u32), .k = k, .v = v };
+        count += 1;
+    }
+    const sorted = count <= buf.len;
+    if (sorted) {
+        std.mem.sort(Mapping, buf[0..count], {}, struct {
+            fn lt(_: void, a: Mapping, b: Mapping) bool {
+                return a.serial < b.serial;
+            }
+        }.lt);
+        for (buf[0..count], 0..) |e, i| {
+            ks[i] = e.k;
+            vs[i] = e.v;
+        }
+    }
+    const keys: []const ?*value.Symbol = if (sorted) ks[0..count] else d.mappings.keys;
+    const vals: []const Value = if (sorted) vs[0..count] else d.mappings.vals;
+    for (keys, vals) |k, v| {
         const s = k orelse continue;
         if (!v.is(.var_)) {
             if (which == 2) m = try coll.mapAssoc(m, Value.fromObj(s), v);

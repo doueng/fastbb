@@ -34,6 +34,9 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.datafy", .src = @embedFile("clj/datafy.clj") },
     .{ .name = "clojure.pprint", .src = @embedFile("clj/pprint.clj") },
     .{ .name = "clojure.repl", .src = @embedFile("clj/repl.clj") },
+    .{ .name = "clojure.template", .src = @embedFile("clj/template.clj") },
+    .{ .name = "clojure.stacktrace", .src = @embedFile("clj/stacktrace.clj") },
+    .{ .name = "clojure.test", .src = @embedFile("clj/test.clj") },
 };
 
 var exit_code: u8 = 0;
