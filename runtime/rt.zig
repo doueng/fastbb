@@ -377,11 +377,33 @@ pub fn classOf(v: Value) E!Value {
 /// reify instance, or null when it has none.
 pub fn objMethod(x: Value, name: []const u8) E!?Value {
     if (!x.is(.record)) return null;
+    return objMethodKw(x, try methodKeyword(name));
+}
+
+/// objMethod by the method's keyword, as protocol dispatch has it.
+pub fn objMethodKw(x: Value, kw: Value) E!?Value {
+    if (!x.is(.record)) return null;
+    std.debug.assert(kw.is(.keyword));
     const r = x.as(value.Record);
     const m = if (r.class.kind == 2) r.fields()[0] else r.class.methods;
     if (m == .nil) return null;
-    const f = try coll.mapGet(m, try ns.keyword(.nil, try str.fromBytes(name)), .unbound);
+    const f = try coll.mapGet(m, kw, .unbound);
     return if (f == .unbound) null else f;
+}
+
+/// Interned keywords of method names, so a lookup on the hot paths (get on
+/// a record asks for valAt) neither allocates nor interns. A slot is
+/// trusted only when its keyword's name is the name asked for.
+var method_kws: [64]Value = [_]Value{.nil} ** 64;
+
+fn methodKeyword(name: []const u8) E!Value {
+    std.debug.assert(name.len > 0);
+    const slot = (name.len *% 31 +% name[0] *% 7 +% name[name.len - 1]) & (method_kws.len - 1);
+    const c = method_kws[slot];
+    if (c != .nil and std.mem.eql(u8, c.as(value.Keyword).sym.name.as(value.Str).bytes(), name)) return c;
+    const k = try ns.keyword(.nil, try str.fromBytes(name));
+    method_kws[slot] = k;
+    return k;
 }
 
 /// Call an interface method fn with this before args.

@@ -412,7 +412,7 @@ inline fn prim1Fast(op: PrimOp, a: Value) ?Value {
 inline fn prim2Fast(op: PrimOp, a: Value, b: Value) ?Value {
     if (op == .identical) return Value.bool_(a == b);
     if (op == .eq and a == b and !a.isObj()) return .true;
-    if (!a.isFix() or !b.isFix()) return null;
+    if (!a.isFix() or !b.isFix()) return cmpFloat(op, a, b);
     const x = a.fix();
     const y = b.fix();
     return switch (op) {
@@ -431,6 +431,24 @@ inline fn prim2Fast(op: PrimOp, a: Value, b: Value) ?Value {
         .bit_or => Value.makeFix(x | y),
         .bit_xor => Value.makeFix(x ^ y),
         else => null,
+    };
+}
+
+/// A comparison with a double on either side ((< x 1e15)): as doubles, the
+/// long converted, as Clojure's Numbers compares them; NaN compares false.
+inline fn cmpFloat(op: PrimOp, a: Value, b: Value) ?Value {
+    switch (op) {
+        .lt, .gt, .le, .ge => {},
+        else => return null,
+    }
+    const x: f64 = if (a.isFix()) @floatFromInt(a.fix()) else if (a.is(.double)) a.as(value.Double).v else return null;
+    const y: f64 = if (b.isFix()) @floatFromInt(b.fix()) else if (b.is(.double)) b.as(value.Double).v else return null;
+    return switch (op) {
+        .lt => Value.bool_(x < y),
+        .gt => Value.bool_(x > y),
+        .le => Value.bool_(x <= y),
+        .ge => Value.bool_(x >= y),
+        else => unreachable,
     };
 }
 

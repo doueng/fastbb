@@ -180,6 +180,9 @@ pub fn toLong(v: Value) E!i64 {
 }
 
 pub fn notNumber(v: Value) E {
+    // nil is a NullPointerException with no message, as Clojure's Numbers
+    // unboxing it is (corpus case core-arith-nil).
+    if (v == .nil) return err.throwValue(try err.make(.NullPointerException, .nil, .nil, .nil));
     var b = str.Builder{};
     printer.className(&b, v) catch {};
     return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.Number", .{b.slice()});

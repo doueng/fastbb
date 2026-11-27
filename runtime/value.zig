@@ -135,6 +135,7 @@ pub const Tag = enum(u8) {
     array,
     iter_seq,
     matcher,
+    anode,
 };
 
 /// Every heap object starts with this header.
@@ -358,6 +359,17 @@ pub const HNode = extern struct {
     pub inline fn slots(self: *HNode) []Value {
         return T.items(self);
     }
+};
+
+/// ArrayNode: a child node or nil for each of the 32 hash fragments, once a
+/// bitmap node would pass 16 entries (Clojure's PersistentHashMap); an
+/// assoc copies 32 slots instead of up to 64.
+pub const ANode = extern struct {
+    pub const tag = Tag.anode;
+    h: Obj,
+    count: u32, // children that are not nil
+    pad: u32 = 0,
+    nodes: [32]Value,
 };
 
 /// HashCollisionNode: keys with one full hash, insertion order.

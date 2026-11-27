@@ -944,6 +944,43 @@ fn cantAssoc(c: Value) E {
     return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Associative", .{try className(c)});
 }
 
+/// (update-in m ks f & args), natively: the path's maps read down with get,
+/// f called on the leaf, the results assoc'd back up, as clojure.core's
+/// recursion does; an empty path is the nil key, as there.
+fn updateInF(args: []Value) E!Value {
+    try arity(args, 3, std.math.maxInt(usize), "update-in");
+    var keys: [limits.update_in_depth_max]Value = undefined;
+    var maps: [limits.update_in_depth_max]Value = undefined;
+    var n: usize = 0;
+    var s = try seq.seq(args[1]);
+    while (s != .nil) : (n += 1) {
+        if (n == keys.len) return err.throwf(.IllegalArgumentException, "update-in path longer than {d} keys (limits.update_in_depth_max)", .{keys.len});
+        keys[n] = try seq.first(s);
+        s = try seq.next(s);
+    }
+    if (n == 0) {
+        keys[0] = .nil;
+        n = 1;
+    }
+    maps[0] = args[0];
+    for (1..n) |i| maps[i] = try rt.get(maps[i - 1], keys[i - 1], .nil);
+    const extra = args[3..];
+    var buf: [17]Value = undefined;
+    const call_args: []Value = if (extra.len + 1 <= buf.len) buf[0 .. extra.len + 1] else blk: {
+        const p: [*]Value = @ptrCast(@alignCast(try heap.bytes((extra.len + 1) * 8)));
+        break :blk p[0 .. extra.len + 1];
+    };
+    call_args[0] = try rt.get(maps[n - 1], keys[n - 1], .nil);
+    @memcpy(call_args[1..], extra);
+    var r = try eval.call(args[2], call_args);
+    var i = n;
+    while (i > 0) {
+        i -= 1;
+        r = try assoc1(maps[i], keys[i], r);
+    }
+    return r;
+}
+
 fn assocF(args: []Value) E!Value {
     if (args.len < 3 or args.len % 2 == 0) {
         if (args.len >= 3) return err.throwf(.IllegalArgumentException, "assoc expects even number of arguments after map/vector, found odd number", .{});
@@ -1514,11 +1551,58 @@ fn fieldOf(args: []Value) E!Value {
     return r.fields()[@intCast(i)];
 }
 
+/// (protocol-hit* proto mk x): the implementation of protocol method mk
+/// for x, when x has it as a method or protocol-cached* (core.clj) cached it
+/// for x's class under the protocol's current impls; else nil, and the
+/// protocol's Clojure path decides. Here, so a protocol call costs one
+/// native call when it hits.
+/// (multi-hit* state cache dv): the method a multimethod's lookup cached
+/// for dispatch value dv, while its state and hierarchy are the values it
+/// was cached under; else nil, and the lookup in core.clj decides.
+fn multiHit(args: []Value) E!Value {
+    try arity(args, 3, 3, "multi-hit*");
+    if (!args[0].is(.atom) or !args[1].is(.volatile_)) return .nil;
+    const s = args[0].as(value.Atom).val;
+    const c = args[1].as(value.Volatile).val;
+    if (!c.is(.vector) or coll.vecCount(c) != 3) return .nil;
+    if (coll.vecNth(c, 0) != s) return .nil;
+    if (multi_kw == .nil) multi_kw = try ns.kw("hierarchy");
+    var h = try coll.mapGet(s, multi_kw, .nil);
+    if (h.is(.var_)) h = try eval.deref(h.as(value.Var));
+    if (h.is(.atom)) h = h.as(value.Atom).val;
+    if (coll.vecNth(c, 1) != h) return .nil;
+    return coll.mapGet(coll.vecNth(c, 2), args[2], .nil);
+}
+
+var multi_kw: Value = .nil;
+
+var proto_kws: [3]Value = .{ .nil, .nil, .nil };
+
+fn protocolHit(args: []Value) E!Value {
+    try arity(args, 3, 3, "protocol-hit*");
+    const proto = args[0];
+    const mk = args[1];
+    if (!mk.is(.keyword) or !coll.isMap(proto)) return .nil;
+    if (try rt.objMethodKw(args[2], mk)) |f| return f;
+    if (proto_kws[0] == .nil) proto_kws = .{ try ns.kw("cache"), try ns.kw("impls"), try ns.kw("inline") };
+    const cache = try coll.mapGet(proto, proto_kws[0], .nil);
+    if (!cache.is(.volatile_)) return .nil;
+    const k = cache.as(value.Volatile).val;
+    if (!k.is(.vector) or coll.vecCount(k) != 3) return .nil;
+    const impls = try coll.mapGet(proto, proto_kws[1], .nil);
+    const inline_ = try coll.mapGet(proto, proto_kws[2], .nil);
+    if (!impls.is(.atom) or !inline_.is(.atom)) return .nil;
+    if (coll.vecNth(k, 0) != impls.as(value.Atom).val or coll.vecNth(k, 1) != inline_.as(value.Atom).val) return .nil;
+    const by_mk = try coll.mapGet(coll.vecNth(k, 2), mk, .nil);
+    if (by_mk == .nil) return .nil;
+    return coll.mapGet(by_mk, try rt.classOf(args[2]), .nil);
+}
+
 /// (method* x :name): the fn of an interface or reify method of x, or nil.
 fn methodOf(args: []Value) E!Value {
     try arity(args, 2, 2, "method*");
     if (!args[1].is(.keyword)) return .nil;
-    return (try rt.objMethod(args[0], args[1].as(value.Keyword).sym.name.as(value.Str).bytes())) orelse .nil;
+    return (try rt.objMethodKw(args[0], args[1])) orelse .nil;
 }
 
 fn recordFromMap(args: []Value) E!Value {
@@ -1841,6 +1925,7 @@ pub const entries = [_]Entry{
     .{ .name = "count", .f = countF },
     .{ .name = "conj", .f = conjF },
     .{ .name = "assoc", .f = assocF },
+    .{ .name = "update-in", .f = updateInF },
     .{ .name = "dissoc", .f = dissocF },
     .{ .name = "disj", .f = disjF },
     .{ .name = "get", .f = getF },
@@ -1885,6 +1970,8 @@ pub const entries = [_]Entry{
     .{ .name = "make-reify-class*", .f = makeReifyClass, .internal = true },
     .{ .name = "reify*", .f = reifyInstance, .internal = true },
     .{ .name = "method*", .f = methodOf, .internal = true },
+    .{ .name = "protocol-hit*", .f = protocolHit, .internal = true },
+    .{ .name = "multi-hit*", .f = multiHit, .internal = true },
     .{ .name = "field*", .f = fieldOf, .internal = true },
     .{ .name = "class-supers*", .f = superClasses, .internal = true },
     .{ .name = "all-classes*", .f = allClasses, .internal = true },

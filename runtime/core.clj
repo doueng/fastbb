@@ -907,20 +907,6 @@
   ([m k f x y] (assoc m k (f (get m k) x y)))
   ([m k f x y z] (assoc m k (f (get m k) x y z)))
   ([m k f x y z & more] (assoc m k (apply f (get m k) x y z more))))
-;; Fixed arities: no closure or apply per call on the common paths.
-(defn update-in
-  ([m ks f]
-   (let* [k (first ks) ks (next ks)]
-     (if ks (assoc m k (update-in (get m k) ks f)) (assoc m k (f (get m k))))))
-  ([m ks f a]
-   (let* [k (first ks) ks (next ks)]
-     (if ks (assoc m k (update-in (get m k) ks f a)) (assoc m k (f (get m k) a)))))
-  ([m ks f a b]
-   (let* [k (first ks) ks (next ks)]
-     (if ks (assoc m k (update-in (get m k) ks f a b)) (assoc m k (f (get m k) a b)))))
-  ([m ks f a b & more]
-   (let* [k (first ks) ks (next ks)]
-     (if ks (assoc m k (apply update-in (get m k) ks f a b more)) (assoc m k (apply f (get m k) a b more))))))
 (defn update-keys [m f] (with-meta (persistent! (reduce-kv (fn [acc k v] (assoc! acc (f k) v)) (transient {}) m)) (meta m)))
 (defn update-vals [m f] (with-meta (persistent! (reduce-kv (fn [acc k v] (assoc! acc k (f v))) (transient (empty m)) m)) (meta m)))
 (defn find-keyword* [x] x)
@@ -1042,14 +1028,34 @@
                            nil methods)]
           (when best (second best)))
         (get methods default))))
+(defn- multi-hierarchy* [s]
+  (let [h (:hierarchy s) h (if (var? h) @h h)]
+    (if (instance? clojure.lang.Atom h) @h h)))
 (defn make-multifn* [name dispatch-fn default hierarchy]
   (let [state (atom {:name name :dispatch-fn dispatch-fn :default default :hierarchy hierarchy :methods {} :prefers {}})
-        f (fn [& args]
-            (let [dv (apply dispatch-fn args)
-                  m (find-method* state dv)]
-              (if m
-                (apply m args)
-                (throw (new IllegalArgumentException (str "No method in multimethod '" name "' for dispatch value: " (pr-str dv)))))))]
+        ;; The method found for each dispatch value, kept while the methods,
+        ;; prefers and hierarchy it was found under are the same values, as
+        ;; Clojure's MultiFn caches against its hierarchy.
+        cache (volatile! [nil nil {}])
+        lookup (fn [dv]
+                 (let [s @state
+                       h (multi-hierarchy* s)
+                       c @cache
+                       hit (if (and (identical? (nth c 0) s) (identical? (nth c 1) h)) (get (nth c 2) dv ::none) ::none)]
+                   (if (identical? hit ::none)
+                     (let [m (find-method* state dv)
+                           known (if (and (identical? (nth c 0) s) (identical? (nth c 1) h)) (nth c 2) {})]
+                       ;; Only methods found: multi-hit* reads nil as not cached.
+                       (when m (vreset! cache [s h (assoc known dv m)]))
+                       m)
+                     hit)))
+        no-method (fn [dv] (throw (new IllegalArgumentException (str "No method in multimethod '" name "' for dispatch value: " (pr-str dv)))))
+        f (fn
+            ([] (let [dv (dispatch-fn) m (lookup dv)] (if m (m) (no-method dv))))
+            ([a] (let [dv (dispatch-fn a) m (or (fastbb.impl/multi-hit* state cache dv) (lookup dv))] (if m (m a) (no-method dv))))
+            ([a b] (let [dv (dispatch-fn a b) m (or (fastbb.impl/multi-hit* state cache dv) (lookup dv))] (if m (m a b) (no-method dv))))
+            ([a b c] (let [dv (dispatch-fn a b c) m (lookup dv)] (if m (m a b c) (no-method dv))))
+            ([a b c & more] (let [dv (apply dispatch-fn a b c more) m (lookup dv)] (if m (apply m a b c more) (no-method dv)))))]
     (with-meta f {:fastbb.impl/multifn state})))
 (defmacro defmulti [mm-name & options]
   (let [docstring (if (string? (first options)) (first options) nil)
@@ -1103,8 +1109,25 @@
         (get-in impls [c mk])
         (some (fn [k] (get-in impls [k mk])) (fastbb.impl/class-supers* c))
         (get-in impls [java.lang.Object mk]))))
+(defn- protocol-cached* [proto mk x]
+  ;; By class, while the protocol's impls and inline sets are the values it
+  ;; was found under, as Clojure's MethodImplCache keeps it per class.
+  (let [c (class x)
+        impls @(:impls proto)
+        inl @(:inline proto)
+        cache (:cache proto)
+        k @cache
+        valid (and (identical? (nth k 0) impls) (identical? (nth k 1) inl))
+        hit (if valid (get (get (nth k 2) mk) c ::none) ::none)]
+    (if (identical? hit ::none)
+      (let [f (protocol-impl* proto mk x)]
+        (vreset! cache [impls inl (assoc-in (if valid (nth k 2) {}) [mk c] f)])
+        f)
+      hit)))
 (defn protocol-dispatch* [proto mk pvar x]
-  (or (protocol-impl* proto mk x)
+  (or (if (or (:extend-via-metadata proto) (nil? (:cache proto)))
+        (protocol-impl* proto mk x)
+        (or (fastbb.impl/method* x mk) (protocol-cached* proto mk x)))
       (throw (new IllegalArgumentException
                   (if (= 'clojure.core (:ns proto))
                     (str "No implementation of method: " mk " of protocol: " (pr-str pvar) " found for class: " (if (nil? x) "nil" (.getName (class x))))
@@ -1119,7 +1142,7 @@
         sigs (drop-while #(not (seq? %)) sigs)
         pv (gensym "pvar__")]
     `(do
-       (defonce ~pname {:name '~pname :ns '~(ns-name *ns*) :impls (atom {}) :inline (atom #{})
+       (defonce ~pname {:name '~pname :ns '~(ns-name *ns*) :impls (atom {}) :inline (atom #{}) :cache (volatile! [nil nil {}])
                         :extend-via-metadata ~(:extend-via-metadata opts) :methods '~(vec (map first sigs)) :var (var ~pname)
                         :sigs '~(into {} (map (fn [[mname & more]]
                                                 [(keyword (name mname))
@@ -1131,7 +1154,8 @@
                   `(defn ~(with-meta mname {:protocol `(var ~pname)})
                      ~@(map (fn [args]
                               (let [as (vec (map (fn [_] (gensym "a")) args))]
-                                `(~as ((protocol-dispatch* ~pname ~mk (var ~pname) ~(first as)) ~@as))))
+                                `(~as (let [f# (fastbb.impl/protocol-hit* ~pname ~mk ~(first as))]
+                                        (if f# (f# ~@as) ((protocol-dispatch* ~pname ~mk (var ~pname) ~(first as)) ~@as))))))
                             arglists))))
               sigs)
        '~pname)))

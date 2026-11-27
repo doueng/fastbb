@@ -36,6 +36,11 @@
   :tags #{:specials},
   :program
   "[(if nil 1 2) (if false 1 2) (if 0 1 2) (if \"\" 1 2) (if [] 1)]"}
+ {:id :core-arith-nil,
+  :layer :core,
+  :tags #{:numbers :errors},
+  :program
+  "(mapv (fn [f] (try (f) (catch Exception e [(str (type e)) (ex-message e)]))) [#(+ 1 nil) #(inc nil) #(< 1 nil) #(update {} :a inc) #(+ 1 \"a\")])"}
  {:id :core-special-do,
   :layer :core,
   :tags #{:specials},

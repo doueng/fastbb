@@ -391,8 +391,59 @@ fn createNode(shift: u32, k1: Value, v1: Value, h2: u32, k2: Value, v2: Value) E
     return nodeAssoc(a, shift, h2, k2, v2, &added);
 }
 
+/// The node for one entry one level down, as an array node's child.
+fn single(shift: u32, h: u32, k: Value, x: Value) E!Value {
+    var added = false;
+    return nodeAssoc(Value.fromObj(try hnode(0, 0)), shift, h, k, x, &added);
+}
+
+fn anodeCopy(node: *value.ANode, count: u32) E!*value.ANode {
+    std.debug.assert(count <= 32);
+    const r = try heap.alloc(value.ANode, 0);
+    r.count = count;
+    r.nodes = node.nodes;
+    return r;
+}
+
+fn anodeAssoc(nv: Value, shift: u32, h: u32, k: Value, x: Value, added: *bool) E!Value {
+    const node = nv.as(value.ANode);
+    const i = mask(h, shift);
+    const child = node.nodes[i];
+    if (child == .nil) {
+        added.* = true;
+        const r = try anodeCopy(node, node.count + 1);
+        r.nodes[i] = try single(shift + 5, h, k, x);
+        return Value.fromObj(r);
+    }
+    const n = try nodeAssoc(child, shift + 5, h, k, x, added);
+    if (n == child) return nv;
+    const r = try anodeCopy(node, node.count);
+    r.nodes[i] = n;
+    return Value.fromObj(r);
+}
+
+/// A bitmap node of 16 entries taking a 17th: every entry one level down,
+/// in an array node, as Clojure's BitmapIndexedNode.assoc does.
+fn toArrayNode(node: *value.HNode, shift: u32, h: u32, k: Value, x: Value) E!Value {
+    std.debug.assert(@popCount(node.bitmap) >= 16);
+    const r = try heap.alloc(value.ANode, 0);
+    r.nodes = [_]Value{.nil} ** 32;
+    const s = node.slots();
+    var j: usize = 0;
+    for (0..32) |b| {
+        if (node.bitmap & (@as(u32, 1) << @intCast(b)) == 0) continue;
+        r.nodes[b] = if (s[j] == .unbound) s[j + 1] else try single(shift + 5, try eq.hasheq(s[j]), s[j], s[j + 1]);
+        j += 2;
+    }
+    std.debug.assert(j == s.len);
+    r.nodes[mask(h, shift)] = try single(shift + 5, h, k, x);
+    r.count = @popCount(node.bitmap) + 1;
+    return Value.fromObj(r);
+}
+
 fn nodeAssoc(nv: Value, shift: u32, h: u32, k: Value, x: Value, added: *bool) E!Value {
     if (nv.is(.cnode)) return cnodeAssoc(nv, shift, h, k, x, added);
+    if (nv.is(.anode)) return anodeAssoc(nv, shift, h, k, x, added);
     const node = nv.as(value.HNode);
     const bit = bitpos(h, shift);
     const idx = 2 * bitIndex(node.bitmap, bit);
@@ -413,6 +464,10 @@ fn nodeAssoc(nv: Value, shift: u32, h: u32, k: Value, x: Value, added: *bool) E!
         const r = try hnodeSet(node, idx, .unbound);
         r.as(value.HNode).slots()[idx + 1] = try createNode(shift + 5, key, val, h, k, x);
         return r;
+    }
+    if (@popCount(node.bitmap) >= 16) {
+        added.* = true;
+        return toArrayNode(node, shift, h, k, x);
     }
     const r = try hnode(node.bitmap | bit, node.len + 2);
     const rs = r.slots();
@@ -477,6 +532,11 @@ fn nodeFind(root: Value, h: u32, k: Value) E!?Found {
             }
             return null;
         }
+        if (nv.is(.anode)) {
+            nv = nv.as(value.ANode).nodes[mask(h, shift)];
+            if (nv == .nil) return null;
+            continue;
+        }
         const node = nv.as(value.HNode);
         const bit = bitpos(h, shift);
         if (node.bitmap & bit == 0) return null;
@@ -510,6 +570,7 @@ fn nodeDissoc(nv: Value, shift: u32, h: u32, k: Value) E!Value {
         }
         return nv;
     }
+    if (nv.is(.anode)) return anodeDissoc(nv, shift, h, k);
     const node = nv.as(value.HNode);
     const bit = bitpos(h, shift);
     if (node.bitmap & bit == 0) return nv;
@@ -527,6 +588,43 @@ fn nodeDissoc(nv: Value, shift: u32, h: u32, k: Value) E!Value {
         return removePair(node, bit, idx);
     }
     return nv;
+}
+
+fn anodeDissoc(nv: Value, shift: u32, h: u32, k: Value) E!Value {
+    const node = nv.as(value.ANode);
+    const i = mask(h, shift);
+    const child = node.nodes[i];
+    if (child == .nil) return nv;
+    const n = try nodeDissoc(child, shift + 5, h, k);
+    if (n == child) return nv;
+    if (n != .nil) {
+        const r = try anodeCopy(node, node.count);
+        r.nodes[i] = n;
+        return Value.fromObj(r);
+    }
+    if (node.count <= 8) return pack(node, i);
+    const r = try anodeCopy(node, node.count - 1);
+    r.nodes[i] = .nil;
+    return Value.fromObj(r);
+}
+
+/// An array node down to 8 children without the one at gone: a bitmap
+/// node holding the rest as children, as Clojure's ArrayNode.pack does.
+fn pack(node: *value.ANode, gone: usize) E!Value {
+    var bitmap: u32 = 0;
+    for (node.nodes, 0..) |c, b| {
+        if (b != gone and c != .nil) bitmap |= @as(u32, 1) << @intCast(b);
+    }
+    const r = try hnode(bitmap, 2 * @popCount(bitmap));
+    var j: usize = 0;
+    for (node.nodes, 0..) |c, b| {
+        if (b == gone or c == .nil) continue;
+        r.slots()[j] = .unbound;
+        r.slots()[j + 1] = c;
+        j += 2;
+    }
+    std.debug.assert(j == r.len and node.count - 1 == @popCount(bitmap));
+    return Value.fromObj(r);
 }
 
 fn removePair(node: *value.HNode, bit: u32, idx: usize) E!Value {
@@ -589,6 +687,12 @@ pub fn hmEach(v: Value, ctx: anytype, comptime f: fn (@TypeOf(ctx), Value, Value
 
 fn nodeEach(nv: Value, ctx: anytype, comptime f: fn (@TypeOf(ctx), Value, Value) E!void, depth: u32) E!void {
     std.debug.assert(depth <= 8);
+    if (nv.is(.anode)) {
+        for (nv.as(value.ANode).nodes) |c| {
+            if (c != .nil) try nodeEach(c, ctx, f, depth + 1);
+        }
+        return;
+    }
     const s = if (nv.is(.cnode)) nv.as(value.CNode).slots() else nv.as(value.HNode).slots();
     var i: usize = 0;
     while (i < s.len) : (i += 2) {

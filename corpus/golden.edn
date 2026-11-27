@@ -1,5 +1,10 @@
 ;; bb's Outcome for every case, by bb golden. A case with :skip is not counted.
-{:core-atom-cas {:value "[false true 3]", :out "", :exit 0},
+{:core-arith-nil
+ {:value
+  "[[\"class java.lang.NullPointerException\" nil] [\"class java.lang.NullPointerException\" nil] [\"class java.lang.NullPointerException\" nil] [\"class java.lang.NullPointerException\" nil] [\"class java.lang.ClassCastException\" \"java.lang.String cannot be cast to java.lang.Number\"]]",
+  :out "",
+  :exit 0},
+ :core-atom-cas {:value "[false true 3]", :out "", :exit 0},
  :core-atom-contention {:value "8000", :out "", :exit 0},
  :core-atom-swap {:value "[1 11 5 [5 6] [6 0] 0]", :out "", :exit 0},
  :core-atom-validator
@@ -208,7 +213,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x43f8a1b3 {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0x2ec76123 {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -324,7 +329,7 @@
  :gen-0028 {:value "-5", :out "", :exit 0},
  :gen-0029
  {:value
-  "#object[clojure.core$juxt$fn__5910 0x37b80a86 \"clojure.core$juxt$fn__5910@37b80a86\"]",
+  "#object[clojure.core$juxt$fn__5910 0x4ccaed01 \"clojure.core$juxt$fn__5910@4ccaed01\"]",
   :out "",
   :exit 0},
  :gen-0030 {:value "(-10 -8 2)", :out "", :exit 0},
@@ -1962,7 +1967,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0xb61cc6f \"sci.impl.fns$fun$arity_1__1522@b61cc6f\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x5d278ff2 \"sci.impl.fns$fun$arity_1__1522@5d278ff2\"]",
   :out "",
   :exit 0},
  :mined-c61f4456
@@ -2017,7 +2022,7 @@
  :mined-ccfe8b1b {:value "true", :out "", :exit 0},
  :mined-cd00f4ce
  {:value
-  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x1c97e69a \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@1c97e69a\"]",
+  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x2f4eec0b \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@2f4eec0b\"]",
   :out "",
   :exit 0},
  :mined-cd5b7f74 {:value "{:a 1}", :out "", :exit 0},
