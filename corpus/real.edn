@@ -1,5 +1,7 @@
 ;; Layer (d), the person's own code: their namespaces loaded unchanged from
 ;; their checkouts and called on fixed inputs. :cp is the source root.
+;; Every namespace of bbh's source (real-bbh-ns-*): each loads and has bb's
+;; public vars.
 [{:id :real-rexg-replies,
   :layer :real,
   :cp "/home/engstrand/guix/desktop/build/ghostty-rex/src",
@@ -47,4 +49,199 @@
   :layer :real,
   :cp "/home/engstrand/projects/cljsh/src",
   :program
-  "(require '[cljsh.parse :as p]) (mapv p/clj-balanced? [\"(a)\" \"(a\" \"\\\"(\\\"\" \"[{}]\"])"}]
+  "(require '[cljsh.parse :as p]) (mapv p/clj-balanced? [\"(a)\" \"(a\" \"\\\"(\\\"\" \"[{}]\"])"}
+ {:id :real-bbh-ns-bbh-acp,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.acp) (sort (map str (keys (ns-publics 'bbh.acp))))"}
+ {:id :real-bbh-ns-bbh-auth,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.auth) (sort (map str (keys (ns-publics 'bbh.auth))))"}
+ {:id :real-bbh-ns-bbh-checkpoint,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.checkpoint) (sort (map str (keys (ns-publics 'bbh.checkpoint))))"}
+ {:id :real-bbh-ns-bbh-claude,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.claude) (sort (map str (keys (ns-publics 'bbh.claude))))"}
+ {:id :real-bbh-ns-bbh-codex,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.codex) (sort (map str (keys (ns-publics 'bbh.codex))))"}
+ {:id :real-bbh-ns-bbh-conversation,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.conversation) (sort (map str (keys (ns-publics 'bbh.conversation))))"}
+ {:id :real-bbh-ns-bbh-delimiters,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.delimiters) (sort (map str (keys (ns-publics 'bbh.delimiters))))"}
+ {:id :real-bbh-ns-bbh-docs,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.docs) (sort (map str (keys (ns-publics 'bbh.docs))))"}
+ {:id :real-bbh-ns-bbh-explainer,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.explainer) (sort (map str (keys (ns-publics 'bbh.explainer))))"}
+ {:id :real-bbh-ns-bbh-heavy,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.heavy) (sort (map str (keys (ns-publics 'bbh.heavy))))"}
+ {:id :real-bbh-ns-bbh-image,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.image) (sort (map str (keys (ns-publics 'bbh.image))))"}
+ {:id :real-bbh-ns-bbh-inbox,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.inbox) (sort (map str (keys (ns-publics 'bbh.inbox))))"}
+ {:id :real-bbh-ns-bbh-llm,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.llm) (sort (map str (keys (ns-publics 'bbh.llm))))"}
+ {:id :real-bbh-ns-bbh-main,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.main) (sort (map str (keys (ns-publics 'bbh.main))))"}
+ {:id :real-bbh-ns-bbh-models,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.models) (sort (map str (keys (ns-publics 'bbh.models))))"}
+ {:id :real-bbh-ns-bbh-repl,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.repl) (sort (map str (keys (ns-publics 'bbh.repl))))"}
+ {:id :real-bbh-ns-bbh-runs,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.runs) (sort (map str (keys (ns-publics 'bbh.runs))))"}
+ {:id :real-bbh-ns-bbh-session,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.session) (sort (map str (keys (ns-publics 'bbh.session))))"}
+ {:id :real-bbh-ns-bbh-sqlite,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.sqlite) (sort (map str (keys (ns-publics 'bbh.sqlite))))"}
+ {:id :real-bbh-ns-bbh-super,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super) (sort (map str (keys (ns-publics 'bbh.super))))"}
+ {:id :real-bbh-ns-bbh-super-client,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.client) (sort (map str (keys (ns-publics 'bbh.super.client))))"}
+ {:id :real-bbh-ns-bbh-super-emacs,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.emacs) (sort (map str (keys (ns-publics 'bbh.super.emacs))))"}
+ {:id :real-bbh-ns-bbh-super-final,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.final) (sort (map str (keys (ns-publics 'bbh.super.final))))"}
+ {:id :real-bbh-ns-bbh-super-notify,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.notify) (sort (map str (keys (ns-publics 'bbh.super.notify))))"}
+ {:id :real-bbh-ns-bbh-super-pane,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.pane) (sort (map str (keys (ns-publics 'bbh.super.pane))))"}
+ {:id :real-bbh-ns-bbh-super-process,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.process) (sort (map str (keys (ns-publics 'bbh.super.process))))"}
+ {:id :real-bbh-ns-bbh-super-sandbox,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.sandbox) (sort (map str (keys (ns-publics 'bbh.super.sandbox))))"}
+ {:id :real-bbh-ns-bbh-super-sessions,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.sessions) (sort (map str (keys (ns-publics 'bbh.super.sessions))))"}
+ {:id :real-bbh-ns-bbh-super-store,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.store) (sort (map str (keys (ns-publics 'bbh.super.store))))"}
+ {:id :real-bbh-ns-bbh-super-verbs,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.verbs) (sort (map str (keys (ns-publics 'bbh.super.verbs))))"}
+ {:id :real-bbh-ns-bbh-super-voice,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.voice) (sort (map str (keys (ns-publics 'bbh.super.voice))))"}
+ {:id :real-bbh-ns-bbh-super-workspace,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.super.workspace) (sort (map str (keys (ns-publics 'bbh.super.workspace))))"}
+ {:id :real-bbh-ns-bbh-sysenv,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.sysenv) (sort (map str (keys (ns-publics 'bbh.sysenv))))"}
+ {:id :real-bbh-ns-bbh-transcript,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.transcript) (sort (map str (keys (ns-publics 'bbh.transcript))))"}
+ {:id :real-bbh-ns-bbh-usage,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.usage) (sort (map str (keys (ns-publics 'bbh.usage))))"}
+ {:id :real-bbh-ns-bbh-version,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.version) (sort (map str (keys (ns-publics 'bbh.version))))"}
+ {:id :real-bbh-ns-bbh-web,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.web) (sort (map str (keys (ns-publics 'bbh.web))))"}
+ {:id :real-bbh-ns-bbh-web-conversation,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.web.conversation) (sort (map str (keys (ns-publics 'bbh.web.conversation))))"}
+ {:id :real-bbh-ns-bbh-web-markdown,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require 'bbh.web.markdown) (sort (map str (keys (ns-publics 'bbh.web.markdown))))"}]

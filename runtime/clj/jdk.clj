@@ -392,12 +392,24 @@
           ([in _size] (new* GZIPInputStream (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :gzip)) (volatile! 0))))}
   bs)
 
-(definput InflaterInputStream "java.util.zip.InflaterInputStream" [bs pos]
+;; An Inflater only says which framing to expect: zlib, or raw deflate
+;; when nowrap.
+(defhost Inflater "java.util.zip.Inflater" [nowrap]
+  {:new (fn ([] (new* Inflater false)) ([nowrap] (new* Inflater (boolean nowrap))))}
+  (end [_] nil))
+
+;; Unlike GZIPInputStream, which reads its header when it opens, this reads
+;; and inflates its stream at the first read, so bad data throws there, as
+;; Java's does (babashka.http-client tries zlib, then raw deflate).
+(definput InflaterInputStream "java.util.zip.InflaterInputStream" [src pos]
   {:super InputStream
    :ifaces [java.io.Closeable]
-   :new (fn ([in] (new* InflaterInputStream (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :zlib)) (volatile! 0)))
-          ([in _inflater] (new* InflaterInputStream (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :zlib)) (volatile! 0))))}
-  bs)
+   :new (fn ([in] (new* InflaterInputStream (delay (vec (fastbb.impl/zip-inflate* (.readAllBytes in) :zlib))) (volatile! 0)))
+          ([in inflater] (let [kind (if (fastbb.impl/field* inflater 0) :raw :zlib)]
+                           (new* InflaterInputStream (delay (vec (fastbb.impl/zip-inflate* (.readAllBytes in) kind))) (volatile! 0))))
+          ([in inflater _size] (let [kind (if (fastbb.impl/field* inflater 0) :raw :zlib)]
+                                 (new* InflaterInputStream (delay (vec (fastbb.impl/zip-inflate* (.readAllBytes in) kind))) (volatile! 0)))))}
+  (force src))
 
 (defmacro ^:private defzip-out [vname cname container]
   `(defhost ~vname ~cname [~'out ~'buf ~'done]
@@ -447,6 +459,35 @@
   (skip [_ n] (let [k (min n (count @back))] (vswap! back #(drop k %)) (+ k (.skip in (- n k)))))
   (markSupported [_] false)
   (close [_] (.close in)))
+
+;; Streams read one after another, each closed when it runs out, as Java's.
+(defhost SequenceInputStream "java.io.SequenceInputStream" [ins]
+  {:super InputStream
+   :ifaces [java.io.Closeable]
+   :new (fn ([a b] (new* SequenceInputStream (volatile! (list a b))))
+          ([e] (new* SequenceInputStream (volatile! (seq (iterator-seq e))))))}
+  (read [_]
+    (loop []
+      (if-let [in (first @ins)]
+        (let [b (.read in)]
+          (if (neg? b) (do (.close in) (vswap! ins rest) (recur)) b))
+        -1)))
+  (read [this arr] (.read this arr 0 (alength arr)))
+  (read [_ arr off len]
+    (if (zero? len)
+      0
+      (loop []
+        (if-let [in (first @ins)]
+          (let [n (.read in arr off len)]
+            (if (neg? n) (do (.close in) (vswap! ins rest) (recur)) n))
+          -1))))
+  (readAllBytes [_]
+    (let [bs (mapcat #(seq (.readAllBytes %)) @ins)]
+      (run! #(.close %) @ins)
+      (vreset! ins ())
+      (byte-array bs)))
+  (available [_] (if-let [in (first @ins)] (.available in) 0))
+  (close [_] (run! #(.close %) @ins) (vreset! ins ()) nil))
 
 ;; ---------------------------------------------------------------- threads
 ;; fastbb runs one thread (docs/design.html): a Thread runs its body when
@@ -557,8 +598,11 @@
   (resultNow [_] (future-get st))
   (state [_] (cond (:cancelled @st) "CANCELLED" (:error @st) "FAILED" :else "SUCCESS")))
 
+(def Executor (fastbb.host/interface* "java.util.concurrent.Executor"))
+(def ExecutorServiceIface (fastbb.host/interface* "java.util.concurrent.ExecutorService"))
+
 (defhost ExecutorService "java.util.concurrent.ThreadPoolExecutor" [st]
-  {:ifaces [java.io.Closeable]}
+  {:ifaces [Executor ExecutorServiceIface java.io.Closeable]}
   (submit [_ task] (done-future FutureTask task))
   (submit [_ task v] (done-future FutureTask (fn [] (run-task task) v)))
   (execute [_ task] (try (run-task task) (catch Throwable e (uncaught (current) e))) nil)

@@ -49,6 +49,8 @@ pub const pumps_max: usize = 64;
 pub const capture_bytes_max: usize = 1 << 30;
 /// Arguments, or environment variables, of one child process.
 pub const proc_args_max: usize = 1 << 16;
+/// Bytes of the paths added to the classpath at run time (add-classpath).
+pub const classpath_added_bytes_max: usize = 16 << 10;
 /// Feature and form pairs in one #? form.
 pub const reader_cond_pairs_max: u32 = 256;
 

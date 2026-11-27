@@ -54,6 +54,16 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "babashka.fs", .src = @embedFile("clj/babashka_fs.clj") },
     .{ .name = "babashka.process", .src = @embedFile("clj/babashka_process.clj") },
     .{ .name = "clojure.java.shell", .src = @embedFile("clj/java_shell.clj") },
+    .{ .name = "babashka.classpath", .src = @embedFile("clj/babashka_classpath.clj") },
+    .{ .name = "bencode.core", .src = @embedFile("clj/bencode_core.clj") },
+    .{ .name = "babashka.http-client", .src = @embedFile("clj/babashka_http_client.clj") },
+    .{ .name = "babashka.http-client.internal", .src = @embedFile("clj/babashka_http_client_internal.clj") },
+    .{ .name = "babashka.http-client.interceptors", .src = @embedFile("clj/babashka_http_client_interceptors.clj") },
+    .{ .name = "babashka.http-client.websocket", .src = @embedFile("clj/babashka_http_client_websocket.clj") },
+    .{ .name = "babashka.http-client.internal.helpers", .src = @embedFile("clj/babashka_http_client_helpers.clj") },
+    .{ .name = "babashka.http-client.internal.multipart", .src = @embedFile("clj/babashka_http_client_multipart.clj") },
+    .{ .name = "babashka.http-client.internal.websocket", .src = @embedFile("clj/babashka_http_client_internal_websocket.clj") },
+    .{ .name = "babashka.http-client.internal.version", .src = @embedFile("clj/babashka_http_client_version.clj") },
 };
 
 /// Embedded libraries loaded at boot, and so in the core image.

@@ -284,6 +284,16 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
             const n = c.name.as(value.Str).bytes();
             return Value.bool_(n.len > 0 and n[0] == '[');
         }
+        // An array class's element type: the primitive's name, as Byte/TYPE
+        // is here, or the element class; nil for a class that is no array.
+        if (is(method, "getComponentType") and args.len == 0) {
+            const n = c.name.as(value.Str).bytes();
+            if (n.len < 2 or n[0] != '[') return .nil;
+            const prims = [_][2][]const u8{ .{ "J", "long" }, .{ "I", "int" }, .{ "D", "double" }, .{ "F", "float" }, .{ "B", "byte" }, .{ "C", "char" }, .{ "S", "short" }, .{ "Z", "boolean" } };
+            for (prims) |p| if (is(n[1..], p[0])) return try str.fromBytes(p[1]);
+            if (n[1] == 'L' and n[n.len - 1] == ';') return if (classes.byName(n[2 .. n.len - 1])) |e| Value.fromObj(e) else .nil;
+            return if (classes.byName(n[1..])) |e| Value.fromObj(e) else .nil;
+        }
         if (is(method, "isInterface") and args.len == 0) return Value.bool_(c.super == .nil and c != classes.get(.Object));
         if (is(method, "getSuperclass") and args.len == 0) return c.super;
         if (is(method, "getInterfaces") and args.len == 0) return if (c.ifaces == .nil) coll.empty_vector else c.ifaces;

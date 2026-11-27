@@ -198,6 +198,9 @@ fn objectName(b: *B, v: Value) E!void {
 }
 
 fn objectTag(b: *B, class: []const u8, v: Value) E!void {
+    // An array's class name, such as [B, is not a symbol, so Clojure prints
+    // it as a string.
+    if (class.len > 0 and class[0] == '[') return b.print("#object[\"{s}\" 0x{x} ", .{ class, identity(v) });
     try b.print("#object[{s} 0x{x} ", .{ class, identity(v) });
 }
 

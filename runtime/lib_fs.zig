@@ -4,6 +4,7 @@
 const std = @import("std");
 const value = @import("value.zig");
 const err = @import("err.zig");
+const limits = @import("limits.zig");
 const coll = @import("coll.zig");
 const num = @import("num.zig");
 const str = @import("str.zig");
@@ -156,6 +157,31 @@ fn classpathF(args: []Value) E!Value {
     return out;
 }
 
+/// Paths added at run time (babashka.classpath/add-classpath) live here,
+/// since rt.classpath holds slices and a string on the heap can move away.
+var added_paths: [limits.classpath_added_bytes_max]u8 = undefined;
+var added_used: usize = 0;
+
+/// (add-classpath* path): path joins the classpath, after the -cp entries;
+/// "a:b" adds both.
+fn addClasspathF(args: []Value) E!Value {
+    try arity(args, 1, "add-classpath*");
+    const rt = @import("rt.zig");
+    if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "add-classpath takes a string", .{});
+    var parts = std.mem.splitScalar(u8, str.bytesOf(args[0]), ':');
+    while (parts.next()) |p| {
+        if (p.len == 0) continue;
+        if (rt.classpath_len == rt.classpath.len) return err.throwf(.IllegalStateException, "classpath full: {d} entries", .{rt.classpath.len});
+        if (p.len > added_paths.len - added_used) return err.throwf(.IllegalStateException, "classpath full: limits.classpath_added_bytes_max", .{});
+        const dst = added_paths[added_used .. added_used + p.len];
+        @memcpy(dst, p);
+        added_used += p.len;
+        rt.classpath[rt.classpath_len] = dst;
+        rt.classpath_len += 1;
+    }
+    return .nil;
+}
+
 /// (file-cwd*) -> the working directory (Java's user.dir).
 fn cwdF(args: []Value) E!Value {
     try arity(args, 0, "file-cwd*");
@@ -256,6 +282,7 @@ pub const entries = [_]Entry{
     .{ .name = "file-cwd*", .f = cwdF, .internal = true },
     .{ .name = "file-writer*", .f = writerF, .internal = true },
     .{ .name = "classpath*", .f = classpathF, .internal = true },
+    .{ .name = "add-classpath*", .f = addClasspathF, .internal = true },
     .{ .name = "file-set-mtime*", .f = setMtimeF, .internal = true },
     .{ .name = "file-chmod*", .f = chmodF, .internal = true },
 };

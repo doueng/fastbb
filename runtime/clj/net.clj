@@ -424,7 +424,9 @@
   (let [[status version hs bytes] (fastbb.impl/http-send* method (str uri) (vec (mapcat identity headers)) body-bytes)]
     {:status status
      :version (java.net.http.HttpClient$Version/valueOf version)
-     :headers (new* HttpHeaders (headers-map (partition 2 hs)))
+     ;; Names lower-cased, as bb sees them: its HttpClient speaks HTTP/2,
+     ;; whose header names are lower case, to the servers scripts call.
+     :headers (new* HttpHeaders (headers-map (map (fn [[k v]] [(clojure.string/lower-case k) v]) (partition 2 hs))))
      :bytes bytes}))
 
 (defn- redirect-uri [uri location]
@@ -818,3 +820,79 @@
 
 (def SSLSocketFactoryClass (fastbb.impl/host-class* "javax.net.ssl.SSLSocketFactory" nil [] [] {}))
 (fastbb.impl/host-statics!* SSLSocketFactoryClass {"getDefault" (fn [] default-ssl-factory)})
+
+;; SecureRandom on the kernel's CSPRNG (random-bytes*).
+(defn- random-long []
+  (reduce (fn [acc b] (bit-or (bit-shift-left acc 8) (bit-and b 0xff))) 0 (fastbb.impl/random-bytes* 8)))
+
+(defhost SecureRandom "java.security.SecureRandom" []
+  {:new (fn ([] (new* SecureRandom)) ([_seed] (new* SecureRandom)))}
+  (nextBytes [_ arr]
+    (let [bs (fastbb.impl/random-bytes* (alength arr))]
+      (dotimes [i (alength arr)] (aset-byte arr i (aget bs i)))
+      nil))
+  (nextLong [_] (random-long))
+  (nextInt [_] (unchecked-int (random-long)))
+  (nextInt [_ bound]
+    (when-not (pos? bound) (throw (IllegalArgumentException. "bound must be positive")))
+    (mod (bit-shift-right (random-long) 1) bound))
+  (nextDouble [_] (/ (double (unsigned-bit-shift-right (random-long) 11)) 9007199254740992.0))
+  (nextBoolean [_] (neg? (random-long)))
+  (getAlgorithm [_] "NativePRNG")
+  (toString [_] "NativePRNG"))
+
+(fastbb.impl/host-statics!* SecureRandom {"getInstanceStrong" (fn [] (new* SecureRandom))
+                                          "getInstance" (fn [& _] (new* SecureRandom))})
+
+;; TLS here verifies servers against the system's CA certificates (lib_net.zig).
+;; The trust and key manager types exist so code that builds an SSLContext
+;; from them loads and runs; key and trust stores themselves cannot be
+;; loaded, so code that reads one fails there, where it reads the store.
+(def TrustManager (fastbb.host/interface* "javax.net.ssl.TrustManager"))
+(def X509TrustManager (fastbb.host/interface* "javax.net.ssl.X509TrustManager"))
+(def KeyManager (fastbb.host/interface* "javax.net.ssl.KeyManager"))
+(def X509Certificate (fastbb.host/interface* "java.security.cert.X509Certificate"))
+
+(defhost KeyStore "java.security.KeyStore" [type]
+  {}
+  (getType [_] type)
+  (load [_ _in _pass] (throw (java.security.GeneralSecurityException. "fastbb loads no key stores"))))
+(fastbb.impl/host-statics!* KeyStore {"getInstance" (fn [t] (new* KeyStore t))
+                                      "getDefaultType" (fn [] "pkcs12")})
+
+(defhost KeyManagerFactory "javax.net.ssl.KeyManagerFactory" [alg]
+  {}
+  (getAlgorithm [_] alg)
+  (init [_ _ks _pass] nil)
+  (getKeyManagers [_] (into-array KeyManager [])))
+(fastbb.impl/host-statics!* KeyManagerFactory {"getInstance" (fn [a] (new* KeyManagerFactory a))
+                                               "getDefaultAlgorithm" (fn [] "SunX509")})
+
+(defhost TrustManagerFactory "javax.net.ssl.TrustManagerFactory" [alg]
+  {}
+  (getAlgorithm [_] alg)
+  (init [_ _ks] nil)
+  (getTrustManagers [_] (into-array TrustManager [])))
+(fastbb.impl/host-statics!* TrustManagerFactory {"getInstance" (fn [a] (new* TrustManagerFactory a))
+                                                 "getDefaultAlgorithm" (fn [] "PKIX")})
+
+;; An SSLContext keeps what init was given; HttpClient's sslContext takes it.
+(defhost SSLContext "javax.net.ssl.SSLContext" [protocol st]
+  {}
+  (getProtocol [_] protocol)
+  (init [_ km tm sr] (vreset! st {:key-managers km :trust-managers tm :random sr}) nil)
+  (getSocketFactory [_] default-ssl-factory))
+
+(def ^:private default-ssl-context (new* SSLContext "Default" (volatile! {})))
+
+;; Kept as given; the TLS handshake chooses its own suites and versions.
+(defhost SSLParameters "javax.net.ssl.SSLParameters" [st]
+  {:new (fn ([] (new* SSLParameters (volatile! {})))
+          ([ciphers] (new* SSLParameters (volatile! {:ciphers ciphers})))
+          ([ciphers protocols] (new* SSLParameters (volatile! {:ciphers ciphers :protocols protocols}))))}
+  (setCipherSuites [_ cs] (vswap! st assoc :ciphers cs) nil)
+  (getCipherSuites [_] (:ciphers @st))
+  (setProtocols [_ ps] (vswap! st assoc :protocols ps) nil)
+  (getProtocols [_] (:protocols @st)))
+(fastbb.impl/host-statics!* SSLContext {"getInstance" (fn ([p] (new* SSLContext p (volatile! {}))) ([p _provider] (new* SSLContext p (volatile! {}))))
+                                        "getDefault" (fn [] default-ssl-context)})

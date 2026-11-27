@@ -111,10 +111,11 @@ fn httpSend(args: []Value) E!Value {
         .extra_headers = hdrs[0..nh],
     }) catch |e| return netError(e, host);
     defer req.deinit();
-    // Nothing is decompressed, so identity is the only encoding accepted;
-    // the header is not sent, as HttpClient sends none.
-    req.accept_encoding = @splat(false);
-    req.accept_encoding[@intFromEnum(std.http.ContentEncoding.identity)] = true;
+    // Nothing is decompressed, and no Accept-Encoding is sent of our own, as
+    // HttpClient sends none; a response in any encoding the script asked
+    // for comes back as its bytes, with its Content-Encoding, as Java's
+    // does (babashka.http-client asks for gzip and inflates it itself).
+    req.accept_encoding = @splat(true);
 
     if (body) |b| {
         req.transfer_encoding = .{ .content_length = b.len };

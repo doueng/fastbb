@@ -473,6 +473,13 @@
 (defmacro defn- [name & decls]
   (list* 'clojure.core/defn (vary-meta name assoc :private true) decls))
 
+(defmacro definline
+  "A function whose body is the expansion of EXPR, a template over ARGS, as
+  Clojure's definline makes it."
+  [name & decl]
+  (let [[pre [args expr]] (split-with (comp not vector?) decl)]
+    (list* 'clojure.core/defn name (concat pre [args (apply (eval (list 'clojure.core/fn args expr)) args)]))))
+
 
 ;; ---------------------------------------------------------------- control macros
 
@@ -1113,7 +1120,9 @@
           (get (meta x) (symbol (str (:ns proto)) (name mk))))
         (when (nil? x) (get-in impls [nil mk]))
         (get-in impls [c mk])
-        (some (fn [k] (get-in impls [k mk])) (fastbb.impl/class-supers* c))
+        ;; Superclasses, then interfaces; Object only when nothing else has
+        ;; it, as Clojure's protocol lookup goes.
+        (some (fn [k] (when-not (identical? k java.lang.Object) (get-in impls [k mk]))) (fastbb.impl/class-supers* c))
         (get-in impls [java.lang.Object mk]))))
 (defn- protocol-cached* [proto mk x]
   ;; By class, while the protocol's impls and inline sets are the values it

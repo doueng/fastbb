@@ -2753,6 +2753,159 @@
   :out "",
   :exit 0},
  :real-bbh-load-workflow {:value "32", :out "", :exit 0},
+ :real-bbh-ns-bbh-acp {:value "(\"-main\")", :out "", :exit 0},
+ :real-bbh-ns-bbh-auth
+ {:value
+  "(\"api-key\" \"claude-oauth\" \"oauth-token\" \"pi-entry\" \"resolve-key\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-checkpoint
+ {:value "(\"definitions\" \"record!\" \"replay!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-claude {:value "()", :out "", :exit 0},
+ :real-bbh-ns-bbh-codex
+ {:value "(\"request\" \"sample\")", :out "", :exit 0},
+ :real-bbh-ns-bbh-conversation
+ {:value
+  "(\"base\" \"bookkeeping\" \"chain\" \"continuation\" \"continue!\" \"continued?\" \"dir\" \"file\" \"root\" \"root-id\" \"saved\" \"saved?\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-delimiters
+ {:value "(\"repair\" \"scan\")", :out "", :exit 0},
+ :real-bbh-ns-bbh-docs
+ {:value
+  "(\"default-roots\" \"find-doc\" \"head-bytes\" \"listing\" \"read-doc\" \"roots\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-explainer
+ {:value "(\"css\" \"escape\" \"page\")", :out "", :exit 0},
+ :real-bbh-ns-bbh-heavy
+ {:value
+  "(\"command\" \"default-timeout-s\" \"heavy?\" \"held-var\" \"held?\" \"holder-file\" \"label\" \"lock-file\" \"reexec-held!\" \"timeout-exit\" \"who\" \"wrap\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-image
+ {:value
+  "(\"-main\" \"backgrounds\" \"codex\" \"codex-request\" \"codex-result\" \"confirm-count\" \"confirm-usd\" \"data-url\" \"edit!\" \"estimate\" \"formats\" \"gallery-html\" \"generate!\" \"image-dir\" \"index-org\" \"price-usd\" \"providers\" \"qualities\" \"sizes\" \"spend\" \"sse-events\" \"variations!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-inbox
+ {:value
+  "(\"ack!\" \"agent\" \"announce!\" \"parts\" \"pending\" \"send!\" \"start!\" \"stop!\" \"waiting-since\" \"withdraw!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-llm
+ {:value
+  "(\"chunks\" \"model-info\" \"openrouter\" \"pick-effort\" \"request-body\" \"retry-delays-ms\" \"stream!\" \"usage-record\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-main {:value "(\"-main\")", :out "", :exit 0},
+ :real-bbh-ns-bbh-models
+ {:value "(\"available\" \"default-model\" \"engine\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-repl
+ {:value
+  "(\"announce-deadline!\" \"call\" \"defaults\" \"eval!\" \"kill!\" \"kill-tree!\" \"manifest\" \"quiet-log\" \"repl-env\" \"shims\" \"start!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-runs
+ {:value "(\"append!\" \"load-runs\")", :out "", :exit 0},
+ :real-bbh-ns-bbh-session
+ {:value
+  "(\"add-usage!\" \"after-reminder\" \"all-commands\" \"close!\" \"commands\" \"continue-mid-turn!\" \"cut-off-call\" \"emit!\" \"interrupt!\" \"limit-note\" \"mail-root\" \"mail-wake\" \"mailbox-handler\" \"new-session\" \"prompt!\" \"quiet-reminder\" \"quiet-rounds\" \"receive-control!\" \"record!\" \"render\" \"restart-repl!\" \"resume!\" \"retry-delays\" \"rollover-due?\" \"run-code!\" \"set-model!\" \"spill!\" \"start-repl!\" \"stop-engine!\" \"system-prompt!\" \"take-mail!\" \"tool-input-schema\" \"trace-run!\" \"turn!\" \"watch-controls!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-sqlite
+ {:value
+  "(\"close!\" \"create-aggregate!\" \"create-function!\" \"execute!\" \"interrupt!\" \"open\" \"query\" \"version\" \"with-conn\" \"with-transaction\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super
+ {:value
+  "(\"-main\" \"dispatch!\" \"end-session!\" \"evidence-sha\" \"handle\" \"notify-views!\" \"observe-jobs!\" \"observe-limits!\" \"observe-machine!\" \"open!\" \"projects\" \"reconcile!\" \"release!\" \"restart-router-when-idle!\" \"router-restart-file\" \"run!\" \"serve!\" \"session-io\" \"start!\" \"stop!\" \"sweep-emacs!\" \"wf-close!\" \"wf-start!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-client
+ {:value
+  "(\"-main\" \"call!\" \"changed!\" \"data-dir\" \"listeners-dir\" \"machine-line\" \"new-id\" \"on-change!\" \"open-router!\" \"policy-file\" \"register-view!\" \"start-router!\" \"super-dir\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-emacs
+ {:value
+  "(\"*emacsclient*\" \"alive?\" \"attach!\" \"call!\" \"elisp\" \"open!\" \"read-string*\" \"server\" \"timeout-seconds\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-final
+ {:value
+  "(\"last-text\" \"loosen\" \"message\" \"preview\" \"preview-chars\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-notify
+ {:value
+  "(\"click!\" \"close!\" \"current?\" \"default-policy\" \"desktop\" \"desktop-env\" \"due\" \"exec-dispatch\" \"final-wait-ms\" \"focus-dispatch\" \"goto-form\" \"manual-check!\" \"new-notifier\" \"notify-send-args\" \"override-file\" \"overrides\" \"plan\" \"replay-grace-ms\" \"resume!\" \"show!\" \"stale\" \"stop!\" \"tick!\" \"timer\" \"toggle-dnd!\" \"unnotified\" \"waiting\" \"window-pid\" \"with-final\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-pane
+ {:value
+  "(\"*state-file*\" \"-main\" \"answer!\" \"approve!\" \"cancel!\" \"client-state\" \"header\" \"note!\" \"org-view\" \"pick!\" \"read!\" \"select!\" \"send!\" \"split-progress\" \"split-rows\" \"with-state-lock!\" \"workdir\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-process
+ {:value
+  "(\"boot\" \"identity-of\" \"jobs\" \"kill-session!\" \"matches?\" \"read-text\" \"session-members\" \"stop-job!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-sandbox
+ {:value "(\"bindings\" \"context\" \"eval!\" \"eval-in\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-sessions
+ {:value
+  "(\"conversation-of\" \"default-grace-ms\" \"earlyoom-kills-log\" \"holds-session?\" \"kill!\" \"last-earlyoom-kill\" \"live\" \"machine\" \"owners\" \"plan\" \"report\" \"stale\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-store
+ {:value
+  "(\"close!\" \"commit!\" \"events\" \"open\" \"replay\" \"snapshot!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-verbs
+ {:value "(\"bind\" \"router\" \"usage\" \"verb\" \"worker\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-voice
+ {:value
+  "(\"-main\" \"hex!\" \"interpret\" \"request-stop!\" \"resolve-target\" \"send-refusal\" \"stop!\" \"submit!\" \"take!\" \"typed!\" \"vocabulary!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-super-workspace
+ {:value
+  "(\"advance!\" \"impl\" \"kept-milestone\" \"land!\" \"landed-ids\" \"orphans\" \"retirable?\" \"retire!\" \"thread-prefix\" \"wip\" \"workspace!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-sysenv {:value "(\"getenv\")", :out "", :exit 0},
+ :real-bbh-ns-bbh-transcript
+ {:value
+  "(\"append!\" \"append-prompt!\" \"load-messages\" \"load-prompts\" \"new-id\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-usage {:value "(\"report\")", :out "", :exit 0},
+ :real-bbh-ns-bbh-version
+ {:value
+  "(\"fingerprint\" \"follow!\" \"loads?\" \"record!\" \"root\" \"running\" \"stale\" \"status-line\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-web
+ {:value
+  "(\"-main\" \"agents\" \"handler\" \"page\" \"prompt-text\" \"serve!\")",
+  :out "",
+  :exit 0},
+ :real-bbh-ns-bbh-web-conversation
+ {:value "(\"merge-page\")", :out "", :exit 0},
+ :real-bbh-ns-bbh-web-markdown
+ {:value "(\"inline\" \"render\")", :out "", :exit 0},
  :real-cljsh-balanced
  {:value "[true false true true]", :out "", :exit 0},
  :real-cljsh-parinfer

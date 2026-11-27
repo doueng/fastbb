@@ -264,6 +264,21 @@
 
 (def Files (fastbb.impl/host-class* "java.nio.file.Files" nil [] [] {}))
 
+;; probeContentType by extension, as the JDK's built-in table answers when
+;; neither ~/.mime.types nor /etc/mime.types exists (as here); nil otherwise.
+(def ^:private content-types
+  {"txt" "text/plain" "text" "text/plain" "html" "text/html" "htm" "text/html" "css" "text/css"
+   "js" "text/javascript" "csv" "text/csv" "md" "text/markdown" "xml" "application/xml"
+   "json" "application/json" "pdf" "application/pdf" "zip" "application/zip" "gz" "application/gzip"
+   "tar" "application/x-tar" "jar" "application/java-archive" "png" "image/png" "jpg" "image/jpeg"
+   "jpeg" "image/jpeg" "gif" "image/gif" "svg" "image/svg+xml" "webp" "image/webp" "mp3" "audio/mpeg"
+   "wav" "audio/x-wav" "ogg" "audio/ogg" "mp4" "video/mp4"})
+
+(defn- probe-content-type [p]
+  (let [n (str (.getFileName p)) i (clojure.string/last-index-of n ".")]
+    (when (and i (< (inc i) (count n)))
+      (get content-types (clojure.string/lower-case (subs n (inc i)))))))
+
 (fastbb.impl/host-statics!*
  Files
  {"exists" (fn [p & opts] (some? (stat p (follow? opts))))
@@ -277,6 +292,7 @@
   "isHidden" (fn [p] (clojure.string/starts-with? (str (.getFileName p)) "."))
   "isSameFile" (fn [a b] (or (= (str a) (str b)) (= (subvec (stat! a true) 7 9) (subvec (stat! b true) 7 9))))
   "size" (fn [p] (nth (stat! p true) 1))
+  "probeContentType" probe-content-type
   "getLastModifiedTime" (fn [p & opts] (new* FileTime (nth (stat! p (follow? opts)) 2)))
   "setLastModifiedTime" (fn [p t] (stat! p true) (fastbb.impl/file-set-mtime* (abs p) (.toMillis t)) p)
   "getPosixFilePermissions" (fn [p & opts] (mode->perms (nth (stat! p (follow? opts)) 3)))
