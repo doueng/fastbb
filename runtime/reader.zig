@@ -356,12 +356,12 @@ pub const Reader = struct {
             }
         }
         if (args[idx] == .nil) {
+            // SCI's names, %1# and %&#: #() cannot nest, so they never clash.
             var buf: [64]u8 = undefined;
-            gensym_counter += 1;
             const name = if (idx == 0)
-                std.fmt.bufPrint(&buf, "rest__{d}#", .{gensym_counter}) catch unreachable
+                std.fmt.bufPrint(&buf, "%&#", .{}) catch unreachable
             else
-                std.fmt.bufPrint(&buf, "p{d}__{d}#", .{ idx, gensym_counter }) catch unreachable;
+                std.fmt.bufPrint(&buf, "%{d}#", .{idx}) catch unreachable;
             args[idx] = try ns.sym(name);
         }
         return args[idx];
@@ -423,7 +423,12 @@ pub const Reader = struct {
                 const m = try self.readMeta();
                 return try rt.varyMeta(try self.readForm(), m);
             },
-            '=' => return self.fail("No dispatch macro for: =", .{}),
+            '=' => {
+                // #=: read-time eval, unless *read-eval* is false.
+                const v = ns.lookup(ns.core, try ns.intern(null, "*read-eval*")) orelse return self.fail("No dispatch macro for: =", .{});
+                if (self.edn or !(try @import("eval.zig").deref(v.as(value.Var))).truthy()) return self.fail("EvalReader not allowed when *read-eval* is false.", .{});
+                return try @import("analyze.zig").evalForm(try self.readForm());
+            },
             else => {
                 // A tagged literal: #inst, #uuid or a user tag, read as its form.
                 const tag_ = try self.readForm();
@@ -461,8 +466,7 @@ pub const Reader = struct {
         for (1..max + 1) |i| {
             if (args[i] == .nil) {
                 var buf: [64]u8 = undefined;
-                gensym_counter += 1;
-                args[i] = try ns.sym(std.fmt.bufPrint(&buf, "p{d}__{d}#", .{ i, gensym_counter }) catch unreachable);
+                args[i] = try ns.sym(std.fmt.bufPrint(&buf, "%{d}#", .{i}) catch unreachable);
             }
             try params.push(args[i]);
         }

@@ -404,7 +404,9 @@
 (defn fn-arity* [sig]
   (let* [params (first sig)
          _ (when-not (vector? params)
-             (throw (ex-info (if (seq? (first sig)) (str "Parameter declaration " (first (first sig)) " should be a vector") "Parameter declaration missing") {:type :sci/error})))
+             (throw (ex-info (cond (seq? (first sig)) (str "Parameter declaration " (first (first sig)) " should be a vector")
+                                   (empty? sig) "Parameter declaration  should be a vector"
+                                   :else "Parameter declaration missing") {:type :sci/error})))
          body (next sig)
          conds (when (and (next body) (map? (first body))) (first body))
          body (if conds (next body) body)
@@ -649,6 +651,10 @@
        (iter# ~(second seq-exprs)))))
 
 (defmacro binding [bindings & body]
+  (when-not (vector? bindings)
+    (throw (ex-info "binding requires a vector for its bindings" {})))
+  (when-not (even? (count bindings))
+    (throw (ex-info "binding requires an even number of forms in binding vector" {})))
   (let [var-ize (fn [var-vals]
                   (loop [ret [] vvs (seq var-vals)]
                     (if vvs
@@ -720,9 +726,12 @@
     (throw (ex-info "with-local-vars requires a vector for its bindings" {:type :sci/error})))
   (when-not (even? (count name-vals-vec))
     (throw (ex-info "with-local-vars requires an even number of forms in binding vector" {:type :sci/error})))
-  `(let [~@(interleave (take-nth 2 name-vals-vec) (repeat '(atom nil)))]
-     ~@(map (fn [[n v]] `(reset! ~n ~v)) (partition 2 name-vals-vec))
-     ~@body))
+  ;; Real vars, unnamed in a hidden namespace, bound for the body as
+  ;; Clojure's are, so var-get and var-set work.
+  `(let [~@(interleave (take-nth 2 name-vals-vec)
+                       (repeat '(.setDynamic (clojure.core/intern (clojure.core/create-ns 'fastbb.locals) (gensym "local")))))]
+     (push-thread-bindings (hash-map ~@(mapcat (fn [[n v]] [n v]) (partition 2 name-vals-vec))))
+     (try ~@body (finally (pop-thread-bindings)))))
 (defmacro refer-clojure [& filters] `(fastbb.impl/refer* 'clojure.core (hash-map ~@filters)))
 (defmacro trampoline* [& body] `(do ~@body))
 
@@ -977,7 +986,13 @@
            (when (contains? (ta parent) tag) (throw (new Exception (str "Cyclic derivation:" (pr-str parent) "has" (pr-str tag) "as ancestor"))))
            {:parents (assoc (:parents h) tag (conj (get tp tag #{}) parent))
             :ancestors (tf (:ancestors h) tag td parent ta)
-            :descendants (tf (:descendants h) parent ta tag td)})
+            ;; SCI records a deftype or record class among descendants as
+            ;; its symbol, ns/Name.
+            :descendants (tf (:descendants h) parent ta
+                             (if (and (class? tag) (or (isa? tag clojure.lang.IRecord) (isa? tag clojure.lang.IType)))
+                               (let [n (.getName tag) i (.lastIndexOf n ".")] (symbol (subs n 0 i) (subs n (inc i))))
+                               tag)
+                             td)})
          h))))
 (defn underive
   ([tag parent] (swap! global-hierarchy underive tag parent) nil)
@@ -1174,9 +1189,15 @@
                                          ~@body))))
                                  arities))])
                   (group-by first ms)))))
+(defn- check-impls* [specs]
+  ;; SCI implements these as protocols it does not have.
+  (doseq [p (keys (parse-impls* specs))
+          :when (#{'clojure.lang.IBlockingDeref 'IBlockingDeref} p)]
+    (throw (ex-info (str "Protocol not found: clojure.lang.IBlockingDeref") {:type :sci/error}))))
 (defn- iface-classes* [specs]
   (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) (keys (parse-impls* specs)))))
 (defmacro defrecord [rname fields & specs]
+  (check-impls* specs)
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." rname))
         fields (vec (map #(with-meta % nil) fields))]
     `(do
@@ -1186,6 +1207,7 @@
        (defn ~(symbol (str "map->" rname)) [m#] (fastbb.impl/record-from-map* ~rname m#))
        ~rname)))
 (defmacro deftype [tname fields & specs]
+  (check-impls* specs)
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." tname))
         fields (vec (map #(with-meta % nil) fields))]
     `(do
@@ -1463,3 +1485,5 @@
         [ns (apply conj {} kvs)]))))
 
 (defn agent-error [a] nil)
+
+(declare unquote unquote-splicing)

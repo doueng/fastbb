@@ -267,7 +267,17 @@ pub fn syntaxQuoteSymbol(form: Value) E!Value {
         return form;
     }
     if (analyze.isSpecial(s) or std.mem.eql(u8, name, "&")) return Value.fromObj(s.base);
-    if (name.len > 1 and name[name.len - 1] == '.') return Value.fromObj(s.base);
+    if (name.len > 1 and name[name.len - 1] == '.') {
+        // (Foo.) of a class in scope names it in full: user.Foo.
+        const cname = name[0 .. name.len - 1];
+        const c: ?Value = if (ns.lookup(currentNs(), try ns.intern(null, cname))) |m| (if (m.is(.class)) m else null) else null;
+        if (c) |cv| {
+            var buf: [512]u8 = undefined;
+            const full = std.fmt.bufPrint(&buf, "{s}.", .{cv.as(value.Class).name.as(value.Str).bytes()}) catch return Value.fromObj(s.base);
+            return Value.fromObj(try ns.intern(null, full));
+        }
+        return Value.fromObj(s.base);
+    }
     if (name.len > 0 and name[0] == '.') return Value.fromObj(s.base);
     // A dotted name is a class or namespace name: Clojure leaves it as is.
     if (std.mem.indexOfScalar(u8, name, '.')) |dot| if (dot > 0) {
@@ -320,7 +330,7 @@ pub fn classOf(v: Value) E!Value {
         .vec_seq => .VectorSeq,
         .str_seq => .StringSeq,
         .range => .LongRange,
-        .fn_, .native => .Fn,
+        .fn_, .native => if (try isMultiFn(v)) .MultiFn else .Fn,
         .var_ => .Var,
         .namespace => .Namespace,
         .atom => .Atom,
@@ -441,7 +451,16 @@ fn munge(b: *str.Builder, name: []const u8) E!void {
 
 /// The JVM class name bb prints for a fn: clojure.core$name for the core's
 /// own, SCI's arity classes for everything interpreted.
+/// A multimethod: core.clj's fn with its state under :fastbb.impl/multifn.
+pub fn isMultiFn(v: Value) E!bool {
+    if (!v.is(.fn_)) return false;
+    const m = v.as(value.Fn).meta;
+    if (m == .nil or !coll.isMap(m)) return false;
+    return (try coll.mapFind(m, try ns.keyword(try str.fromBytes("fastbb.impl"), try str.fromBytes("multifn")))) != null;
+}
+
 pub fn fnClassName(v: Value) E![]const u8 {
+    if (try isMultiFn(v)) return "clojure.lang.MultiFn";
     var b = str.Builder{};
     if (v.is(.native)) {
         try b.append("clojure.core$");

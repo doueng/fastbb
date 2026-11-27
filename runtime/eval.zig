@@ -39,6 +39,9 @@ pub const FnProto = struct {
     ns: *value.Namespace,
     /// Set when def binds this fn to a var: arity errors then name the var.
     def_var: bool = false,
+    /// A macro's fn: its first two parameters are &form and &env, which
+    /// arity errors leave out.
+    macro: bool = false,
 };
 
 /// SCI's class for an anonymous fn of one arity: fixed arities have ids
@@ -674,7 +677,7 @@ fn callAt(f: Value, base: u32, n: u32) E!Value {
 pub fn arityError(f: *value.Fn, n: u32) E {
     const p: *FnProto = @ptrCast(@alignCast(f.proto));
     const name: []const u8 = if (p.name != .nil) p.name.as(value.Str).bytes() else "";
-    if (isMultiArity(p)) return err.throwf(.Exception, "Cannot call {s} with {d} arguments", .{ name, n });
+    if (isMultiArity(p)) return err.throwf(.Exception, "Cannot call {s} with {d} arguments", .{ name, if (p.macro and n >= 2) n - 2 else n });
     if (p.def_var) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: {s}/{s}", .{ n, ns.nsName(p.ns), name });
     const a = soleArity(p);
     return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: sci.impl.fns/fun/arity-{d}--{d}", .{ n, a.nparams, sciArityId(a.nparams, a.variadic) });

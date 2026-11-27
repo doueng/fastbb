@@ -364,11 +364,14 @@ fn resolveIn(n: *value.Namespace, s: Value) E!Value {
 
 fn resolveF(args: []Value) E!Value {
     try arity(args, 1, 2, "resolve");
+    // (resolve env sym): a local in env shadows any var.
+    if (args.len == 2 and args[0] != .nil and (try coll.mapFind(args[0], args[1])) != null) return .nil;
     return resolveIn(rt.currentNs(), args[args.len - 1]);
 }
 
 fn nsResolve(args: []Value) E!Value {
     try arity(args, 2, 3, "ns-resolve");
+    if (args.len == 3 and args[1] != .nil and (try coll.mapFind(args[1], args[2])) != null) return .nil;
     return resolveIn(try theNs(args[0]), args[args.len - 1]);
 }
 
@@ -393,6 +396,10 @@ fn setMacro(args: []Value) E!Value {
     try arity(args, 1, 1, "set-macro*");
     const v = try varArg(args[0]);
     v.macro = true;
+    if (v.root.is(.fn_)) {
+        const p: *eval.FnProto = @ptrCast(@alignCast(v.root.as(value.Fn).proto));
+        p.macro = true;
+    }
     return args[0];
 }
 

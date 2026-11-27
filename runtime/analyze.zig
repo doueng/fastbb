@@ -42,6 +42,8 @@ pub const FnCtx = struct {
     cap_cap: u32 = 0,
     next_slot: u32 = 0,
     recur_slots: ?[]u32 = null,
+    /// Analysing a try's body or clauses: a recur there crosses the try.
+    in_try: bool = false,
 
     pub fn new(parent: ?*FnCtx) E!*FnCtx {
         const c = try heap.codeOne(FnCtx);
@@ -278,6 +280,10 @@ fn analyzeSymbol(form: Value, ctx: *FnCtx) E!*Node {
     if (g.is(.var_)) {
         const v = g.as(value.Var);
         if (v.macro) return err.throwf(.IllegalStateException, "Can't take value of a macro: #'{s}/{s}", .{ ns.nsName(v.ns), ns.symName(Value.fromObj(v.sym)) });
+        // A ^:const var's value is compiled in, as Clojure does.
+        if (v.root != .unbound and v.meta != .nil and v.meta.isObj()) {
+            if (try coll.mapFind(v.meta, try ns.kw("const"))) |c| if (c.*.truthy()) return constant(v.root);
+        }
         return node(.{ .var_ref = v });
     }
     return constant(g);
@@ -367,7 +373,8 @@ fn analyzeList(form: Value, ctx: *FnCtx) E!*Node {
         const s = head.as(value.Symbol);
         const local = s.ns == .nil and (try ctx.resolve(s)) != null;
         if (!local) {
-            if (s.ns == .nil and isSpecial(s)) return analyzeSpecial(s.base, items, form, ctx);
+            // catch and finally are special only directly inside a try.
+            if (s.ns == .nil and isSpecial(s) and s.base != syms.catch_ and s.base != syms.finally) return analyzeSpecial(s.base, items, form, ctx);
             const g = try resolveGlobal(head, false);
             if (g.is(.var_) and g.as(value.Var).macro) {
                 return analyze(try macroexpandWith(g.as(value.Var), form, items, ctx), ctx);
@@ -536,7 +543,10 @@ fn analyzeSpecial(s: *value.Symbol, items: []Value, form: Value, ctx: *FnCtx) E!
     if (s == syms.do_) return body(items[1..], ctx);
     if (s == syms.let_ or s == syms.loop_) return analyzeLet(items, ctx, s == syms.loop_);
     if (s == syms.recur) {
-        const slots = ctx.recur_slots orelse return err.exInfo("Can only recur from tail position", .{}, .nil);
+        const slots = ctx.recur_slots orelse {
+            if (ctx.in_try) return err.exInfo("Cannot recur across try", .{}, .nil);
+            return err.exInfo("Can only recur from tail position", .{}, .nil);
+        };
         if (items.len - 1 != slots.len) return err.exInfo("Mismatched argument count to recur, expected: {d} args, got: {d}", .{ slots.len, items.len - 1 }, .nil);
         const saved = ctx.recur_slots;
         ctx.recur_slots = null;
@@ -805,15 +815,32 @@ fn analyzeTry(items: []Value, ctx: *FnCtx) E!*Node {
     var ncatch: usize = 0;
     var finally: ?*Node = null;
     const saved_recur = ctx.recur_slots;
+    const saved_in_try = ctx.in_try;
     ctx.recur_slots = null;
-    defer ctx.recur_slots = saved_recur;
+    ctx.in_try = true;
+    defer {
+        ctx.recur_slots = saved_recur;
+        ctx.in_try = saved_in_try;
+    }
+    // The body first, so a def in it is interned before the clauses.
     for (items[1..], 1..) |x, i| {
         if (!isSeqForm(x)) continue;
         const parts = try listItems(x);
         if (parts.len == 0 or !parts[0].is(.symbol)) continue;
         const h = parts[0].as(value.Symbol).base;
+        if (h == syms.catch_ or h == syms.finally) {
+            body_end = i;
+            break;
+        }
+    }
+    const b = try body(items[1..body_end], ctx);
+    for (items[1..], 1..) |x, i| {
+        if (i < body_end) continue;
+        if (!isSeqForm(x)) continue;
+        const parts = try listItems(x);
+        if (parts.len == 0 or !parts[0].is(.symbol)) continue;
+        const h = parts[0].as(value.Symbol).base;
         if (h == syms.catch_) {
-            if (body_end == items.len) body_end = i;
             if (parts.len < 3) return err.exInfo("Invalid catch form", .{}, .nil);
             var cls: Value = .nil;
             if (parts[1].is(.symbol)) {
@@ -831,11 +858,9 @@ fn analyzeTry(items: []Value, ctx: *FnCtx) E!*Node {
             ncatch += 1;
             ctx.nbinds = saved_binds;
         } else if (h == syms.finally) {
-            if (body_end == items.len) body_end = i;
             finally = try body(parts[1..], ctx);
         }
     }
-    const b = try body(items[1..body_end], ctx);
     if (ncatch == 0 and finally == null) return b;
     return node(.{ .try_ = .{ .body = b, .catches = catches[0..ncatch], .finally = finally } });
 }
