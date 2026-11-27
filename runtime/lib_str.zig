@@ -678,6 +678,80 @@ fn splitStr(args: []Value) E!Value {
 
 // ---------------------------------------------------------------- String methods
 
+/// A charset named by a string or a java.nio.charset.Charset (clj/jdk.clj).
+pub const Charset = enum { utf8, latin1, ascii };
+
+pub fn charsetOf(v: Value) E!Charset {
+    const name = str.bytesOf(if (v.is(.string)) v else try builtins.callNative("str", &.{v}));
+    var buf: [32]u8 = undefined;
+    if (name.len <= buf.len) {
+        const u = std.ascii.upperString(&buf, name);
+        const utf8 = [_][]const u8{ "UTF-8", "UTF8" };
+        const latin1 = [_][]const u8{ "ISO-8859-1", "ISO8859_1", "ISO8859-1", "ISO_8859_1", "LATIN1", "L1", "ISO-LATIN-1" };
+        const ascii = [_][]const u8{ "US-ASCII", "ASCII", "US_ASCII" };
+        for (utf8) |n| if (std.mem.eql(u8, u, n)) return .utf8;
+        for (latin1) |n| if (std.mem.eql(u8, u, n)) return .latin1;
+        for (ascii) |n| if (std.mem.eql(u8, u, n)) return .ascii;
+    }
+    return err.throwf(.UnsupportedEncodingException, "{s}", .{name});
+}
+
+/// The bytes of s in charset cs, as a byte array; an unmappable code
+/// point becomes '?', as in Java.
+pub fn encode(s: []const u8, cs: Charset) E!Value {
+    var b = B{};
+    if (cs == .utf8) {
+        try b.append(s);
+    } else {
+        const lim: u21 = if (cs == .latin1) 256 else 128;
+        var i: usize = 0;
+        while (i < s.len) {
+            const n = std.unicode.utf8ByteSequenceLength(s[i]) catch 1;
+            const cp: u21 = if (i + n <= s.len) (std.unicode.utf8Decode(s[i .. i + n]) catch '?') else '?';
+            try b.append(&.{if (cp < lim) @as(u8, @intCast(cp)) else '?'});
+            i += n;
+        }
+    }
+    const bytes = b.slice();
+    const a = try heap.alloc(value.Array, bytes.len * 8);
+    a.kind = 2;
+    a.len = @intCast(bytes.len);
+    for (bytes, 0..) |c, j| a.items()[j] = Value.makeFix(@as(i8, @bitCast(c)));
+    return Value.fromObj(a);
+}
+
+/// Bytes in charset cs as a string; a malformed byte becomes U+FFFD.
+pub fn decode(bytes: []const u8, cs: Charset) E!Value {
+    var b = B{};
+    var i: usize = 0;
+    while (i < bytes.len) {
+        const c = bytes[i];
+        switch (cs) {
+            .latin1 => {
+                try b.char(c);
+                i += 1;
+            },
+            .ascii => {
+                try b.char(if (c < 128) c else 0xFFFD);
+                i += 1;
+            },
+            .utf8 => {
+                const n = std.unicode.utf8ByteSequenceLength(c) catch 0;
+                if (n > 0 and i + n <= bytes.len) {
+                    if (std.unicode.utf8Decode(bytes[i .. i + n])) |cp| {
+                        try b.char(cp);
+                        i += n;
+                        continue;
+                    } else |_| {}
+                }
+                try b.char(0xFFFD);
+                i += 1;
+            },
+        }
+    }
+    return str.fromBytes(b.slice());
+}
+
 pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
     const is = struct {
         fn f(a: []const u8, b: []const u8) bool {
@@ -787,14 +861,16 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
         while (n > 0) : (n -= 1) try b.append(s);
         return try b.toValue();
     }
-    if (is(method, "codePointAt") and args.len == 1) return try num.makeLong(str.charAt(sv, @intCast(try num.toLong(args[0]))));
-    if (is(method, "getBytes")) {
-        const a = try heap.alloc(value.Array, s.len * 8);
-        a.kind = 2;
-        a.len = @intCast(s.len);
-        for (s, 0..) |c, i| a.items()[i] = Value.makeFix(@as(i8, @bitCast(c)));
-        return Value.fromObj(a);
+    if (is(method, "codePointAt") and args.len == 1) {
+        const u: u32 = @intCast(try num.toLong(args[0]));
+        const hi = str.charAt(sv, u);
+        if (hi >= 0xD800 and hi <= 0xDBFF and u + 1 < sv.units) {
+            const lo = str.charAt(sv, u + 1);
+            if (lo >= 0xDC00 and lo <= 0xDFFF) return try num.makeLong(0x10000 + ((@as(i64, hi) - 0xD800) << 10) + (lo - 0xDC00));
+        }
+        return try num.makeLong(hi);
     }
+    if (is(method, "getBytes")) return try encode(s, if (args.len > 0) try charsetOf(args[0]) else .utf8);
     if (is(method, "split") and args.len >= 1) {
         var a = [_]Value{ target, try rt.makeRegex(args[0]), if (args.len > 1) args[1] else Value.makeFix(0) };
         return try splitStr(a[0..if (args.len > 1) 3 else 2]);

@@ -131,18 +131,44 @@ pub fn pathArg(v: Value) E![]const u8 {
 /// array (bytes as UTF-8).
 fn newString(args: []Value) E!Value {
     if (args.len == 0) return str.fromBytes("");
-    if (args.len == 1 and args[0].is(.array)) {
+    // (bytes), (bytes cs), (bytes off len), (bytes off len cs) and (chars),
+    // (chars off len).
+    if (args[0].is(.array) and args.len <= 4) {
+        const lib_str = @import("lib_str.zig");
         const a = args[0].as(value.Array);
-        var b = str.Builder{};
-        for (a.items()) |x| {
-            if (a.kind == 3) {
-                try b.print("{u}", .{@as(u21, @intCast(x.char()))});
-            } else {
-                const n = try num.toLong(x);
-                try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(n))))});
-            }
+        const has_range = args.len >= 3;
+        const cs: lib_str.Charset = if (args.len == 2 or args.len == 4) try lib_str.charsetOf(args[args.len - 1]) else .utf8;
+        var items = a.items();
+        if (has_range) {
+            const off = try num.toLong(args[1]);
+            const len = try num.toLong(args[2]);
+            if (off < 0 or len < 0 or off + len > items.len)
+                return err.throwf(.IndexOutOfBoundsException, "offset {d}, count {d}, length {d}", .{ off, len, items.len });
+            items = items[@intCast(off)..@intCast(off + len)];
         }
-        return str.fromBytes(b.slice());
+        if (a.kind == 3) {
+            if (args.len == 2 or args.len == 4) return err.throwf(.IllegalArgumentException, "No matching ctor found for class java.lang.String", .{});
+            var b = str.Builder{};
+            // A surrogate pair joins into its code point; a lone one stays
+            // a WTF-8 surrogate.
+            var i: usize = 0;
+            while (i < items.len) : (i += 1) {
+                const c: u21 = items[i].char();
+                if (c >= 0xD800 and c <= 0xDBFF and i + 1 < items.len) {
+                    const lo: u21 = items[i + 1].char();
+                    if (lo >= 0xDC00 and lo <= 0xDFFF) {
+                        try b.char(0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00));
+                        i += 1;
+                        continue;
+                    }
+                }
+                try b.char(c);
+            }
+            return str.fromBytes(b.slice());
+        }
+        var b = str.Builder{};
+        for (items) |x| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(try num.toLong(x)))))});
+        return lib_str.decode(b.slice(), cs);
     }
     if (args.len == 1 and (args[0].is(.string) or (try rt.classOf(args[0])) == classes.val(.StringBuilder)))
         return builtins.callNative("str", &.{args[0]});

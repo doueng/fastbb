@@ -579,9 +579,11 @@ noinline fn makeClosure(proto: *FnProto, caps: []Capture, meta: ?*Node, fr: [*]V
 noinline fn evDef(v: *value.Var, init_: ?*Node, meta_node: ?*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     var meta = if (meta_node) |m| try ev(m, fr, cl) else coll.empty_map;
     if (meta == .nil) meta = coll.empty_map;
-    if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| v.dynamic = p.*.truthy();
-    if (try coll.mapFind(meta, try ns.kw("private"))) |p| v.private = p.*.truthy();
-    if (try coll.mapFind(meta, try ns.kw("macro"))) |p| v.macro = p.*.truthy();
+    // As in Clojure, a def replaces the flags with its metadata's, so
+    // (declare f) after (defn- f ...) makes f public again.
+    v.dynamic = if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| p.*.truthy() else false;
+    v.private = if (try coll.mapFind(meta, try ns.kw("private"))) |p| p.*.truthy() else false;
+    v.macro = if (try coll.mapFind(meta, try ns.kw("macro"))) |p| p.*.truthy() else false;
     // bb's order: the symbol's metadata, :line and :column, :ns, :name,
     // then :file (an array map keeps insertion order).
     const file_kw = try ns.kw("file");

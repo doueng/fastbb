@@ -624,3 +624,79 @@
 (defqueue LinkedBlockingQueue "java.util.concurrent.LinkedBlockingQueue")
 (defqueue ArrayBlockingQueue "java.util.concurrent.ArrayBlockingQueue")
 (defqueue SynchronousQueue "java.util.concurrent.SynchronousQueue")
+
+;; ---------------------------------------------------------------- Locale
+
+(def ^:private language-names {"en" "English" "sv" "Swedish" "de" "German" "fr" "French" "es" "Spanish"})
+(def ^:private country-names {"US" "United States" "GB" "United Kingdom" "SE" "Sweden" "DE" "Germany" "FR" "France"})
+
+(defhost Locale "java.util.Locale" [lang country]
+  {:new (fn ([l] (new* Locale (clojure.string/lower-case l) ""))
+          ([l c] (new* Locale (clojure.string/lower-case l) (clojure.string/upper-case c))))}
+  (getLanguage [_] lang)
+  (getCountry [_] country)
+  (toString [_] (if (seq country) (str lang "_" country) lang))
+  (toLanguageTag [_] (cond (and (empty? lang) (empty? country)) "und" (seq country) (str lang "-" country) :else lang))
+  (getDisplayLanguage [_] (get language-names lang lang))
+  (getDisplayCountry [_] (get country-names country country))
+  (getDisplayName [this] (let [l (.getDisplayLanguage this) c (.getDisplayCountry this)] (if (seq c) (str l " (" c ")") l)))
+  (equals [_ o] (and (instance? Locale o) (= lang (.getLanguage o)) (= country (.getCountry o))))
+  (hashCode [_] (hash [lang country])))
+
+(defn- locale-of-tag [t]
+  (let [[l c] (clojure.string/split (str t) #"[-_]")]
+    (if (= l "und") (new* Locale "" "") (Locale. (or l "") (or c "")))))
+
+(fastbb.impl/host-statics!*
+ Locale
+ {"ENGLISH" (new* Locale "en" "")
+  "US" (new* Locale "en" "US")
+  "UK" (new* Locale "en" "GB")
+  "ROOT" (new* Locale "" "")
+  "GERMAN" (new* Locale "de" "")
+  "FRENCH" (new* Locale "fr" "")
+  "getDefault" (fn ([] (let [lang (some-> (or (System/getenv "LC_ALL") (System/getenv "LANG")) (clojure.string/split #"\\.") first)]
+                         (if (and lang (re-matches #"[a-z]{2,3}_[A-Z]{2}" lang)) (locale-of-tag lang) (new* Locale "en" "US"))))
+                   ([_category] (.getDefault Locale)))
+  "forLanguageTag" locale-of-tag
+  "of" (fn ([l] (Locale. l)) ([l c] (Locale. l c)))})
+
+;; ---------------------------------------------------------------- charsets
+;; The three charsets the String constructor and getBytes know (lib_str.zig).
+
+(def ^:private charset-names
+  {"UTF-8" "UTF-8" "UTF8" "UTF-8"
+   "ISO-8859-1" "ISO-8859-1" "ISO8859_1" "ISO-8859-1" "ISO8859-1" "ISO-8859-1" "ISO_8859_1" "ISO-8859-1"
+   "LATIN1" "ISO-8859-1" "L1" "ISO-8859-1" "ISO-LATIN-1" "ISO-8859-1"
+   "US-ASCII" "US-ASCII" "ASCII" "US-ASCII" "US_ASCII" "US-ASCII"})
+
+(defhost Charset "java.nio.charset.Charset" [nm]
+  {:ifaces [Comparable]}
+  (name [_] nm)
+  (displayName [_] nm)
+  (toString [_] nm)
+  (canEncode [_] true)
+  (compareTo [_ o] (compare (clojure.string/lower-case nm) (clojure.string/lower-case (.name o))))
+  (equals [_ o] (and (instance? Charset o) (= nm (.name o))))
+  (hashCode [_] (hash nm)))
+
+(def ^:private charsets (into {} (map (fn [n] [n (new* Charset n)])) (set (vals charset-names))))
+
+(defn- charset-for [n]
+  (if-let [c (get charset-names (clojure.string/upper-case (str n)))]
+    (charsets c)
+    (throw (java.nio.charset.UnsupportedCharsetException. (str n)))))
+
+(fastbb.impl/host-statics!*
+ Charset
+ {"forName" charset-for
+  "defaultCharset" (fn [] (charsets "UTF-8"))
+  "isSupported" (fn [n] (contains? charset-names (clojure.string/upper-case (str n))))})
+
+(def StandardCharsets (fastbb.impl/host-class* "java.nio.charset.StandardCharsets" nil [] [] {}))
+
+(fastbb.impl/host-statics!*
+ StandardCharsets
+ {"UTF_8" (charsets "UTF-8")
+  "ISO_8859_1" (charsets "ISO-8859-1")
+  "US_ASCII" (charsets "US-ASCII")})

@@ -1034,6 +1034,28 @@ fn charWhitespace(args: []Value) E!Value {
     const c = try charArg(args, "Character/isWhitespace");
     return Value.bool_(c == ' ' or c == '\t' or c == '\n' or c == '\r' or c == 0x0b or c == 0x0c or (c >= 0x1c and c <= 0x1f));
 }
+/// Character/toChars: the code point's UTF-16 chars, a surrogate pair for
+/// a supplementary one, as in Java.
+fn charToChars(args: []Value) E!Value {
+    try arity(args, 1, 1, "Character/toChars");
+    const n = try num.toLong(args[0]);
+    if (n < 0 or n > 0x10FFFF) return err.throwf(.IllegalArgumentException, "Not a valid Unicode code point: 0x{X}", .{n});
+    const two = n >= 0x10000;
+    const a = try builtins.callNative("char-array", &.{Value.makeFix(if (two) 2 else 1)});
+    const items = a.as(value.Array).items();
+    if (two) {
+        const c = n - 0x10000;
+        items[0] = Value.makeChar(@intCast(0xD800 + (c >> 10)));
+        items[1] = Value.makeChar(@intCast(0xDC00 + (c & 0x3FF)));
+    } else items[0] = Value.makeChar(@intCast(n));
+    return a;
+}
+
+/// Character/charCount: 2 for a supplementary code point, else 1.
+fn charCharCount(args: []Value) E!Value {
+    try arity(args, 1, 1, "Character/charCount");
+    return Value.makeFix(if (try num.toLong(args[0]) >= 0x10000) 2 else 1);
+}
 fn charUpper(args: []Value) E!Value {
     const c = try charArg(args, "Character/isUpperCase");
     return Value.bool_(c < 128 and std.ascii.isUpper(@intCast(c)));
@@ -1171,6 +1193,8 @@ pub const entries = [_]Entry{
     .{ .name = "NaN?", .f = nanP },
     .{ .name = "infinite?", .f = infiniteP },
     .{ .name = "char-isDigit", .f = charDigit, .internal = true },
+    .{ .name = "char-toChars", .f = charToChars, .internal = true },
+    .{ .name = "char-charCount", .f = charCharCount, .internal = true },
     .{ .name = "char-isLetter", .f = charLetter, .internal = true },
     .{ .name = "char-isLetterOrDigit", .f = charLetterOrDigit, .internal = true },
     .{ .name = "char-isWhitespace", .f = charWhitespace, .internal = true },
