@@ -1249,6 +1249,24 @@
   (intern 'fastbb.impl 'system-setProperty (fn [k v] (let [old (get-prop k)] (swap! props assoc k v) old)))
   (intern 'fastbb.impl 'system-clearProperty (fn [k] (let [old (get-prop k)] (swap! props assoc k nil) old))))
 
+;; System/console: a Console when stdin and stdout are terminals, as Java's,
+;; else nil. Its reader and writer are *in* and *out*'s.
+(defhost Console "java.io.Console" []
+  {}
+  (readLine [_] (read-line))
+  (readLine [_ fmt & args] (print (apply format fmt args)) (flush) (read-line))
+  (readPassword [_] (some-> (read-line) char-array))
+  (readPassword [_ fmt & args] (print (apply format fmt args)) (flush) (some-> (read-line) char-array))
+  (printf [this fmt & args] (print (apply format fmt args)) (flush) this)
+  (format [this fmt & args] (print (apply format fmt args)) (flush) this)
+  (flush [_] (flush) nil)
+  (isTerminal [_] true)
+  (writer [_] *out*)
+  (reader [_] *in*))
+
+(intern 'fastbb.impl 'system-console
+        (fn [] (when (and (fastbb.impl/isatty* 0) (fastbb.impl/isatty* 1)) (new* Console))))
+
 (defhost PrintStream "java.io.PrintStream" [w]
   {}
   (print [_ x] (.write (w) (str (if (nil? x) "null" x))) nil)

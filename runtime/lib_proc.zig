@@ -124,12 +124,41 @@ fn service(p: *Pump) void {
     }
 }
 
+// ---------------------------------------------------------------- watched descriptors
+// A server in Clojure (clj/httpkit_server.clj) watches its listening and
+// connected sockets here. Every wait of the one thread (a child's output or
+// exit, Thread/sleep, an undelivered promise: idle) polls them with the
+// pumps, and calls the watch hook with each that is ready, so the server
+// answers while the script waits, as its threads would in bb. A hook runs
+// to its end before the next: while it runs, waits inside it poll the pumps
+// only.
+
+var watched: [limits.watch_fds_max]posix.fd_t = undefined;
+var watched_len: usize = 0;
+/// (fn [fd]) called for a watched descriptor that is ready to read.
+pub var watch_hook: Value = .nil;
+var in_hook = false;
+
+fn watching() bool {
+    return watched_len > 0 and !in_hook and watch_hook != .nil;
+}
+
+fn runHooks(ready: []const posix.fd_t) E!void {
+    std.debug.assert(!in_hook);
+    in_hook = true;
+    defer in_hook = false;
+    for (ready) |fd| _ = try @import("eval.zig").call(watch_hook, &.{try num.makeLong(fd)});
+}
+
 /// Waits up to MS (negative: no limit) for EXTRA, servicing every live
-/// pump meanwhile; true when EXTRA is ready, false on timeout. With no
-/// EXTRA it returns after one round of servicing.
+/// pump and watched descriptor meanwhile; true when EXTRA is ready, false
+/// on timeout. With no EXTRA and MS 0 it returns after one round of
+/// servicing; with no EXTRA and MS > 0, after MS.
 fn drive(extra: ?posix.pollfd, ms: i32) E!bool {
-    var fds: [limits.pumps_max + 1]posix.pollfd = undefined;
-    var owner: [limits.pumps_max + 1]?*Pump = undefined;
+    const cap = limits.pumps_max + 1 + limits.watch_fds_max;
+    var fds: [cap]posix.pollfd = undefined;
+    var owner: [cap]?*Pump = undefined;
+    var ready_w: [limits.watch_fds_max]posix.fd_t = undefined;
     const deadline: i64 = if (ms < 0) -1 else std.time.milliTimestamp() + ms;
     var rounds: u64 = 0;
     while (rounds < std.math.maxInt(u32)) : (rounds += 1) {
@@ -140,27 +169,100 @@ fn drive(extra: ?posix.pollfd, ms: i32) E!bool {
             owner[0] = null;
             n = 1;
         }
+        const first_w = n;
+        const nw: usize = if (watching()) watched_len else 0;
+        for (watched[0..nw]) |w| {
+            fds[n] = .{ .fd = w, .events = posix.POLL.IN, .revents = 0 };
+            owner[n] = null;
+            n += 1;
+        }
         for (&pumps) |*p| if (p.used and p.fd >= 0) {
             fds[n] = .{ .fd = p.fd, .events = if (p.feed) posix.POLL.OUT else posix.POLL.IN, .revents = 0 };
             owner[n] = p;
             n += 1;
         };
-        if (n == 0) return false;
         const left: i32 = if (deadline < 0) -1 else @intCast(@max(0, deadline - std.time.milliTimestamp()));
-        const wait: i32 = if (extra == null) 0 else left;
+        if (n == 0) {
+            // Nothing to poll: an idle wait still takes its time.
+            if (extra == null and left > 0) std.Thread.sleep(@as(u64, @intCast(left)) * std.time.ns_per_ms);
+            return false;
+        }
+        const wait: i32 = if (extra == null and ms == 0) 0 else left;
         const got = posix.poll(fds[0..n], wait) catch return err.throwf(.IOException, "poll failed", .{});
         if (got == 0) {
-            if (extra == null or left == 0) return false;
+            if (left == 0 or (extra == null and ms == 0)) return false;
             continue;
         }
         var ready = false;
-        for (fds[0..n], owner[0..n]) |f, o| {
+        var nr: usize = 0;
+        for (fds[0..n], owner[0..n], 0..) |f, o, k| {
             if (f.revents == 0) continue;
-            if (o) |p| service(p) else ready = true;
+            if (o) |p| {
+                service(p);
+            } else if (k >= first_w and k < first_w + nw) {
+                ready_w[nr] = f.fd;
+                nr += 1;
+            } else ready = true;
         }
-        if (ready or extra == null) return ready;
+        if (nr > 0) try runHooks(ready_w[0..nr]);
+        if (ready) return true;
+        if (extra == null and (ms == 0 or left == 0)) return false;
     }
     unreachable;
+}
+
+/// Waits MS milliseconds (Thread/sleep, a promise's deref), serving the
+/// pumps and the watched descriptors meanwhile.
+pub fn idle(ms: i64) E!void {
+    if (ms <= 0) return;
+    const deadline = std.time.milliTimestamp() + ms;
+    var rounds: u64 = 0;
+    while (rounds < std.math.maxInt(u32)) : (rounds += 1) {
+        const left = deadline - std.time.milliTimestamp();
+        if (left <= 0) return;
+        _ = try drive(null, @intCast(@min(left, std.math.maxInt(i32))));
+    }
+}
+
+/// Whether a wait can be served: a watched descriptor, outside a hook.
+pub fn canServe() bool {
+    return watching();
+}
+
+/// (watch-fd* fd) and (unwatch-fd* fd): a server's sockets.
+fn watchFd(args: []Value) E!Value {
+    try arity(args, 1, "watch-fd*");
+    const fd = try fdArg(args[0]);
+    for (watched[0..watched_len]) |w| if (w == fd) return .nil;
+    if (watched_len == watched.len) return err.throwf(.IOException, "more than {d} watched sockets (limits.watch_fds_max)", .{watched.len});
+    watched[watched_len] = fd;
+    watched_len += 1;
+    return .nil;
+}
+
+fn unwatchFd(args: []Value) E!Value {
+    try arity(args, 1, "unwatch-fd*");
+    const fd = try fdArg(args[0]);
+    for (watched[0..watched_len], 0..) |w, k| if (w == fd) {
+        watched[k] = watched[watched_len - 1];
+        watched_len -= 1;
+        return .nil;
+    };
+    return .nil;
+}
+
+/// (set-watch-hook* f): the fn called with each ready watched descriptor.
+fn setWatchHook(args: []Value) E!Value {
+    try arity(args, 1, "set-watch-hook*");
+    watch_hook = args[0];
+    return .nil;
+}
+
+/// (idle* ms): waits MS, serving what is watched.
+fn idleF(args: []Value) E!Value {
+    try arity(args, 1, "idle*");
+    try idle(try num.toLong(args[0]));
+    return .nil;
 }
 
 /// Runs the pumps until pump I has finished.
@@ -547,6 +649,10 @@ pub const entries = [_]Entry{
     .{ .name = "pump-feed*", .f = pumpFeed, .internal = true },
     .{ .name = "pump-capture*", .f = pumpCapture, .internal = true },
     .{ .name = "pump-take*", .f = pumpTake, .internal = true },
+    .{ .name = "watch-fd*", .f = watchFd, .internal = true },
+    .{ .name = "unwatch-fd*", .f = unwatchFd, .internal = true },
+    .{ .name = "set-watch-hook*", .f = setWatchHook, .internal = true },
+    .{ .name = "idle*", .f = idleF, .internal = true },
     .{ .name = "fd-read*", .f = fdRead, .internal = true },
     .{ .name = "fd-available*", .f = fdAvailable, .internal = true },
     .{ .name = "fd-write*", .f = fdWrite, .internal = true },

@@ -256,7 +256,7 @@ fn forceF(args: []Value) E!Value {
     return args[0];
 }
 
-pub fn derefValue(x: Value, timeout: ?Value) E!Value {
+pub fn derefValue(x: Value, timeout_ms: ?Value, timeout: ?Value) E!Value {
     if (!x.isObj()) return cantDeref(x);
     switch (x.obj().tag) {
         .atom => return x.as(value.Atom).val,
@@ -267,6 +267,18 @@ pub fn derefValue(x: Value, timeout: ?Value) E!Value {
         .delay => {
             const d = x.as(value.Delay);
             if (d.kind == 2 and !d.done) {
+                // Only a server the script runs (lib_proc.zig, watched
+                // descriptors) can deliver it now: wait serving it.
+                const lp = @import("lib_proc.zig");
+                const limit: i64 = if (timeout_ms) |m| try num.toLong(m) else -1;
+                const deadline: i64 = std.time.milliTimestamp() + limit;
+                var rounds: u64 = 0;
+                while (!d.done and lp.canServe() and rounds < std.math.maxInt(u32)) : (rounds += 1) {
+                    const left: i64 = if (limit < 0) 1000 else @min(1000, deadline - std.time.milliTimestamp());
+                    if (left <= 0) break;
+                    try lp.idle(left);
+                }
+                if (d.done) return d.val;
                 if (timeout) |t| return t;
                 return err.throwf(.IllegalStateException, "deref of an undelivered promise would block forever (single-threaded)", .{});
             }
@@ -301,7 +313,7 @@ fn derefF(args: []Value) E!Value {
     if (args.len == 3 and args[0].is(.record)) {
         if (try rt.objMethod(args[0], "deref")) |f| return rt.callObjMethod(f, args[0], &.{ args[1], args[2] });
     }
-    return derefValue(args[0], if (args.len == 3) args[2] else null);
+    return derefValue(args[0], if (args.len == 3) args[1] else null, if (args.len == 3) args[2] else null);
 }
 
 fn delayP(args: []Value) E!Value {
@@ -901,6 +913,10 @@ fn userName() E!Value {
     return if (std.posix.getenv("USER")) |u| str.fromBytes(u) else .nil;
 }
 
+/// babashka.file and babashka.config, set by main.zig as absolute paths.
+pub var script_file: ?[]const u8 = null;
+pub var config_file: ?[]const u8 = null;
+
 fn sysProperty(args: []Value) E!Value {
     try arity(args, 1, 2, "System/getProperty");
     const k = str.bytesOf(args[0]);
@@ -916,14 +932,25 @@ fn sysProperty(args: []Value) E!Value {
     }
     if (std.mem.eql(u8, k, "java.io.tmpdir")) return str.fromBytes("/tmp");
     if (std.mem.eql(u8, k, "user.name")) return userName();
-    if (std.mem.eql(u8, k, "babashka.version")) return str.fromBytes("1.12.214");
+    if (std.mem.eql(u8, k, "babashka.version")) return str.fromBytes("1.13.229");
+    if (std.mem.eql(u8, k, "babashka.file")) if (script_file) |f| return str.fromBytes(f);
+    if (std.mem.eql(u8, k, "babashka.config")) if (config_file) |f| return str.fromBytes(f);
     return if (args.len == 2) args[1] else .nil;
 }
+/// (isatty* fd): whether descriptor fd is a terminal.
+fn isattyF(args: []Value) E!Value {
+    try arity(args, 1, 1, "isatty*");
+    const fd = try num.toLong(args[0]);
+    if (fd < 0 or fd > std.math.maxInt(i32)) return .false;
+    return Value.bool_(std.posix.isatty(@intCast(fd)));
+}
+
 fn sysSleep(args: []Value) E!Value {
     try arity(args, 1, 2, "Thread/sleep");
     // A java.time.Duration (clj/time.clj) sleeps its millis.
     const ms = if (args[0].is(.record)) (if (try rt.objMethod(args[0], "toMillis")) |f| try num.toLong(try rt.callObjMethod(f, args[0], &.{})) else try num.toLong(args[0])) else try num.toLong(args[0]);
-    if (ms > 0) std.Thread.sleep(@as(u64, @intCast(ms)) * std.time.ns_per_ms);
+    // A server the script runs answers while it sleeps (lib_proc.zig).
+    if (ms > 0) try @import("lib_proc.zig").idle(ms);
     return .nil;
 }
 /// System/arraycopy between arrays of one kind; overlapping ranges copy
@@ -1263,6 +1290,7 @@ pub const entries = [_]Entry{
     .{ .name = "system-exit", .f = sysExit, .internal = true },
     .{ .name = "system-getProperty", .f = sysProperty, .internal = true },
     .{ .name = "system-sleep", .f = sysSleep, .internal = true },
+    .{ .name = "isatty*", .f = isattyF, .internal = true },
     .{ .name = "system-identityHashCode", .f = identityHash, .internal = true },
     .{ .name = "system-arraycopy", .f = arraycopy, .internal = true },
     .{ .name = "math-sqrt", .f = mathSqrt, .internal = true },

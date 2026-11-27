@@ -22,10 +22,11 @@
 (defn argv
   "The command that runs WORKLOAD on RUNTIME, or nil when this runtime does
   not run it."
-  [runtime-id runtime {:keys [file cp cmd only]}]
+  [runtime-id runtime {:keys [file cp cmd args only]}]
   (cond
     (and only (not= only runtime-id)) nil
     cmd cmd
+    args (vec (concat (:cmd runtime) args))
     :else (vec (concat (:cmd runtime) (when cp ["-cp" cp]) [file]))))
 
 (defn- quote-arg [s] (str "'" (str/replace s "'" "'\\''") "'"))
@@ -69,12 +70,18 @@
 
 (defn idle-memory
   "RSS and private memory of RUNTIME idling in bench/programs/idle.clj, read
-  after 600 ms, in MB."
+  after 600 ms, in MB. It runs in an empty directory: a bb.edn in the working
+  directory, as this repo has, is read at start by bb and fastbb alike, which
+  is a script's work, not an idle process's."
   [runtime]
-  (let [proc (apply p/process {:out :discard :err :discard} (concat (:cmd runtime) ["bench/programs/idle.clj"]))]
+  (let [dir (str (fs/create-temp-dir {:prefix "fastbb-idle"}))
+        exe (fn [c] (if (fs/exists? c) (str (fs/absolutize c)) c))
+        proc (apply p/process {:out :discard :err :discard :dir dir}
+                    (concat (map exe (:cmd runtime)) [(str (fs/absolutize "bench/programs/idle.clj"))]))]
     (Thread/sleep 600)
     (let [m (private-kb (.pid (:proc proc)))]
       (p/destroy-tree proc)
+      (fs/delete-tree dir)
       {:rss-mb (/ (:rss-kb m) 1024.0) :private-mb (/ (:private-kb m) 1024.0)})))
 
 (defn measure

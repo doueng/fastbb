@@ -27,4 +27,6 @@
            :relay {:max-ms 374}
            ;; Stage 4: requiring babashka.fs, babashka.process and cheshire.
            :libs {:max-ms 5.0 :max-rss-mb 15}
+           ;; Stage 5: wf status in half bb's time (70 ms).
+           :wf-status {:max-ms 35}
            :idle {:max-private-mb 4}}}}

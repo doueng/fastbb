@@ -351,10 +351,10 @@ fn sockListen(args: []Value) E!Value {
         return err.throwf(.SocketException, "socket failed", .{});
     errdefer posix.close(fd);
     posix.setsockopt(fd, posix.SOL.SOCKET, posix.SO.REUSEADDR, &std.mem.toBytes(@as(c_int, 1))) catch {};
-    posix.bind(fd, &addr.any, addr.getOsSockLen()) catch |e| return err.throwf(.SocketException, "{s}", .{switch (e) {
-        error.AddressInUse => "Address already in use",
-        else => @errorName(e),
-    }});
+    posix.bind(fd, &addr.any, addr.getOsSockLen()) catch |e| switch (e) {
+        error.AddressInUse => return err.throwf(.BindException, "Address already in use", .{}),
+        else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
+    };
     const backlog: u31 = @intCast(@max(1, @min(try num.toLong(args[2]), 4096)));
     posix.listen(fd, backlog) catch return err.throwf(.SocketException, "listen failed", .{});
     return num.makeLong(fd);

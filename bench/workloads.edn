@@ -1,6 +1,7 @@
 ;; The benchmark workloads. Each runs on every runtime in runtimes.edn as
-;; RUNTIME [-cp CP] FILE, or as :cmd in :dir for the user's own tools, which
-;; only bb runs until stage 5. :tags say what a workload stresses.
+;; RUNTIME [-cp CP] FILE, as RUNTIME ARGS... for :args (bb's command line:
+;; --config, -m), or as :cmd in :dir for a tool fastbb does not run yet
+;; (:only :bb). :tags say what a workload stresses.
 [{:id :hello    :file "bench/programs/hello.clj"    :tags #{:startup}}
  {:id :libs     :file "bench/programs/libs.clj"     :tags #{:startup :builtins}}
  {:id :sandbox  :file "bench/programs/sandbox.clj"  :tags #{:startup :eval}}
@@ -21,4 +22,5 @@
   :cp "/home/engstrand/guix/desktop/build/bbh/src"}
  {:id :cljsh    :cmd ["bin/cljsh" "-c" "ls | (count)"] :dir "/home/engstrand/projects/cljsh"
   :tags #{:real :startup} :only :bb}
- {:id :wf-status :cmd ["wf" "status" "20261127-110007-905-change"] :tags #{:real :startup} :only :bb}]
+ {:id :wf-status :tags #{:real :startup}
+  :args ["--config" "/home/engstrand/guix/desktop/build/bbh/bb.edn" "-m" "bbh.workflow" "status" "20261127-110007-905-change"]}]

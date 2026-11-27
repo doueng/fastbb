@@ -29,6 +29,7 @@ const nio_src = @embedFile("clj/nio.clj");
 const files_src = @embedFile("clj/files.clj");
 const net_src = @embedFile("clj/net.clj");
 const process_src = @embedFile("clj/process.clj");
+const cli_src = @embedFile("clj/cli.clj");
 
 pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.set", .src = @embedFile("clj/set.clj") },
@@ -55,6 +56,8 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "babashka.process", .src = @embedFile("clj/babashka_process.clj") },
     .{ .name = "clojure.java.shell", .src = @embedFile("clj/java_shell.clj") },
     .{ .name = "babashka.classpath", .src = @embedFile("clj/babashka_classpath.clj") },
+    .{ .name = "fastbb.watch", .src = @embedFile("clj/watch.clj") },
+    .{ .name = "org.httpkit.server", .src = @embedFile("clj/httpkit_server.clj") },
     .{ .name = "bencode.core", .src = @embedFile("clj/bencode_core.clj") },
     .{ .name = "babashka.http-client", .src = @embedFile("clj/babashka_http_client.clj") },
     .{ .name = "babashka.http-client.internal", .src = @embedFile("clj/babashka_http_client_internal.clj") },
@@ -124,6 +127,7 @@ fn boot() !void {
     _ = try rt.loadString(files_src, try str.fromBytes("fastbb/files.clj"));
     _ = try rt.loadString(net_src, try str.fromBytes("fastbb/net.clj"));
     _ = try rt.loadString(process_src, try str.fromBytes("fastbb/process.clj"));
+    _ = try rt.loadString(cli_src, try str.fromBytes("fastbb/cli.clj"));
     eval.popBindings();
     // bb preloads its libraries; fastbb creates their namespaces empty and
     // fills one on first use (rt.ensureLoaded). The user namespace starts
@@ -192,6 +196,26 @@ fn stats(when: []const u8) void {
     std.debug.print("fbb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms });
 }
 
+var config_buf: [std.fs.max_path_bytes]u8 = undefined;
+var file_buf: [std.fs.max_path_bytes]u8 = undefined;
+
+/// PATH made absolute against the working directory, as Java's
+/// File.getAbsolutePath: not resolved, so .. and links stay. PATH itself
+/// when it does not fit.
+fn absolute(buf: []u8, path: []const u8) []const u8 {
+    if (path.len > 0 and path[0] == '/') return path;
+    var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const cwd = std.posix.getcwd(&cwd_buf) catch return path;
+    return std.fmt.bufPrint(buf, "{s}/{s}", .{ cwd, path }) catch path;
+}
+
+/// Calls fastbb.cli/NAME (clj/cli.clj) on args.
+fn cli(name: []const u8, args: []const Value) !Value {
+    const n = ns.findNs(try ns.intern(null, "fastbb.cli")).?;
+    const v = ns.lookup(n, try ns.intern(null, name)).?;
+    return eval.call(try eval.deref(v.as(value.Var)), args);
+}
+
 fn runChecked() !void {
     dumping = argv.len > 1 and std.mem.eql(u8, argv[1], "--dump-image");
     try boot();
@@ -206,6 +230,8 @@ fn runChecked() !void {
     var expr: ?[]const u8 = null;
     var file: ?[]const u8 = null;
     var init_file: ?[]const u8 = null;
+    var config: ?[]const u8 = null;
+    var main_ns: ?[]const u8 = null;
     while (i < argv.len) : (i += 1) {
         const a = argv[i];
         if ((std.mem.eql(u8, a, "-cp") or std.mem.eql(u8, a, "--classpath")) and i + 1 < argv.len) {
@@ -217,6 +243,14 @@ fn runChecked() !void {
                     rt.classpath_len += 1;
                 }
             }
+        } else if (std.mem.eql(u8, a, "--config") and i + 1 < argv.len) {
+            i += 1;
+            config = argv[i];
+        } else if ((std.mem.eql(u8, a, "-m") or std.mem.eql(u8, a, "--main")) and i + 1 < argv.len) {
+            i += 1;
+            main_ns = argv[i];
+            i += 1;
+            break;
         } else if (std.mem.eql(u8, a, "--init") and i + 1 < argv.len) {
             i += 1;
             init_file = argv[i];
@@ -245,7 +279,19 @@ fn runChecked() !void {
         const v = ns.data(ns.core).mappings.get(try ns.intern(null, "*command-line-args*")).?;
         v.as(value.Var).root = try @import("seq.zig").seq(rest);
     }
+    // bb.edn: --config's, or the working directory's when there is one.
+    const lr = @import("lib_ref.zig");
+    if (config) |c| {
+        lr.config_file = absolute(&config_buf, c);
+    } else if (std.fs.cwd().access("bb.edn", .{})) |_| {
+        lr.config_file = absolute(&config_buf, "bb.edn");
+    } else |_| {}
+    if (lr.config_file) |c| _ = try cli("config!", &.{try str.fromBytes(c)});
     if (init_file) |f| _ = try rt.loadFile(f);
+    if (main_ns) |m| {
+        _ = try cli("main!", &.{ try str.fromBytes(m), rest });
+        return;
+    }
     if (expr) |e| {
         const r = try rt.loadString(e, .nil);
         if (r != .nil) {
@@ -257,6 +303,7 @@ fn runChecked() !void {
         return;
     }
     if (file) |f| {
+        lr.script_file = absolute(&file_buf, f);
         _ = try rt.loadFile(f);
         return;
     }

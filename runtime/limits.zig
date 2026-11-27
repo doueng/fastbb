@@ -45,6 +45,9 @@ pub const reader_depth_max: u32 = 1024;
 pub const procs_max: u32 = 256;
 /// Process streams pumped at once: :in fed, :out and :err collected.
 pub const pumps_max: usize = 64;
+/// Sockets a server in the script watches at once (lib_proc.zig): its
+/// listening sockets and open connections.
+pub const watch_fds_max: usize = 256;
 /// What one pump may collect from a child's output.
 pub const capture_bytes_max: usize = 1 << 30;
 /// Arguments, or environment variables, of one child process.

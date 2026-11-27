@@ -724,6 +724,14 @@
   `(letfn* ~(vec (mapcat (fn [spec] [(first spec) (cons 'clojure.core/fn spec)]) fnspecs)) ~@body))
 
 (defmacro future [& body] `(future-call (fn [] ~@body)))
+;; A future here has run by the time it exists, so it cannot be cancelled,
+;; as bb's that has finished; a java.util.concurrent.Future is asked.
+(defn- as-future* [f]
+  (when-not (or (future? f) (instance? java.util.concurrent.Future f))
+    (throw (ClassCastException. (str (.getName (class f)) " cannot be cast to java.util.concurrent.Future"))))
+  f)
+(defn future-cancel [f] (if (future? (as-future* f)) false (.cancel f true)))
+(defn future-cancelled? [f] (if (future? (as-future* f)) false (.isCancelled f)))
 (defmacro io! [& body] `(do ~@body))
 (defmacro locking [x & body] `(let [lockee# ~x] ~@body))
 (defmacro memfn [name & args] `(fn [target# ~@args] (. target# (~name ~@args))))

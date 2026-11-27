@@ -597,4 +597,34 @@
   :layer :effects,
   :tags #{:process :fs},
   :program
-  "(require '[babashka.fs :as fs] '[babashka.process :as p]) (p/shell \"touch made-by-child\") [(fs/exists? \"made-by-child\") (fs/size \"made-by-child\")]"}]
+  "(require '[babashka.fs :as fs] '[babashka.process :as p]) (p/shell \"touch made-by-child\") [(fs/exists? \"made-by-child\") (fs/size \"made-by-child\")]"}
+ {:id :effects-httpkit-serve,
+  :layer :effects,
+  :tags #{:proc :net},
+  :program
+  "(require '[org.httpkit.server :as s] '[babashka.process :as p])\n(def srv (s/run-server (fn [req]\n                         (if (= \"/a\" (:uri req))\n                           {:status 200 :headers {\"Content-Type\" \"text/plain\" \"X-M\" \"1\"}\n                            :body (str \"hi \" (:request-method req) \" \" (some-> (:body req) slurp))}\n                           (s/as-channel req {:on-open (fn [ch] (s/send! ch {:status 201 :body \"later\"}))})))\n                       {:ip \"127.0.0.1\" :port 0 :legacy-return-value? false}))\n(def port (s/server-port srv))\n(def r1 (:out (p/shell {:out :string} \"curl\" \"-s\" \"-i\" \"-d\" \"xyz\" (str \"http://127.0.0.1:\" port \"/a\"))))\n(def r2 (:out (p/shell {:out :string} \"curl\" \"-s\" \"-w\" \" %{http_code}\" (str \"http://127.0.0.1:\" port \"/b\"))))\n(s/server-stop! srv)\n[(s/server-status srv) (re-find #\"hi.*\" r1) (re-find #\"X-M: 1\" r1) r2]"}
+ {:id :effects-httpkit-bind,
+  :layer :effects,
+  :tags #{:net},
+  :program
+  "(require '[org.httpkit.server :as s]) (let [a (s/run-server (fn [_] {:status 200}) {:ip \"127.0.0.1\" :port 0 :legacy-return-value? false}) r (try (s/run-server (fn [_] {:status 200}) {:ip \"127.0.0.1\" :port (s/server-port a)}) :bound (catch java.net.BindException e :bind-exception))] @(s/server-stop! a) [r (s/server-status a)])"}
+ {:id :effects-httpkit-legacy-stop,
+  :layer :effects,
+  :tags #{:net},
+  :program
+  "(require '[org.httpkit.server :as s]) (let [stop (s/run-server (fn [_] {:status 200}) {:ip \"127.0.0.1\" :port 0})] [(pos? (:local-port (meta stop))) (fn? stop) (stop)])"}
+ {:id :effects-bencode-roundtrip,
+  :layer :effects,
+  :tags #{:streams},
+  :program
+  "(require '[bencode.core :as b]) (let [o (java.io.ByteArrayOutputStream.)] (b/write-bencode o {\"op\" \"eval\" \"code\" \"(+ 1 2)\" \"id\" 7 \"ks\" [:a 'b \"c\"]}) (let [m (b/read-bencode (java.io.PushbackInputStream. (java.io.ByteArrayInputStream. (.toByteArray o))))] [(String. (.toByteArray o)) (into (sorted-map) (map (fn [[k v]] [k (if (bytes? v) (String. v) (if (vector? v) (mapv #(String. %) v) v))]) m))]))"}
+ {:id :effects-classpath-add,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.classpath :as cp] '[babashka.fs :as fs]) (fs/create-dirs \"lib/my\") (spit \"lib/my/thing.clj\" \"(ns my.thing) (def x 42)\") (cp/add-classpath (str (fs/absolutize \"lib\"))) (require 'my.thing) [@(resolve 'my.thing/x) (last (cp/split-classpath (cp/get-classpath))) ]"}
+ {:id :effects-sequence-inflate,
+  :layer :effects,
+  :tags #{:streams},
+  :program
+  "(let [bs (.getBytes \"hello hello hello\") o (java.io.ByteArrayOutputStream.) d (java.util.zip.DeflaterOutputStream. o)] (.write d bs) (.close d) (let [z (.toByteArray o)] [(String. (.readAllBytes (java.util.zip.InflaterInputStream. (java.io.SequenceInputStream. (java.io.ByteArrayInputStream. (java.util.Arrays/copyOfRange z 0 5)) (java.io.ByteArrayInputStream. (java.util.Arrays/copyOfRange z 5 (alength z))))))) (try (.read (java.util.zip.InflaterInputStream. (java.io.ByteArrayInputStream. (byte-array [1 2 3])))) (catch java.util.zip.ZipException _ :zip))]))"}]

@@ -294,9 +294,18 @@
  :core-vars-redef-identity {:value "[true 2]", :out "", :exit 0},
  :core-vars-unmap-redef {:value "[1 2]", :out "", :exit 0},
  :core-volatile {:value "[2 9]", :out "", :exit 0},
+ :effects-bencode-roundtrip
+ {:value
+  "[\"d4:code7:(+ 1 2)2:idi7e2:ksl1:a1:b1:ce2:op4:evale\" {\"code\" \"(+ 1 2)\", \"id\" 7, \"ks\" [\"a\" \"b\" \"c\"], \"op\" \"eval\"}]",
+  :out "",
+  :exit 0},
+ :effects-classpath-add
+ {:value "[42 \"/tmp/fastbb-case7516841160018794857/lib\"]",
+  :out "",
+  :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case3629150320519202005/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case16162701070142271017/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -333,7 +342,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x73fba077 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x6bcb3ac1 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -459,6 +468,14 @@
   "[\"/home/engstrand/.cache/app\" \"/home/engstrand/.config\" \"/home/engstrand/.local/share/d\"]",
   :out "",
   :exit 0},
+ :effects-httpkit-bind
+ {:value "[:bind-exception :stopped]", :out "", :exit 0},
+ :effects-httpkit-legacy-stop
+ {:value "[true true nil]", :out "", :exit 0},
+ :effects-httpkit-serve
+ {:value "[:stopped \"hi :post xyz\" \"X-M: 1\" \"later 201\"]",
+  :out "",
+  :exit 0},
  :effects-io-copy {:value "[\"copied\" \"copied\"]", :out "", :exit 0},
  :effects-io-delete-file
  {:value
@@ -578,6 +595,8 @@
   :exit 0},
  :effects-proc-shutdown-hook
  {:value ":ok", :out "main\nhook ran\n", :exit 0},
+ :effects-sequence-inflate
+ {:value "[\"hello hello hello\" :zip]", :out "", :exit 0},
  :gen-0000 {:value "#{15 -15}", :out "", :exit 0},
  :gen-0001 {:value "1.5", :out "", :exit 0},
  :gen-0002 {:value "12", :out "", :exit 0},
