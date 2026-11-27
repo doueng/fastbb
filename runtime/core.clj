@@ -435,7 +435,7 @@
            arities (if (vector? (first decl)) (list decl) decl)
            add-env (fn* [arity] (cons (vec (list* '&form '&env (first arity))) (rest arity)))]
       (list 'do
-            (list 'def (with-meta name (merge-meta* (if doc {:doc doc} nil) attr)) (cons 'clojure.core/fn (cons name (map add-env arities))))
+            (list 'def (with-meta name (merge-meta* (merge-meta* (meta name) (if doc {:doc doc} nil)) attr)) (cons 'clojure.core/fn (cons name (map add-env arities))))
             (list 'fastbb.impl/set-macro* (list 'var name))
             (list 'var name)))))
 (fastbb.impl/set-macro* (var defmacro))
@@ -1459,8 +1459,6 @@
 (defn unchecked-negate-int [x] (- x))
 (defn unchecked-divide-int [x y] (quot x y))
 (defn unchecked-remainder-int [x y] (rem x y))
-(defn unchecked-byte [x] (byte x))
-(defn unchecked-short [x] (short x))
 (defn unchecked-char [x] (char x))
 (defn unchecked-double [x] (double x))
 (defn unchecked-float [x] (float x))

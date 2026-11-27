@@ -38,7 +38,7 @@ pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     return Value.fromObj(n);
 }
 
-const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries };
+const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries, &@import("lib_crypto.zig").entries };
 
 fn findEntry(name: []const u8) ?*const Entry {
     inline for (all_tables) |t| {
@@ -427,6 +427,30 @@ fn intF(args: []Value) E!Value {
     const l = try num.toLong(args[0]);
     if (l > std.math.maxInt(i32) or l < std.math.minInt(i32)) return err.throwf(.IllegalArgumentException, "Value out of range for int: {d}", .{l});
     return num.makeLong(l);
+}
+/// (byte x) and (short x): a Byte or Short, range-checked as Clojure's
+/// RT.byteCast; the unchecked ones truncate.
+fn byteF(args: []Value) E!Value {
+    try arity(args, 1, 1, "byte");
+    const l = if (args[0].isChar()) @as(i64, args[0].char()) else try num.toLong(args[0]);
+    if (l > std.math.maxInt(i8) or l < std.math.minInt(i8)) return err.throwf(.IllegalArgumentException, "Value out of range for byte: {d}", .{l});
+    return num.makeByte(@intCast(l));
+}
+fn shortF(args: []Value) E!Value {
+    try arity(args, 1, 1, "short");
+    const l = if (args[0].isChar()) @as(i64, args[0].char()) else try num.toLong(args[0]);
+    if (l > std.math.maxInt(i16) or l < std.math.minInt(i16)) return err.throwf(.IllegalArgumentException, "Value out of range for short: {d}", .{l});
+    return num.makeShort(@intCast(l));
+}
+fn uncheckedByteF(args: []Value) E!Value {
+    try arity(args, 1, 1, "unchecked-byte");
+    const l = if (args[0].isChar()) @as(i64, args[0].char()) else try num.toLong(args[0]);
+    return num.makeByte(@truncate(l));
+}
+fn uncheckedShortF(args: []Value) E!Value {
+    try arity(args, 1, 1, "unchecked-short");
+    const l = if (args[0].isChar()) @as(i64, args[0].char()) else try num.toLong(args[0]);
+    return num.makeShort(@truncate(l));
 }
 fn doubleF(args: []Value) E!Value {
     try arity(args, 1, 1, "double");
@@ -1686,8 +1710,10 @@ pub const entries = [_]Entry{
     .{ .name = "bit-flip", .f = bitFlip },
     .{ .name = "long", .f = longF },
     .{ .name = "int", .f = intF },
-    .{ .name = "short", .f = intF },
-    .{ .name = "byte", .f = intF },
+    .{ .name = "short", .f = shortF },
+    .{ .name = "byte", .f = byteF },
+    .{ .name = "unchecked-byte", .f = uncheckedByteF },
+    .{ .name = "unchecked-short", .f = uncheckedShortF },
     .{ .name = "unchecked-int", .f = longF },
     .{ .name = "unchecked-long", .f = longF },
     .{ .name = "double", .f = doubleF },

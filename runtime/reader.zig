@@ -342,7 +342,20 @@ pub const Reader = struct {
         if (self.fn_args) |args| {
             if (t[0] == '%') return self.fnArg(args, t);
         }
+        if (!validSymbol(t)) return self.fail("Invalid symbol: {s}", .{t});
         return ns.symbolFromText(t);
+    }
+
+    /// tools.reader's rule: ns/name with neither part empty and no slash in
+    /// the name, except the name / itself (clojure.core//).
+    fn validSymbol(t: []const u8) bool {
+        const i = std.mem.indexOfScalar(u8, t, '/') orelse return true;
+        if (std.mem.eql(u8, t, "/")) return true;
+        if (i == 0) return false;
+        const name = t[i + 1 ..];
+        if (name.len == 0) return false;
+        if (t[i - 1] == ':') return false;
+        return std.mem.eql(u8, name, "/") or std.mem.indexOfScalar(u8, name, '/') == null;
     }
 
     fn fnArg(self: *Reader, args: *[21]Value, t: []const u8) E!Value {
@@ -378,6 +391,7 @@ pub const Reader = struct {
             return ns.keywordSym(try ns.intern(ns.nsName(rt.currentNs()), body));
         }
         if (t.len == 1) return self.fail("Invalid token: :", .{});
+        if (!validSymbol(t[1..])) return self.fail("Invalid keyword: {s}.", .{t});
         return ns.kw(t[1..]);
     }
 

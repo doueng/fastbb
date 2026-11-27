@@ -380,11 +380,22 @@ pub fn format(b: *B, fmt: []const u8, args: []Value) E!void {
                     }
                 } else try tmp.print("{d}", .{v});
             },
-            'x', 'X' => {
-                const v = try num.toLong(a);
-                if (conv == 'x') try tmp.print("{x}", .{@as(u64, @bitCast(v))}) else try tmp.print("{X}", .{@as(u64, @bitCast(v))});
+            'x', 'X', 'o' => {
+                // A negative Byte or Short is its two's complement at its
+                // own width, as Java's Formatter writes it.
+                const v: u64 = @bitCast(try num.toLong(a));
+                const u = switch (num.widthOf(a)) {
+                    .byte => v & 0xff,
+                    .short => v & 0xffff,
+                    .int => v & 0xffff_ffff,
+                    .long => v,
+                };
+                switch (conv) {
+                    'x' => try tmp.print("{x}", .{u}),
+                    'X' => try tmp.print("{X}", .{u}),
+                    else => try tmp.print("{o}", .{u}),
+                }
             },
-            'o' => try tmp.print("{o}", .{@as(u64, @bitCast(try num.toLong(a)))}),
             'f' => {
                 if (!num.isNumber(a) or num.isLong(a)) return err.throwf(.IllegalArgumentException, "IllegalFormatConversionException: f != {s}", .{try className(a)});
                 const d = try num.toDouble(a);
@@ -721,7 +732,7 @@ pub fn byteArray(bytes: []const u8) E!Value {
     const a = try heap.alloc(value.Array, bytes.len * 8);
     a.kind = 2;
     a.len = @intCast(bytes.len);
-    for (bytes, 0..) |c, j| a.items()[j] = Value.makeFix(@as(i8, @bitCast(c)));
+    for (bytes, 0..) |c, j| a.items()[j] = try num.makeByte(@bitCast(c));
     return Value.fromObj(a);
 }
 
@@ -929,6 +940,11 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
         var n = try num.toLong(args[0]);
         while (n > 0) : (n -= 1) try b.append(s);
         return try b.toValue();
+    }
+    if (is(method, "toCharArray") and args.len == 0) {
+        const a = try builtins.callNative("char-array", &.{Value.makeFix(@intCast(sv.units))});
+        for (a.as(value.Array).items(), 0..) |*x, k| x.* = Value.makeChar(str.charAt(sv, @intCast(k)));
+        return a;
     }
     if (is(method, "codePointAt") and args.len == 1) {
         const u: u32 = @intCast(try num.toLong(args[0]));

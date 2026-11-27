@@ -1030,3 +1030,109 @@
 (intern 'fastbb.impl 'system-out (new* PrintStream #(.getRawRoot #'*out*)))
 (intern 'fastbb.impl 'system-err (new* PrintStream #(.getRawRoot #'*err*)))
 (intern 'fastbb.impl 'system-in (new* StdinStream))
+
+;; ---------------------------------------------------------------- security
+;; MessageDigest, Mac, SecretKeyFactory (PBKDF2) on lib_crypto.zig. A
+;; digest gathers its input and hashes it whole at digest.
+
+(defn- bytes-of [x] (if (string? x) (.getBytes x) x))
+
+(defn- bytes-range [bs off len] (java.util.Arrays/copyOfRange bs off (+ off len)))
+
+(defn- gathered [chunks] (byte-array (mapcat seq chunks)))
+
+(defhost MessageDigest "java.security.MessageDigest" [alg chunks]
+  {}
+  (update [_ x] (vswap! chunks conj (if (int? x) (byte-array [x]) (bytes-of x))) nil)
+  (update [_ bs off len] (vswap! chunks conj (bytes-range bs off len)) nil)
+  (digest [_] (let [d (fastbb.impl/digest* alg (gathered @chunks))] (vreset! chunks []) d))
+  (digest [this bs] (.update this bs) (.digest this))
+  (reset [_] (vreset! chunks []) nil)
+  (getAlgorithm [_] alg)
+  (getDigestLength [_] (fastbb.impl/digest-length* alg))
+  (toString [_] (str alg " Message Digest from SUN")))
+
+(fastbb.impl/host-statics!*
+ MessageDigest
+ {"getInstance" (fn ([alg] (fastbb.impl/digest-length* alg) (new* MessageDigest alg (volatile! [])))
+                    ([alg _provider] (fastbb.impl/digest-length* alg) (new* MessageDigest alg (volatile! []))))
+  "isEqual" (fn [a b] (java.util.Arrays/equals a b))})
+
+(defhost DigestOutputStream "java.security.DigestOutputStream" [out md]
+  {:super OutputStream
+   :new (fn [out md] (new* DigestOutputStream out md))}
+  (write [_ x] (.update md x) (when out (.write out x)) nil)
+  (write [_ bs off len] (.update md bs off len) (when out (.write out bs off len)) nil)
+  (getMessageDigest [_] md)
+  (flush [_] (when out (.flush out)) nil)
+  (close [_] (when out (.close out)) nil))
+
+(defhost NullOutputStream "java.io.OutputStream$1" []
+  {:super OutputStream}
+  (write [_ _x] nil)
+  (write [_ _bs _off _len] nil)
+  (flush [_] nil)
+  (close [_] nil))
+
+(fastbb.impl/host-statics!* OutputStream {"nullOutputStream" (fn [] (new* NullOutputStream))})
+
+(defhost SecretKeySpec "javax.crypto.spec.SecretKeySpec" [k alg]
+  {:new (fn ([k alg] (new* SecretKeySpec (bytes-of k) alg))
+          ([k off len alg] (new* SecretKeySpec (bytes-range k off len) alg)))}
+  (getEncoded [_] (aclone k))
+  (getAlgorithm [_] alg)
+  (getFormat [_] "RAW"))
+
+(defhost Mac "javax.crypto.Mac" [alg st]
+  {}
+  ;; st: {:key bytes :chunks [...]}
+  (init [_ key] (vreset! st {:key (.getEncoded key) :chunks []}) nil)
+  (init [_ key _params] (vreset! st {:key (.getEncoded key) :chunks []}) nil)
+  (update [_ x] (vswap! st update :chunks conj (if (int? x) (byte-array [x]) (bytes-of x))) nil)
+  (update [_ bs off len] (vswap! st update :chunks conj (bytes-range bs off len)) nil)
+  (doFinal [_]
+    (when-not (:key @st) (throw (IllegalStateException. "MAC not initialized")))
+    (let [r (fastbb.impl/hmac* alg (:key @st) (gathered (:chunks @st)))] (vswap! st assoc :chunks []) r))
+  (doFinal [this bs] (.update this bs) (.doFinal this))
+  (reset [_] (vswap! st assoc :chunks []) nil)
+  (getAlgorithm [_] alg)
+  (getMacLength [_] (alength (fastbb.impl/hmac* alg (byte-array 0) (byte-array 0)))))
+
+(fastbb.impl/host-statics!*
+ Mac
+ {"getInstance" (fn [alg] (fastbb.impl/hmac* alg (byte-array 0) (byte-array 0)) (new* Mac alg (volatile! {})))})
+
+(defhost PBEKeySpec "javax.crypto.spec.PBEKeySpec" [pw salt iterations bits]
+  {:new (fn ([pw] (new* PBEKeySpec pw nil 0 0))
+          ([pw salt iterations] (new* PBEKeySpec pw salt iterations 0))
+          ([pw salt iterations bits] (new* PBEKeySpec pw salt iterations bits)))}
+  (getPassword [_] (aclone pw))
+  (getSalt [_] salt)
+  (getIterationCount [_] iterations)
+  (getKeyLength [_] bits)
+  (clearPassword [_] nil))
+
+(defhost SecretKeyFactory "javax.crypto.SecretKeyFactory" [alg]
+  {}
+  (generateSecret [_ spec]
+    (let [hmac (subs alg (count "PBKDF2With"))]
+      (new* SecretKeySpec (fastbb.impl/pbkdf2* hmac (.getBytes (String. (.getPassword spec)) "UTF-8") (.getSalt spec)
+                                               (.getIterationCount spec) (.getKeyLength spec))
+            alg)))
+  (getAlgorithm [_] alg))
+
+(fastbb.impl/host-statics!*
+ SecretKeyFactory
+ {"getInstance" (fn [alg]
+                    (when-not (and (.startsWith (str alg) "PBKDF2With") (fastbb.impl/hmac* (subs alg 10) (byte-array 0) (byte-array 0)))
+                      (throw (java.security.NoSuchAlgorithmException. (str alg " SecretKeyFactory not available"))))
+                    (new* SecretKeyFactory alg))})
+
+;; Certificates are not parsed; getInstance exists so that a script fails
+;; where bb's would, reading the certificate.
+(defhost CertificateFactory "java.security.cert.CertificateFactory" [type]
+  {}
+  (getType [_] type)
+  (generateCertificate [_ _in] (throw (java.security.GeneralSecurityException. "fastbb parses no certificates"))))
+
+(fastbb.impl/host-statics!* CertificateFactory {"getInstance" (fn [t] (new* CertificateFactory t))})

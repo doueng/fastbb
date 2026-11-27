@@ -40,6 +40,46 @@ pub fn makeLong(i: i64) E!Value {
     return Value.fromObj(l);
 }
 
+/// A boxed integer's Java class, in its header's aux: Long unless
+/// (byte x), (short x) or a byte[] or short[] made it a Byte or Short.
+pub const Width = enum(u8) { long = 0, int = 1, short = 2, byte = 3 };
+
+pub fn widthOf(v: Value) Width {
+    if (!v.is(.long)) return .long;
+    return @enumFromInt(v.obj().aux);
+}
+
+/// Every Byte, made once as Java's Byte cache is: a byte[] element is one
+/// of these, so reading bytes allocates nothing.
+pub var byte_boxes: [256]Value = [_]Value{.nil} ** 256;
+
+pub fn makeByte(i: i8) E!Value {
+    const k: u8 = @bitCast(i);
+    if (byte_boxes[k] == .nil) {
+        const l = try heap.alloc(value.Long, 0);
+        l.v = i;
+        l.h.aux = @intFromEnum(Width.byte);
+        byte_boxes[k] = Value.fromObj(l);
+    }
+    return byte_boxes[k];
+}
+
+pub fn makeShort(i: i16) E!Value {
+    if (i >= -128 and i <= 127) {
+        const k: u8 = @bitCast(@as(i8, @intCast(i)));
+        if (short_boxes[k] != .nil) return short_boxes[k];
+    }
+    const l = try heap.alloc(value.Long, 0);
+    l.v = i;
+    l.h.aux = @intFromEnum(Width.short);
+    const v = Value.fromObj(l);
+    if (i >= -128 and i <= 127) short_boxes[@as(u8, @bitCast(@as(i8, @intCast(i))))] = v;
+    return v;
+}
+
+/// Shorts -128..127, cached as Java's Short.valueOf does.
+pub var short_boxes: [256]Value = [_]Value{.nil} ** 256;
+
 pub fn makeDouble(d: f64) E!Value {
     const o = try heap.alloc(value.Double, 0);
     o.v = d;

@@ -39,6 +39,9 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.stacktrace", .src = @embedFile("clj/stacktrace.clj") },
     .{ .name = "clojure.test", .src = @embedFile("clj/test.clj") },
     .{ .name = "cheshire.core", .src = @embedFile("clj/cheshire.clj") },
+    .{ .name = "clojure.tools.reader", .src = @embedFile("clj/tools_reader.clj") },
+    .{ .name = "clojure.tools.reader.edn", .src = @embedFile("clj/tools_reader_edn.clj") },
+    .{ .name = "clojure.tools.reader.reader-types", .src = @embedFile("clj/tools_reader_types.clj") },
     .{ .name = "cheshire.generate", .src = @embedFile("clj/cheshire_generate.clj") },
 };
 

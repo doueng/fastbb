@@ -306,7 +306,11 @@ pub fn classOf(v: Value) E!Value {
     if (v == .true or v == .false) return classes.val(.Boolean);
     if (!v.isObj()) return classes.val(.Object);
     const id: classes.Id = switch (v.obj().tag) {
-        .long => .Long,
+        .long => switch (num.widthOf(v)) {
+            .byte => .Byte,
+            .short => .Short,
+            else => .Long,
+        },
         .double => .Double,
         .ratio => .Ratio,
         .bigint => .BigInt,

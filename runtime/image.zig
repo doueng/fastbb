@@ -27,6 +27,7 @@ const regex = @import("regex.zig");
 const lib_host = @import("lib_host.zig");
 const lib_io = @import("lib_io.zig");
 const interop = @import("interop.zig");
+const num = @import("num.zig");
 
 const magic = "FBBIMG02".*;
 const trailer_magic = "FBBTRLR2".*;
@@ -51,6 +52,7 @@ const roots = .{
     &rt.builtin_meta,       &rt.record_classes,       &rt.record_count,
     &rt.unbound_cls,        &rt.loaded,               &classes.hosts,
     &classes.host_count,    &interop.builtin_methods, &ns.var_serial,
+    &num.byte_boxes,        &num.short_boxes,
 };
 
 fn globalsLen() usize {

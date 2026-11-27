@@ -41,7 +41,9 @@ fn arity(args: []Value, min: usize, max: usize, name: []const u8) E!void {
 fn zero(kind: Kind) E!Value {
     return switch (kind) {
         .object, .string => .nil,
-        .long, .byte, .int, .short => Value.makeFix(0),
+        .long, .int => Value.makeFix(0),
+        .byte => num.makeByte(0),
+        .short => num.makeShort(0),
         .char => Value.makeChar(0),
         .double, .float => num.makeDouble(0.0),
         .boolean => .false,
@@ -67,16 +69,15 @@ fn coerce(kind: Kind, x: Value) E!Value {
             return x;
         },
         .long, .int, .short, .byte => {
-            if (x.isChar()) return Value.makeFix(x.char());
+            if (x.isChar()) return coerce(kind, Value.makeFix(x.char()));
             if (!num.isNumber(x)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.Number", .{try typeName(x)});
             const v = try num.toLong(x);
-            const w: i64 = switch (kind) {
-                .int => @as(i32, @truncate(v)),
-                .short => @as(i16, @truncate(v)),
-                .byte => @as(i8, @truncate(v)),
-                else => v,
+            return switch (kind) {
+                .int => num.makeLong(@as(i32, @truncate(v))),
+                .short => num.makeShort(@truncate(v)),
+                .byte => num.makeByte(@truncate(v)),
+                else => num.makeLong(v),
             };
-            return num.makeLong(w);
         },
         .double, .float => {
             if (!num.isNumber(x)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.Number", .{try typeName(x)});
@@ -236,7 +237,19 @@ fn asetKind(args: []Value, kind: ?Kind, name: []const u8) E!Value {
     var a = try arrayArg(args[0]);
     for (args[1 .. args.len - 2]) |i| a = try arrayArg(a.items()[try index(a, i)]);
     const k = try index(a, args[args.len - 2]);
-    const x = try coerce(kind orelse @enumFromInt(a.kind), args[args.len - 1]);
+    const ek: Kind = kind orelse @enumFromInt(a.kind);
+    const v = args[args.len - 1];
+    // aset range-checks as Clojure's RT.aset does; the constructors truncate.
+    if (num.isLong(v)) {
+        const l = num.longOf(v);
+        switch (ek) {
+            .byte => if (l < -128 or l > 127) return err.throwf(.IllegalArgumentException, "Value out of range for byte: {d}", .{l}),
+            .short => if (l < -32768 or l > 32767) return err.throwf(.IllegalArgumentException, "Value out of range for short: {d}", .{l}),
+            .int => if (l < std.math.minInt(i32) or l > std.math.maxInt(i32)) return err.throwf(.ArithmeticException, "integer overflow", .{}),
+            else => {},
+        }
+    }
+    const x = try coerce(ek, v);
     a.items()[k] = x;
     return x;
 }
