@@ -1,0 +1,189 @@
+//! fbb: fastbb's runtime. Usage as bb's: fbb [-cp PATH] [-e EXPR | FILE] [ARGS...]
+//! Start-up maps the heap, interns the core's symbols, defines the natives
+//! and loads clojure.core's Clojure part (core.clj, embedded), then runs
+//! the script on a thread with a stack sized for limits.call_depth_max.
+const std = @import("std");
+const value = @import("value.zig");
+const heap = @import("heap.zig");
+const err = @import("err.zig");
+const coll = @import("coll.zig");
+const ns = @import("ns.zig");
+const str = @import("str.zig");
+const rt = @import("rt.zig");
+const eval = @import("eval.zig");
+const analyze = @import("analyze.zig");
+const classes = @import("classes.zig");
+const builtins = @import("builtins.zig");
+const printer = @import("printer.zig");
+const lib_str = @import("lib_str.zig");
+const limits = @import("limits.zig");
+const Value = value.Value;
+
+const core_src = @embedFile("core.clj");
+
+pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
+    .{ .name = "clojure.set", .src = @embedFile("clj/set.clj") },
+    .{ .name = "clojure.walk", .src = @embedFile("clj/walk.clj") },
+};
+
+var exit_code: u8 = 0;
+var argv: [][:0]u8 = &.{};
+
+fn dynVar(n: *value.Namespace, name: []const u8, root: Value) !*value.Var {
+    const v = try ns.defNative(n, name, root);
+    v.dynamic = true;
+    return v;
+}
+
+fn boot() !void {
+    try heap.init();
+    try heap.initCode();
+    try ns.init();
+    try coll.init();
+    try classes.init();
+    try err.init();
+    try ns.init2();
+    try eval.init();
+    try analyze.init();
+    try builtins.init();
+    rt.ns_var = try dynVar(ns.core, "*ns*", Value.fromObj(ns.user));
+    rt.print_length_var = try dynVar(ns.core, "*print-length*", .nil);
+    rt.print_level_var = try dynVar(ns.core, "*print-level*", .nil);
+    rt.out_var = try dynVar(ns.core, "*out*", try lib_str.makeWriter(1));
+    rt.file_var = try dynVar(ns.core, "*file*", .nil);
+    _ = try dynVar(ns.core, "*err*", try lib_str.makeWriter(2));
+    _ = try dynVar(ns.core, "*in*", .nil);
+    _ = try dynVar(ns.core, "*print-meta*", .false);
+    _ = try dynVar(ns.core, "*print-readably*", .true);
+    _ = try dynVar(ns.core, "*print-namespace-maps*", .false);
+    _ = try dynVar(ns.core, "*flush-on-newline*", .true);
+    _ = try dynVar(ns.core, "*warn-on-reflection*", .false);
+    _ = try dynVar(ns.core, "*unchecked-math*", .false);
+    _ = try dynVar(ns.core, "*assert*", .true);
+    _ = try dynVar(ns.core, "*data-readers*", coll.empty_map);
+    _ = try dynVar(ns.core, "*clojure-version*", try coll.mapFromKvs(&.{ try ns.kw("major"), Value.makeFix(1), try ns.kw("minor"), Value.makeFix(12), try ns.kw("incremental"), Value.makeFix(0) }, false));
+    _ = try dynVar(ns.core, "*command-line-args*", .nil);
+    // clojure.core loads in clojure.core.
+    try eval.pushBindings(try coll.mapFromKvs(&.{ Value.fromObj(rt.ns_var), Value.fromObj(ns.core) }, false));
+    rt.booting = true;
+    _ = try rt.loadString(core_src, try str.fromBytes("clojure/core.clj"));
+    rt.booting = false;
+    eval.popBindings();
+}
+
+pub fn embeddedSource(name: []const u8) ?[]const u8 {
+    for (embedded_libs) |l| if (std.mem.eql(u8, l.name, name)) return l.src;
+    return null;
+}
+
+fn reportUncaught() void {
+    const ex = err.thrown;
+    var b = str.Builder{};
+    b.append("----- Error --------------------------------------------------------------------\n") catch return;
+    if (ex.is(.exception)) {
+        const e = ex.as(value.Exception);
+        b.append("Type:     ") catch return;
+        b.append(e.class.name.as(value.Str).bytes()) catch return;
+        b.append("\nMessage:  ") catch return;
+        if (e.msg != .nil) b.append(e.msg.as(value.Str).bytes()) catch return;
+        if (e.data != .nil and coll.isMap(e.data) and coll.mapCount(e.data) > 0) {
+            b.append("\nData:     ") catch return;
+            printer.prStr(&b, e.data, true) catch {};
+        }
+    } else {
+        printer.prStr(&b, ex, true) catch {};
+    }
+    b.byte('\n') catch return;
+    lib_str.flushStdout();
+    _ = std.posix.write(2, b.slice()) catch {};
+}
+
+fn run() void {
+    runChecked() catch |e| {
+        if (e == error.Thrown) {
+            reportUncaught();
+        } else {
+            std.debug.print("fbb: {s}\n", .{@errorName(e)});
+        }
+        exit_code = 1;
+    };
+    lib_str.flushStdout();
+}
+
+fn usage() noreturn {
+    std.debug.print("usage: fbb [-cp PATH] [-e EXPR | FILE] [ARGS...]\n", .{});
+    std.posix.exit(2);
+}
+
+fn runChecked() !void {
+    try boot();
+    var i: usize = 1;
+    var expr: ?[]const u8 = null;
+    var file: ?[]const u8 = null;
+    var init_file: ?[]const u8 = null;
+    while (i < argv.len) : (i += 1) {
+        const a = argv[i];
+        if ((std.mem.eql(u8, a, "-cp") or std.mem.eql(u8, a, "--classpath")) and i + 1 < argv.len) {
+            i += 1;
+            var it = std.mem.splitScalar(u8, argv[i], ':');
+            while (it.next()) |p| {
+                if (rt.classpath_len < rt.classpath.len) {
+                    rt.classpath[rt.classpath_len] = p;
+                    rt.classpath_len += 1;
+                }
+            }
+        } else if (std.mem.eql(u8, a, "--init") and i + 1 < argv.len) {
+            i += 1;
+            init_file = argv[i];
+        } else if (std.mem.eql(u8, a, "-e") and i + 1 < argv.len) {
+            i += 1;
+            expr = argv[i];
+            i += 1;
+            break;
+        } else if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
+            usage();
+        } else {
+            file = a;
+            i += 1;
+            break;
+        }
+    }
+    var rest = coll.empty_list;
+    var k = argv.len;
+    while (k > i) {
+        k -= 1;
+        rest = try coll.cons(try str.fromBytes(argv[k]), rest);
+    }
+    if (argv.len > i) {
+        const v = ns.data(ns.core).mappings.get(try ns.intern(null, "*command-line-args*")).?;
+        v.as(value.Var).root = try @import("seq.zig").seq(rest);
+    }
+    if (init_file) |f| _ = try rt.loadFile(f);
+    if (expr) |e| {
+        const r = try rt.loadString(e, .nil);
+        if (r != .nil) {
+            var b = str.Builder{};
+            try printer.prStr(&b, r, true);
+            try b.byte('\n');
+            try lib_str.writeTo(try eval.deref(rt.out_var), b.slice());
+        }
+        return;
+    }
+    if (file) |f| {
+        _ = try rt.loadFile(f);
+        return;
+    }
+    usage();
+}
+
+pub fn main() !void {
+    argv = try std.process.argsAlloc(std.heap.page_allocator);
+    const t = try std.Thread.spawn(.{ .stack_size = limits.eval_stack_bytes }, run, .{});
+    t.join();
+    std.posix.exit(exit_code);
+}
+
+test {
+    _ = @import("hash.zig");
+    _ = @import("value.zig");
+}

@@ -1,0 +1,725 @@
+//! The analyser: forms to nodes, once per form (docs/design.html, step 9:
+//! analyse once). It resolves locals to frame slots, captured locals to
+//! closure indexes, and globals to vars, expands macros (vars.qnt: a
+//! macro expands once, when its caller is analysed) and checks the special
+//! forms with SCI's messages.
+const std = @import("std");
+const value = @import("value.zig");
+const heap = @import("heap.zig");
+const err = @import("err.zig");
+const coll = @import("coll.zig");
+const seq = @import("seq.zig");
+const num = @import("num.zig");
+const ns = @import("ns.zig");
+const rt = @import("rt.zig");
+const str = @import("str.zig");
+const eval = @import("eval.zig");
+const classes = @import("classes.zig");
+const interop = @import("interop.zig");
+const limits = @import("limits.zig");
+const printer = @import("printer.zig");
+const Value = value.Value;
+const Node = eval.Node;
+const E = err.Error;
+
+const Bind = struct { sym: *value.Symbol, slot: u32 };
+
+/// Local bindings of every fn being analysed, innermost last: analysis of
+/// a fn nests inside its parent's, so one stack serves them all.
+var bind_stack: [limits.frame_locals_max * 4]Bind = undefined;
+var bind_top: u32 = 0;
+
+pub const FnCtx = struct {
+    parent: ?*FnCtx,
+    binds: [*]Bind,
+    nbinds: u32 = 0,
+    cap_syms: [*]*value.Symbol,
+    caps: [*]eval.Capture,
+    ncaps: u32 = 0,
+    cap_cap: u32 = 0,
+    next_slot: u32 = 0,
+    recur_slots: ?[]u32 = null,
+
+    pub fn new(parent: ?*FnCtx) E!*FnCtx {
+        const c = try heap.codeOne(FnCtx);
+        const base = if (parent) |p| (@intFromPtr(p.binds) - @intFromPtr(&bind_stack)) / @sizeOf(Bind) + p.nbinds else 0;
+        c.* = .{
+            .parent = parent,
+            .binds = @ptrCast(&bind_stack[base]),
+            .cap_syms = undefined,
+            .caps = undefined,
+        };
+        return c;
+    }
+
+    fn room(self: *FnCtx) u32 {
+        const base = (@intFromPtr(self.binds) - @intFromPtr(&bind_stack)) / @sizeOf(Bind);
+        return @intCast(bind_stack.len - base);
+    }
+
+    fn addCapture(self: *FnCtx, s: *value.Symbol, from: eval.Capture) E!u32 {
+        if (self.ncaps == self.cap_cap) {
+            const n = @max(8, self.cap_cap * 2);
+            if (n > limits.frame_locals_max) return err.exInfo("Too many captured locals (limits.frame_locals_max)", .{}, .nil);
+            const ns_ = try heap.code(*value.Symbol, n);
+            const cs = try heap.code(eval.Capture, n);
+            if (self.ncaps > 0) {
+                @memcpy(ns_[0..self.ncaps], self.cap_syms[0..self.ncaps]);
+                @memcpy(cs[0..self.ncaps], self.caps[0..self.ncaps]);
+            }
+            self.cap_syms = ns_.ptr;
+            self.caps = cs.ptr;
+            self.cap_cap = n;
+        }
+        self.cap_syms[self.ncaps] = s;
+        self.caps[self.ncaps] = from;
+        self.ncaps += 1;
+        return self.ncaps - 1;
+    }
+
+    fn slot(self: *FnCtx) E!u32 {
+        if (self.next_slot >= limits.frame_locals_max) return err.exInfo("Too many locals in one fn (limits.frame_locals_max)", .{}, .nil);
+        const s = self.next_slot;
+        self.next_slot += 1;
+        return s;
+    }
+
+    fn bind(self: *FnCtx, s: *value.Symbol, sl: u32) E!void {
+        if (self.nbinds + 1 >= self.room()) return err.exInfo("Too many locals in nested fns (limits.frame_locals_max)", .{}, .nil);
+        self.binds[self.nbinds] = .{ .sym = s.base, .slot = sl };
+        self.nbinds += 1;
+    }
+
+    fn resolve(self: *FnCtx, s: *value.Symbol) E!?eval.Capture {
+        var i = self.nbinds;
+        while (i > 0) {
+            i -= 1;
+            if (self.binds[i].sym == s.base) return .{ .local = self.binds[i].slot };
+        }
+        var k: u32 = 0;
+        while (k < self.ncaps) : (k += 1) {
+            if (self.cap_syms[k] == s.base) return .{ .closed = k };
+        }
+        const p = self.parent orelse return null;
+        const from = (try p.resolve(s)) orelse return null;
+        return .{ .closed = try self.addCapture(s.base, from) };
+    }
+};
+
+fn node(n: Node) E!*Node {
+    const p = try heap.codeOne(Node);
+    p.* = n;
+    return p;
+}
+
+fn constant(v: Value) E!*Node {
+    return node(.{ .constant = v });
+}
+
+var syms: struct {
+    quote: *value.Symbol = undefined,
+    if_: *value.Symbol = undefined,
+    do_: *value.Symbol = undefined,
+    let_: *value.Symbol = undefined,
+    loop_: *value.Symbol = undefined,
+    recur: *value.Symbol = undefined,
+    fn_: *value.Symbol = undefined,
+    def: *value.Symbol = undefined,
+    var_: *value.Symbol = undefined,
+    throw: *value.Symbol = undefined,
+    try_: *value.Symbol = undefined,
+    catch_: *value.Symbol = undefined,
+    finally: *value.Symbol = undefined,
+    set: *value.Symbol = undefined,
+    letfn: *value.Symbol = undefined,
+    case_: *value.Symbol = undefined,
+    new: *value.Symbol = undefined,
+    dot: *value.Symbol = undefined,
+    amp: *value.Symbol = undefined,
+    import_: *value.Symbol = undefined,
+} = .{};
+
+pub fn init() !void {
+    syms.quote = try ns.intern(null, "quote");
+    syms.if_ = try ns.intern(null, "if");
+    syms.do_ = try ns.intern(null, "do");
+    syms.let_ = try ns.intern(null, "let*");
+    syms.loop_ = try ns.intern(null, "loop*");
+    syms.recur = try ns.intern(null, "recur");
+    syms.fn_ = try ns.intern(null, "fn*");
+    syms.def = try ns.intern(null, "def");
+    syms.var_ = try ns.intern(null, "var");
+    syms.throw = try ns.intern(null, "throw");
+    syms.try_ = try ns.intern(null, "try");
+    syms.catch_ = try ns.intern(null, "catch");
+    syms.finally = try ns.intern(null, "finally");
+    syms.set = try ns.intern(null, "set!");
+    syms.letfn = try ns.intern(null, "letfn*");
+    syms.case_ = try ns.intern(null, "case*");
+    syms.new = try ns.intern(null, "new");
+    syms.dot = try ns.intern(null, ".");
+    syms.amp = try ns.intern(null, "&");
+    syms.import_ = try ns.intern(null, "import*");
+}
+
+pub fn isSpecial(s: *value.Symbol) bool {
+    const b = s.base;
+    inline for (std.meta.fields(@TypeOf(syms))) |f| {
+        if (@field(syms, f.name) == b) return true;
+    }
+    return false;
+}
+
+fn showForm(v: Value) []const u8 {
+    var b = str.Builder{};
+    printer.prStr(&b, v, true) catch return "?";
+    return b.slice();
+}
+
+/// Analyse a form in ctx.
+pub fn analyze(form: Value, ctx: *FnCtx) E!*Node {
+    if (form.is(.symbol)) return analyzeSymbol(form, ctx);
+    if (!form.isObj()) return constant(form);
+    switch (form.obj().tag) {
+        .list => {
+            if (coll.listCount(form) == 0) return constant(form);
+            return analyzeList(form, ctx);
+        },
+        .cons, .lazy_seq, .chunked_cons, .arr_seq => {
+            if (try seq.seq(form) == .nil) return constant(coll.empty_list);
+            return analyzeList(try rt.seqToList(form), ctx);
+        },
+        .vector => return analyzeColl(form, ctx, .vector),
+        .array_map, .hash_map => return analyzeColl(form, ctx, .map),
+        .hash_set => return analyzeColl(form, ctx, .set),
+        else => return constant(form),
+    }
+}
+
+const CollKind = enum { vector, map, set };
+
+fn analyzeColl(form: Value, ctx: *FnCtx, kind: CollKind) E!*Node {
+    const items = switch (kind) {
+        .vector => try seq.toSlice(form),
+        .map => try coll.mapKvs(form),
+        .set => blk: {
+            const kvs = try coll.mapKvs(form.as(value.HashSet).map);
+            const out: [*]Value = @ptrCast(@alignCast(try heap.bytes(kvs.len / 2 * 8 + 8)));
+            var i: usize = 0;
+            while (i < kvs.len / 2) : (i += 1) out[i] = kvs[2 * i];
+            break :blk out[0 .. kvs.len / 2];
+        },
+    };
+    const nodes = try heap.code(*Node, items.len);
+    var all_const = true;
+    for (items, 0..) |x, i| {
+        nodes[i] = try analyze(x, ctx);
+        if (nodes[i].* != .constant or nodes[i].constant != x) all_const = false;
+    }
+    if (all_const) return constant(form);
+    const n = try node(switch (kind) {
+        .vector => .{ .vec_lit = nodes },
+        .map => .{ .map_lit = nodes },
+        .set => .{ .set_lit = nodes },
+    });
+    const meta = try rt.meta(form);
+    if (meta != .nil) return node(.{ .with_meta = .{ .expr = n, .meta = try analyze(meta, ctx) } });
+    return n;
+}
+
+fn analyzeSymbol(form: Value, ctx: *FnCtx) E!*Node {
+    const s = form.as(value.Symbol);
+    if (s.ns == .nil) {
+        if (try ctx.resolve(s)) |c| return node(switch (c) {
+            .local => |i| .{ .local = i },
+            .closed => |i| .{ .closed = i },
+        });
+    }
+    const g = try resolveGlobal(form, true);
+    if (g.is(.var_)) {
+        const v = g.as(value.Var);
+        if (v.macro) return err.throwf(.IllegalStateException, "Can't take value of a macro: #'{s}/{s}", .{ ns.nsName(v.ns), ns.symName(Value.fromObj(v.sym)) });
+        return node(.{ .var_ref = v });
+    }
+    return constant(g);
+}
+
+/// A global symbol's var, class or static member. With must, an
+/// unresolvable symbol is SCI's error; without, it is .unbound.
+pub fn resolveGlobal(form: Value, must: bool) E!Value {
+    const s = form.as(value.Symbol);
+    const cur = rt.currentNs();
+    if (s.ns != .nil) {
+        const nsname = ns.symNs(form).?;
+        const nss = try ns.intern(null, nsname);
+        if (ns.resolveNs(cur, nss)) |target| {
+            const nm = try ns.intern(null, ns.symName(form));
+            if (ns.data(target).mappings.get(nm)) |m| return m;
+            if (target == ns.core) {
+                if (ns.lookup(ns.core, nm)) |m| return m;
+            }
+            if (!must) return .unbound;
+            return err.exInfo("Could not resolve symbol: {s}", .{showForm(form)}, .nil);
+        }
+        if (try interop.staticMember(nsname, ns.symName(form))) |m| return m;
+        if (!must) return .unbound;
+        if (classes.byName(nsname) != null or rt.recordClass(nsname) != null)
+            return err.throwf(.IllegalArgumentException, "No matching field found: {s} for class {s}", .{ ns.symName(form), nsname });
+        return err.exInfo("Could not resolve symbol: {s}", .{showForm(form)}, .nil);
+    }
+    if (ns.lookup(cur, s)) |m| return m;
+    const name = ns.symName(form);
+    if (rt.recordClass(name)) |c| return c;
+    if (classes.byName(name)) |c| return Value.fromObj(c);
+    if (!must) return .unbound;
+    // While clojure.core loads, a name used before its definition is a
+    // forward declaration, so core.clj can be ordered for reading.
+    if (rt.booting) return Value.fromObj(try ns.internVar(cur, s));
+    return err.exInfo("Unable to resolve symbol: {s}", .{name}, .nil);
+}
+
+pub fn isSeqForm(v: Value) bool {
+    const t = v.tag() orelse return false;
+    return switch (t) {
+        .list, .cons, .lazy_seq, .chunked_cons, .arr_seq => true,
+        else => false,
+    };
+}
+
+fn listItems(form: Value) E![]Value {
+    return seq.toSlice(form);
+}
+
+fn analyzeList(form: Value, ctx: *FnCtx) E!*Node {
+    const items = try listItems(form);
+    const head = items[0];
+    if (head.is(.symbol)) {
+        const s = head.as(value.Symbol);
+        const local = s.ns == .nil and (try ctx.resolve(s)) != null;
+        if (!local) {
+            if (s.ns == .nil and isSpecial(s)) return analyzeSpecial(s.base, items, form, ctx);
+            const g = try resolveGlobal(head, false);
+            if (g.is(.var_) and g.as(value.Var).macro) {
+                return analyze(try macroexpandWith(g.as(value.Var), form, items, ctx), ctx);
+            }
+            if (g == .unbound and s.ns == .nil) {
+                const name = ns.symName(head);
+                // (.method target args) and (Class. args)
+                if (name.len > 1 and name[0] == '.' and name[1] != '.') {
+                    if (items.len < 2) return err.exInfo("Malformed member expression, expecting (.member target ...)", .{}, .nil);
+                    return hostCall(name[1..], items[1], items[2..], ctx);
+                }
+                if (name.len > 1 and name[name.len - 1] == '.') {
+                    return newNode(try classValue(name[0 .. name.len - 1]), items[1..], ctx);
+                }
+            }
+        }
+    }
+    const f = try analyze(head, ctx);
+    const args = try heap.code(*Node, items.len - 1);
+    for (items[1..], 0..) |a, i| args[i] = try analyze(a, ctx);
+    return node(.{ .invoke = .{ .f = f, .args = args } });
+}
+
+fn classValue(name: []const u8) E!Value {
+    if (rt.recordClass(name)) |c| return c;
+    if (classes.byName(name)) |c| return Value.fromObj(c);
+    if (interop.knownClassName(name)) return str.fromBytes(name);
+    return err.exInfo("Unable to resolve classname: {s}", .{name}, .nil);
+}
+
+fn newNode(cls: Value, args: []Value, ctx: *FnCtx) E!*Node {
+    const ns_ = try heap.code(*Node, args.len);
+    for (args, 0..) |a, i| ns_[i] = try analyze(a, ctx);
+    return node(.{ .new_ = .{ .class = cls, .args = ns_ } });
+}
+
+fn hostCall(method: []const u8, target: Value, args: []Value, ctx: *FnCtx) E!*Node {
+    // (.method Class args) on a class name is a static call.
+    if (target.is(.symbol) and target.as(value.Symbol).ns == .nil and (try ctx.resolve(target.as(value.Symbol))) == null) {
+        const tn = ns.symName(target);
+        if (try interop.staticMember(tn, method)) |m| {
+            const f = try constant(m);
+            const a = try heap.code(*Node, args.len);
+            for (args, 0..) |x, i| a[i] = try analyze(x, ctx);
+            return node(.{ .invoke = .{ .f = f, .args = a } });
+        }
+    }
+    const t = try analyze(target, ctx);
+    const a = try heap.code(*Node, args.len);
+    for (args, 0..) |x, i| a[i] = try analyze(x, ctx);
+    const m = try heap.code(u8, method.len);
+    @memcpy(m, method);
+    return node(.{ .host_call = .{ .method = m, .target = t, .args = a } });
+}
+
+/// Expand a macro call once: the macro fn gets &form, &env, then the args.
+pub fn macroexpandWith(v: *value.Var, form: Value, items: []Value, ctx: ?*FnCtx) E!Value {
+    _ = ctx;
+    const f = try eval.deref(v);
+    var args: [256]Value = undefined;
+    if (items.len + 1 > args.len) return err.exInfo("Too many arguments to macro", .{}, .nil);
+    args[0] = form;
+    args[1] = .nil;
+    @memcpy(args[2 .. items.len + 1], items[1..]);
+    return eval.call(f, args[0 .. items.len + 1]);
+}
+
+/// macroexpand-1 from Clojure code.
+pub fn macroexpand1(form: Value) E!Value {
+    if (!isSeqForm(form)) return form;
+    const items = try listItems(form);
+    if (items.len == 0 or !items[0].is(.symbol)) return form;
+    const s = items[0].as(value.Symbol);
+    if (s.ns == .nil and isSpecial(s)) return form;
+    const g = try resolveGlobal(items[0], false);
+    if (g.is(.var_) and g.as(value.Var).macro) return macroexpandWith(g.as(value.Var), form, items, null);
+    const name = ns.symName(items[0]);
+    if (s.ns == .nil and name.len > 1 and name[0] == '.' and name[1] != '.') {
+        var parts = @import("reader.zig").Buf{};
+        try parts.push(Value.fromObj(syms.dot));
+        if (items.len > 1) try parts.push(items[1]);
+        try parts.push(try ns.sym(name[1..]));
+        if (items.len > 2) for (items[2..]) |x| try parts.push(x);
+        return coll.listFrom(parts.slice());
+    }
+    return form;
+}
+
+fn body(forms: []Value, ctx: *FnCtx) E!*Node {
+    if (forms.len == 0) return constant(.nil);
+    if (forms.len == 1) return analyze(forms[0], ctx);
+    const ns_ = try heap.code(*Node, forms.len);
+    for (forms, 0..) |f, i| ns_[i] = try analyze(f, ctx);
+    return node(.{ .do_ = ns_ });
+}
+
+fn analyzeSpecial(s: *value.Symbol, items: []Value, form: Value, ctx: *FnCtx) E!*Node {
+    if (s == syms.quote) {
+        if (items.len != 2) return err.exInfo("Wrong number of args ({d}) passed to quote", .{items.len - 1}, .nil);
+        return constant(items[1]);
+    }
+    if (s == syms.if_) {
+        if (items.len < 3) return err.exInfo("Too few arguments to if", .{}, .nil);
+        if (items.len > 4) return err.exInfo("Too many arguments to if", .{}, .nil);
+        const saved = ctx.recur_slots;
+        ctx.recur_slots = null;
+        const c = try analyze(items[1], ctx);
+        ctx.recur_slots = saved;
+        return node(.{ .if_ = .{ .c = c, .t = try analyze(items[2], ctx), .f = if (items.len == 4) try analyze(items[3], ctx) else try constant(.nil) } });
+    }
+    if (s == syms.do_) return body(items[1..], ctx);
+    if (s == syms.let_ or s == syms.loop_) return analyzeLet(items, ctx, s == syms.loop_);
+    if (s == syms.recur) {
+        const slots = ctx.recur_slots orelse return err.exInfo("Can only recur from tail position", .{}, .nil);
+        if (items.len - 1 != slots.len) return err.exInfo("Mismatched argument count to recur, expected: {d} args, got: {d}", .{ slots.len, items.len - 1 }, .nil);
+        const saved = ctx.recur_slots;
+        ctx.recur_slots = null;
+        defer ctx.recur_slots = saved;
+        const args = try heap.code(*Node, items.len - 1);
+        for (items[1..], 0..) |a, i| args[i] = try analyze(a, ctx);
+        return node(.{ .recur = .{ .slots = slots, .args = args } });
+    }
+    if (s == syms.fn_) return analyzeFn(items, form, ctx);
+    if (s == syms.def) return analyzeDef(items, ctx);
+    if (s == syms.var_) {
+        if (items.len != 2 or !items[1].is(.symbol)) return err.exInfo("var expects a symbol", .{}, .nil);
+        const g = try resolveGlobal(items[1], false);
+        if (!g.is(.var_)) return err.exInfo("Unable to resolve var: {s}", .{showForm(items[1])}, .nil);
+        return node(.{ .the_var = g.as(value.Var) });
+    }
+    if (s == syms.throw) {
+        if (items.len != 2) return err.exInfo("Too many arguments to throw, throw expects a single Throwable instance", .{}, .nil);
+        return node(.{ .throw = try analyzeNoRecur(items[1], ctx) });
+    }
+    if (s == syms.try_) return analyzeTry(items, ctx);
+    if (s == syms.set) {
+        if (items.len != 3) return err.exInfo("Malformed assignment, expecting (set! target val)", .{}, .nil);
+        const g = try resolveGlobal(items[1], true);
+        if (!g.is(.var_)) return err.exInfo("Invalid assignment target", .{}, .nil);
+        return node(.{ .set_var = .{ .v = g.as(value.Var), .val = try analyzeNoRecur(items[2], ctx) } });
+    }
+    if (s == syms.letfn) return analyzeLetfn(items, ctx);
+    if (s == syms.case_) return analyzeCase(items, ctx);
+    if (s == syms.new) {
+        if (items.len < 2 or !items[1].is(.symbol)) return err.exInfo("new expects a class name", .{}, .nil);
+        return newNode(try classValue(ns.symName(items[1])), items[2..], ctx);
+    }
+    if (s == syms.dot) {
+        if (items.len < 3) return err.exInfo("Malformed member expression", .{}, .nil);
+        var m = items[2];
+        var args = items[3..];
+        if (isSeqForm(m)) {
+            const mi = try listItems(m);
+            m = mi[0];
+            args = mi[1..];
+        }
+        if (!m.is(.symbol)) return err.exInfo("Malformed member expression", .{}, .nil);
+        var name = ns.symName(m);
+        if (name.len > 1 and name[0] == '-') name = name[1..];
+        return hostCall(name, items[1], args, ctx);
+    }
+    if (s == syms.import_) return constant(.nil);
+    if (s == syms.amp or s == syms.catch_ or s == syms.finally) return err.exInfo("Unable to resolve symbol: {s}", .{ns.symName(Value.fromObj(s))}, .nil);
+    unreachable;
+}
+
+fn analyzeNoRecur(form: Value, ctx: *FnCtx) E!*Node {
+    const saved = ctx.recur_slots;
+    ctx.recur_slots = null;
+    defer ctx.recur_slots = saved;
+    return analyze(form, ctx);
+}
+
+fn analyzeLet(items: []Value, ctx: *FnCtx, is_loop: bool) E!*Node {
+    const what = if (is_loop) "loop" else "let";
+    if (items.len < 2 or !items[1].is(.vector)) return err.exInfo("{s} requires a vector for its binding", .{what}, .nil);
+    const bv = try seq.toSlice(items[1]);
+    if (bv.len % 2 != 0) return err.exInfo("{s} requires an even number of forms in binding vector", .{what}, .nil);
+    const n = bv.len / 2;
+    const slots = try heap.code(u32, n);
+    const inits = try heap.code(*Node, n);
+    const saved_binds = ctx.nbinds;
+    defer ctx.nbinds = saved_binds;
+    const saved_recur = ctx.recur_slots;
+    for (0..n) |i| {
+        const sym = bv[2 * i];
+        if (!sym.is(.symbol) or sym.as(value.Symbol).ns != .nil) return err.exInfo("Bad binding form, expected symbol, got: {s}", .{showForm(sym)}, .nil);
+        ctx.recur_slots = null;
+        inits[i] = try analyze(bv[2 * i + 1], ctx);
+        slots[i] = try ctx.slot();
+        try ctx.bind(sym.as(value.Symbol), slots[i]);
+    }
+    ctx.recur_slots = if (is_loop) slots else saved_recur;
+    defer ctx.recur_slots = saved_recur;
+    const b = try body(items[2..], ctx);
+    if (is_loop) return node(.{ .loop_ = .{ .slots = slots, .inits = inits, .body = b } });
+    return node(.{ .let_ = .{ .slots = slots, .inits = inits, .body = b } });
+}
+
+fn analyzeLetfn(items: []Value, ctx: *FnCtx) E!*Node {
+    if (items.len < 2 or !items[1].is(.vector)) return err.exInfo("letfn requires a vector for its binding", .{}, .nil);
+    const bv = try seq.toSlice(items[1]);
+    const n = bv.len / 2;
+    const slots = try heap.code(u32, n);
+    const fns = try heap.code(*Node, n);
+    const saved_binds = ctx.nbinds;
+    defer ctx.nbinds = saved_binds;
+    for (0..n) |i| {
+        slots[i] = try ctx.slot();
+        try ctx.bind(bv[2 * i].as(value.Symbol), slots[i]);
+    }
+    const saved_recur = ctx.recur_slots;
+    ctx.recur_slots = null;
+    for (0..n) |i| fns[i] = try analyze(bv[2 * i + 1], ctx);
+    ctx.recur_slots = saved_recur;
+    return node(.{ .letfn = .{ .slots = slots, .fns = fns, .body = try body(items[2..], ctx) } });
+}
+
+fn analyzeFn(items: []Value, form: Value, ctx: *FnCtx) E!*Node {
+    var i: usize = 1;
+    var name: Value = .nil;
+    if (i < items.len and items[i].is(.symbol)) {
+        name = items[i];
+        i += 1;
+    }
+    var arities: []Value = undefined;
+    if (i < items.len and items[i].is(.vector)) {
+        arities = try heap.code(Value, 1);
+        arities[0] = try coll.listFrom(items[i..]);
+    } else {
+        arities = items[i..];
+    }
+    if (arities.len == 0) return err.exInfo("Parameter declaration missing", .{}, .nil);
+    const fctx = try FnCtx.new(ctx);
+    const proto = try heap.codeOne(eval.FnProto);
+    proto.* = .{ .fixed = &.{}, .variadic = null, .name = if (name != .nil) name.as(value.Symbol).name else .nil, .ns = rt.currentNs() };
+    var fixed = try heap.code(eval.Arity, arities.len);
+    var nfixed: usize = 0;
+    for (arities) |a| {
+        if (!isSeqForm(a)) return err.exInfo("Parameter declaration missing", .{}, .nil);
+        const parts = try listItems(a);
+        if (parts.len == 0 or !parts[0].is(.vector)) return err.exInfo("Parameter declaration missing", .{}, .nil);
+        const ar = try analyzeArity(fctx, name, try seq.toSlice(parts[0]), parts[1..]);
+        if (ar.variadic) {
+            if (proto.variadic != null) return err.exInfo("Can't have more than 1 variadic overload", .{}, .nil);
+            const p = try heap.codeOne(eval.Arity);
+            p.* = ar;
+            proto.variadic = p;
+        } else {
+            fixed[nfixed] = ar;
+            nfixed += 1;
+        }
+    }
+    proto.fixed = fixed[0..nfixed];
+    if (proto.variadic) |v| {
+        for (proto.fixed) |f| if (f.nparams > v.nparams)
+            return err.exInfo("Can't have fixed arity function with more params than variadic function", .{}, .nil);
+    }
+    const caps = try heap.code(eval.Capture, fctx.ncaps);
+    @memcpy(caps, fctx.caps[0..fctx.ncaps]);
+    var meta_node: ?*Node = null;
+    const m = try rt.meta(form);
+    if (m != .nil) {
+        const clean = try rt.dissocLocation(m);
+        if (clean != .nil and coll.mapCount(clean) > 0) meta_node = try analyze(clean, ctx);
+    }
+    return node(.{ .fn_ = .{ .proto = proto, .captures = caps, .meta = meta_node } });
+}
+
+fn analyzeArity(fctx: *FnCtx, name: Value, params: []Value, forms: []Value) E!eval.Arity {
+    fctx.nbinds = 0;
+    fctx.next_slot = 0;
+    var nparams: u32 = 0;
+    var variadic = false;
+    const slots = try heap.code(u32, params.len);
+    var k: usize = 0;
+    var i: usize = 0;
+    while (i < params.len) : (i += 1) {
+        const p = params[i];
+        if (!p.is(.symbol)) return err.exInfo("Unsupported binding form: {s}", .{showForm(p)}, .nil);
+        if (p.as(value.Symbol).base == syms.amp) {
+            if (i + 2 != params.len) return err.exInfo("Unsupported binding form, only :as can follow & parameter", .{}, .nil);
+            variadic = true;
+            continue;
+        }
+        const sl = try fctx.slot();
+        slots[k] = sl;
+        k += 1;
+        try fctx.bind(p.as(value.Symbol), sl);
+        if (!variadic) nparams += 1;
+    }
+    var self_slot: ?u32 = null;
+    if (name != .nil) {
+        // The fn's own name, bound unless a param shadows it.
+        const s = name.as(value.Symbol);
+        var shadowed = false;
+        for (params) |p| if (p.is(.symbol) and p.as(value.Symbol).base == s.base) {
+            shadowed = true;
+        };
+        if (!shadowed) {
+            const sl = try fctx.slot();
+            self_slot = sl;
+            // Bind below the params so params shadow it.
+            var j = fctx.nbinds;
+            while (j > 0) : (j -= 1) fctx.binds[j] = fctx.binds[j - 1];
+            fctx.binds[0] = .{ .sym = s.base, .slot = sl };
+            fctx.nbinds += 1;
+        }
+    }
+    fctx.recur_slots = slots[0..k];
+    const b = try body(forms, fctx);
+    return .{ .nparams = nparams, .variadic = variadic, .frame_size = fctx.next_slot, .self_slot = self_slot, .body = b };
+}
+
+fn analyzeDef(items: []Value, ctx: *FnCtx) E!*Node {
+    if (items.len < 2) return err.exInfo("Too few arguments to def", .{}, .nil);
+    if (!items[1].is(.symbol)) return err.exInfo("First argument to def must be a Symbol", .{}, .nil);
+    const sym = items[1].as(value.Symbol);
+    if (sym.ns != .nil) {
+        const cur = ns.nsName(rt.currentNs());
+        if (!std.mem.eql(u8, ns.symNs(items[1]).?, cur)) return err.exInfo("Var name should be simple symbol.", .{}, .nil);
+    }
+    if (items.len > 4) return err.exInfo("Too many arguments to def", .{}, .nil);
+    const nm = try ns.intern(null, ns.symName(items[1]));
+    const v = try ns.internVar(rt.currentNs(), nm);
+    var meta = sym.meta;
+    var init_form: ?Value = null;
+    if (items.len == 3) init_form = items[2];
+    if (items.len == 4) {
+        init_form = items[3];
+        if (items[2].is(.string)) {
+            if (meta == .nil) meta = coll.empty_map;
+            meta = try coll.mapAssoc(meta, try ns.kw("doc"), items[2]);
+        }
+    }
+    if (meta != .nil) {
+        // Dynamic and macro flags take effect now, for the rest of this form.
+        if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| v.dynamic = p.*.truthy();
+    }
+    const saved = ctx.recur_slots;
+    ctx.recur_slots = null;
+    defer ctx.recur_slots = saved;
+    const init_node: ?*Node = if (init_form) |f| try analyze(f, ctx) else null;
+    return node(.{ .def = .{ .v = v, .init = init_node, .meta = meta } });
+}
+
+fn analyzeTry(items: []Value, ctx: *FnCtx) E!*Node {
+    var body_end: usize = items.len;
+    var catches = try heap.code(eval.Catch, items.len);
+    var ncatch: usize = 0;
+    var finally: ?*Node = null;
+    const saved_recur = ctx.recur_slots;
+    ctx.recur_slots = null;
+    defer ctx.recur_slots = saved_recur;
+    for (items[1..], 1..) |x, i| {
+        if (!isSeqForm(x)) continue;
+        const parts = try listItems(x);
+        if (parts.len == 0 or !parts[0].is(.symbol)) continue;
+        const h = parts[0].as(value.Symbol).base;
+        if (h == syms.catch_) {
+            if (body_end == items.len) body_end = i;
+            if (parts.len < 3) return err.exInfo("Invalid catch form", .{}, .nil);
+            var cls: Value = .nil;
+            if (parts[1].is(.symbol)) {
+                const g = try resolveGlobal(parts[1], false);
+                if (g.is(.class)) {
+                    cls = g;
+                } else if (g == .unbound) {
+                    return err.exInfo("Unable to resolve classname: {s}", .{showForm(parts[1])}, .nil);
+                }
+            }
+            const saved_binds = ctx.nbinds;
+            const sl = try ctx.slot();
+            try ctx.bind(parts[2].as(value.Symbol), sl);
+            catches[ncatch] = .{ .class = cls, .slot = sl, .body = try body(parts[3..], ctx) };
+            ncatch += 1;
+            ctx.nbinds = saved_binds;
+        } else if (h == syms.finally) {
+            if (body_end == items.len) body_end = i;
+            finally = try body(parts[1..], ctx);
+        }
+    }
+    const b = try body(items[1..body_end], ctx);
+    if (ncatch == 0 and finally == null) return b;
+    return node(.{ .try_ = .{ .body = b, .catches = catches[0..ncatch], .finally = finally } });
+}
+
+/// (case* expr default-or-unbound k1 body1 k2 body2 ...), from the case
+/// macro in core.clj; a list key in the source was already spread.
+fn analyzeCase(items: []Value, ctx: *FnCtx) E!*Node {
+    const expr = try analyzeNoRecur(items[1], ctx);
+    const has_default = items[2] != .nil;
+    const pairs = items[4..];
+    const n = pairs.len / 2;
+    const keys = try heap.code(Value, n);
+    const bodies = try heap.code(*Node, n);
+    for (0..n) |i| {
+        keys[i] = pairs[2 * i];
+        bodies[i] = try analyze(pairs[2 * i + 1], ctx);
+    }
+    return node(.{ .case_ = .{ .expr = expr, .keys = keys, .bodies = bodies, .default = if (has_default) try analyze(items[3], ctx) else null } });
+}
+
+/// Analyse and run one top-level form; a top-level do runs its forms one
+/// by one, so an ns form inside it changes how the rest resolve.
+pub fn evalForm(form: Value) E!Value {
+    var f = form;
+    var steps: u32 = 0;
+    while (steps < limits.macroexpand_steps_max) : (steps += 1) {
+        if (!isSeqForm(f)) break;
+        const items = try listItems(f);
+        if (items.len == 0) break;
+        if (items[0].is(.symbol) and items[0].as(value.Symbol).base == syms.do_) {
+            var r: Value = .nil;
+            for (items[1..]) |x| r = try evalForm(x);
+            return r;
+        }
+        const e = try macroexpand1(f);
+        if (e == f) break;
+        f = e;
+    }
+    const ctx = try FnCtx.new(null);
+    const n = try analyze(f, ctx);
+    return eval.evalTop(n, ctx.next_slot);
+}

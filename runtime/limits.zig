@@ -1,0 +1,59 @@
+//! Every bound of the runtime, in one place (docs/style.md: limits are named).
+//! Exceeding one is a Clojure error that names it, never a crash.
+
+/// Address space reserved for the value heap. Reserved, not committed:
+/// pages cost memory only when touched, so a short script pays for what it
+/// allocates. bbh caps bb's heap by role the same way.
+pub const heap_bytes_max: usize = 8 << 30;
+
+/// Address space for analysed code (nodes, fn prototypes): grows with the
+/// amount of source loaded, about 40 bytes of node per byte of source.
+pub const code_bytes_max: usize = 1 << 30;
+
+/// Clojure call depth before StackOverflowError. JVM Clojure overflows near
+/// 10k frames of simple recursion with a 1 MB stack; bb near 6k to 15k.
+pub const call_depth_max: u32 = 20_000;
+
+/// Native stack of the evaluator thread. Each Clojure call nests a few eval
+/// frames of a few hundred bytes, so this covers call_depth_max with room.
+pub const eval_stack_bytes: usize = 1 << 30;
+
+/// Value stack slots for locals of active frames.
+pub const value_stack_slots: u32 = 1 << 20;
+
+/// Dynamic bindings active at once (binding forms nested in active frames).
+pub const binding_stack_max: u32 = 4096;
+
+/// Reader nesting depth; deeper is a reader error, as in Clojure.
+pub const reader_depth_max: u32 = 1024;
+
+/// Printer nesting depth before it gives up with an error.
+pub const printer_depth_max: u32 = 4096;
+
+/// Macroexpansion steps for one form: a macro that expands to itself forever.
+pub const macroexpand_steps_max: u32 = 10_000;
+
+/// Interned symbols and keywords (open addressing, load factor 1/2).
+pub const intern_slots: u32 = 1 << 17;
+
+/// Locals in one fn frame (params, lets, loop bindings).
+pub const frame_locals_max: u32 = 4096;
+
+/// Positional arguments of one call; apply beyond this is an error.
+pub const call_args_max: u32 = 1 << 16;
+
+/// Arguments of an interface method call on a deftype or reify instance.
+pub const method_args_max: u32 = 64;
+
+/// Native stack for PCRE2's JIT matcher; deeper backtracking is an error.
+pub const regex_jit_stack_bytes: usize = 1 << 20;
+
+/// Backtracking steps of one regex match before it gives up (pcre2's match
+/// limit), so a catastrophic pattern ends in an error, not a hang.
+pub const regex_match_steps_max: u32 = 10_000_000;
+
+/// Capture groups of one pattern.
+pub const regex_groups_max: u32 = 255;
+
+/// Split pieces trimmed on the stack before falling back to conj.
+pub const regex_split_inline: u32 = 256;

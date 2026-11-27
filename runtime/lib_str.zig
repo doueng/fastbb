@@ -1,0 +1,786 @@
+//! Strings and printing: str, subs, format, the print family over *out*,
+//! clojure.string, and String and StringBuilder methods. Output to stdout
+//! goes through one buffer flushed when full, on flush and at exit
+//! (docs/style.md: the printer writes into one buffer and flushes once).
+const std = @import("std");
+const value = @import("value.zig");
+const heap = @import("heap.zig");
+const err = @import("err.zig");
+const coll = @import("coll.zig");
+const seq = @import("seq.zig");
+const num = @import("num.zig");
+const eq = @import("eq.zig");
+const ns = @import("ns.zig");
+const str = @import("str.zig");
+const rt = @import("rt.zig");
+const eval = @import("eval.zig");
+const printer = @import("printer.zig");
+const builtins = @import("builtins.zig");
+const Value = value.Value;
+const E = err.Error;
+const arity = builtins.arity;
+const Entry = builtins.Entry;
+const B = str.Builder;
+
+// ---------------------------------------------------------------- output
+
+var out_buf: [1 << 16]u8 = undefined;
+var out_len: usize = 0;
+
+pub fn flushStdout() void {
+    var off: usize = 0;
+    while (off < out_len) {
+        const n = std.posix.write(1, out_buf[off..out_len]) catch break;
+        if (n == 0) break;
+        off += n;
+    }
+    out_len = 0;
+}
+
+fn writeFd(fd: i32, b: []const u8) void {
+    if (fd == 1) {
+        if (out_len + b.len > out_buf.len) flushStdout();
+        if (b.len > out_buf.len) {
+            var off: usize = 0;
+            while (off < b.len) {
+                const n = std.posix.write(1, b[off..]) catch return;
+                if (n == 0) return;
+                off += n;
+            }
+            return;
+        }
+        @memcpy(out_buf[out_len .. out_len + b.len], b);
+        out_len += b.len;
+        return;
+    }
+    flushStdout();
+    _ = std.posix.write(fd, b) catch {};
+}
+
+/// A writer value: a StringBuilder whose aux is 1 for stdout, 2 for
+/// stderr, 0 for an in-memory writer (with-out-str, StringWriter).
+pub fn makeWriter(fd: u16) E!Value {
+    const sb = try heap.alloc(value.StringBuilder, 0);
+    sb.buf = null;
+    sb.len = 0;
+    sb.cap = 0;
+    sb.h.aux = fd;
+    return Value.fromObj(sb);
+}
+
+pub fn writeTo(w: Value, b: []const u8) E!void {
+    if (!w.is(.string_builder)) return err.throwf(.ClassCastException, "*out* is not a writer", .{});
+    const sb = w.as(value.StringBuilder);
+    switch (sb.h.aux) {
+        1 => writeFd(1, b),
+        2 => writeFd(2, b),
+        else => try sbAppend(sb, b),
+    }
+}
+
+fn out() E!Value {
+    return eval.deref(rt.out_var);
+}
+
+fn sbAppend(sb: *value.StringBuilder, b: []const u8) E!void {
+    if (sb.len + b.len > sb.cap) {
+        var cap: usize = @max(64, @as(usize, sb.cap) * 2);
+        while (cap < sb.len + b.len) cap *= 2;
+        const p = try heap.bytes(cap);
+        if (sb.len > 0) @memcpy(p[0..sb.len], sb.buf.?[0..sb.len]);
+        sb.buf = p;
+        sb.cap = @intCast(cap);
+    }
+    @memcpy(sb.buf.?[sb.len .. sb.len + b.len], b);
+    sb.len += @intCast(b.len);
+}
+
+pub fn newStringBuilder(init_: Value) E!Value {
+    const w = try makeWriter(0);
+    if (init_ != .nil) try sbAppend(w.as(value.StringBuilder), str.bytesOf(init_));
+    return w;
+}
+
+fn sbString(v: Value) []const u8 {
+    const sb = v.as(value.StringBuilder);
+    return if (sb.buf) |p| p[0..sb.len] else &[_]u8{};
+}
+
+// ---------------------------------------------------------------- print family
+
+fn printArgs(b: *B, args: []Value, readably: bool) E!void {
+    for (args, 0..) |x, i| {
+        if (i > 0) try b.byte(' ');
+        try printer.prStr(b, x, readably);
+    }
+}
+
+fn emit(args: []Value, readably: bool, newline: bool) E!Value {
+    var b = B{};
+    try printArgs(&b, args, readably);
+    if (newline) try b.byte('\n');
+    try writeTo(try out(), b.slice());
+    return .nil;
+}
+
+fn printF(args: []Value) E!Value {
+    return emit(args, false, false);
+}
+fn printlnF(args: []Value) E!Value {
+    return emit(args, false, true);
+}
+fn prF(args: []Value) E!Value {
+    return emit(args, true, false);
+}
+fn prnF(args: []Value) E!Value {
+    return emit(args, true, true);
+}
+fn newlineF(args: []Value) E!Value {
+    try arity(args, 0, 0, "newline");
+    try writeTo(try out(), "\n");
+    return .nil;
+}
+fn flushF(args: []Value) E!Value {
+    _ = args;
+    const w = try out();
+    if (w.is(.string_builder) and w.obj().aux == 1) flushStdout();
+    return .nil;
+}
+fn toStr(args: []Value, readably: bool, newline: bool) E!Value {
+    var b = B{};
+    try printArgs(&b, args, readably);
+    if (newline) try b.byte('\n');
+    return b.toValue();
+}
+fn prStrF(args: []Value) E!Value {
+    return toStr(args, true, false);
+}
+fn prnStrF(args: []Value) E!Value {
+    return toStr(args, true, true);
+}
+fn printStrF(args: []Value) E!Value {
+    return toStr(args, false, false);
+}
+fn printlnStrF(args: []Value) E!Value {
+    return toStr(args, false, true);
+}
+fn writeOut(args: []Value) E!Value {
+    try arity(args, 2, 2, "write*");
+    var b = B{};
+    try printer.strOf(&b, args[1]);
+    try writeTo(args[0], b.slice());
+    return .nil;
+}
+fn writerString(args: []Value) E!Value {
+    try arity(args, 1, 1, "writer-string*");
+    return str.fromBytes(sbString(args[0]));
+}
+fn newWriter(args: []Value) E!Value {
+    _ = args;
+    return makeWriter(0);
+}
+
+// ---------------------------------------------------------------- str and friends
+
+fn strF(args: []Value) E!Value {
+    if (args.len == 1 and args[0].is(.string)) return args[0];
+    var b = B{};
+    for (args) |x| try printer.strOf(&b, x);
+    return b.toValue();
+}
+
+fn subsF(args: []Value) E!Value {
+    try arity(args, 2, 3, "subs");
+    if (!args[0].is(.string)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.String", .{try className(args[0])});
+    const s = args[0].as(value.Str);
+    const start = try num.toLong(args[1]);
+    const end = if (args.len == 3) try num.toLong(args[2]) else s.units;
+    if (start < 0 or end > s.units or start > end) return err.throwf(.StringIndexOutOfBoundsException, "begin {d}, end {d}, length {d}", .{ start, end, s.units });
+    const a = str.byteOffset(s, @intCast(start));
+    const z = str.byteOffset(s, @intCast(end));
+    return str.fromBytes(s.bytes()[a..z]);
+}
+
+fn className(v: Value) E![]const u8 {
+    var b = B{};
+    try printer.className(&b, v);
+    return b.slice();
+}
+
+fn nameF(args: []Value) E!Value {
+    try arity(args, 1, 1, "name");
+    const x = args[0];
+    if (x.is(.string)) return x;
+    if (x.is(.symbol)) return x.as(value.Symbol).name;
+    if (x.is(.keyword)) return x.as(value.Keyword).sym.name;
+    return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Named", .{try className(x)});
+}
+
+fn namespaceF(args: []Value) E!Value {
+    try arity(args, 1, 1, "namespace");
+    const x = args[0];
+    if (x.is(.symbol)) return x.as(value.Symbol).ns;
+    if (x.is(.keyword)) return x.as(value.Keyword).sym.ns;
+    return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Named", .{try className(x)});
+}
+
+fn keywordF(args: []Value) E!Value {
+    try arity(args, 1, 2, "keyword");
+    if (args.len == 2) {
+        if (args[1] == .nil) return .nil;
+        return ns.keyword(args[0], args[1]);
+    }
+    const x = args[0];
+    if (x.is(.keyword)) return x;
+    if (x.is(.symbol)) return ns.keywordSym(x.as(value.Symbol));
+    if (x.is(.string)) return ns.keywordSym(try ns.internText(str.bytesOf(x)));
+    return .nil;
+}
+
+fn symbolF(args: []Value) E!Value {
+    try arity(args, 1, 2, "symbol");
+    if (args.len == 2) {
+        if (args[0] != .nil and !args[0].is(.string)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.String", .{try className(args[0])});
+        return Value.fromObj(try ns.internV(args[0], args[1]));
+    }
+    const x = args[0];
+    if (x.is(.symbol)) return x;
+    if (x.is(.string)) return ns.symbolFromText(str.bytesOf(x));
+    if (x.is(.keyword)) return Value.fromObj(x.as(value.Keyword).sym);
+    if (x.is(.var_)) {
+        const v = x.as(value.Var);
+        return Value.fromObj(try ns.intern(ns.nsName(v.ns), ns.symName(Value.fromObj(v.sym))));
+    }
+    return err.throwf(.IllegalArgumentException, "no conversion to symbol", .{});
+}
+
+fn gensymF(args: []Value) E!Value {
+    try arity(args, 0, 1, "gensym");
+    const reader = @import("reader.zig");
+    reader.gensym_counter += 1;
+    var buf: [256]u8 = undefined;
+    const prefix = if (args.len == 1) str.bytesOf(try strF(args[0..1])) else "G__";
+    const s = std.fmt.bufPrint(&buf, "{s}{d}", .{ prefix, reader.gensym_counter }) catch return err.throwf(.IllegalArgumentException, "gensym prefix too long", .{});
+    return ns.sym(s);
+}
+
+// ---------------------------------------------------------------- format
+
+/// java.util.Formatter for the conversions scripts use: s d f x o c b e n
+/// and %%, with flags - 0 + , and width and precision.
+pub fn format(b: *B, fmt: []const u8, args: []Value) E!void {
+    var i: usize = 0;
+    var argi: usize = 0;
+    while (i < fmt.len) {
+        const c = fmt[i];
+        if (c != '%') {
+            try b.byte(c);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if (i >= fmt.len) return err.throwf(.IllegalArgumentException, "UnknownFormatConversionException: Conversion = '%'", .{});
+        var left = false;
+        var zero = false;
+        var plus = false;
+        var comma = false;
+        while (i < fmt.len) : (i += 1) {
+            switch (fmt[i]) {
+                '-' => left = true,
+                '0' => zero = true,
+                '+' => plus = true,
+                ',' => comma = true,
+                else => break,
+            }
+        }
+        var width: usize = 0;
+        while (i < fmt.len and std.ascii.isDigit(fmt[i])) : (i += 1) width = width * 10 + (fmt[i] - '0');
+        var prec: ?usize = null;
+        if (i < fmt.len and fmt[i] == '.') {
+            i += 1;
+            var p: usize = 0;
+            while (i < fmt.len and std.ascii.isDigit(fmt[i])) : (i += 1) p = p * 10 + (fmt[i] - '0');
+            prec = p;
+        }
+        if (i >= fmt.len) return err.throwf(.IllegalArgumentException, "bad format", .{});
+        const conv = fmt[i];
+        i += 1;
+        if (conv == '%') {
+            try b.byte('%');
+            continue;
+        }
+        if (conv == 'n') {
+            try b.byte('\n');
+            continue;
+        }
+        if (argi >= args.len) return err.throwf(.IllegalArgumentException, "MissingFormatArgumentException: Format specifier '%{c}'", .{conv});
+        const a = args[argi];
+        argi += 1;
+        var tmp = B{};
+        switch (conv) {
+            's', 'S' => {
+                try printer.strOf(&tmp, a);
+                if (a == .nil) try tmp.append("null");
+                if (prec) |p| {
+                    if (tmp.len > p) tmp.len = p;
+                }
+            },
+            'd' => {
+                if (!(num.isLong(a) or a.is(.bigint))) return err.throwf(.IllegalArgumentException, "IllegalFormatConversionException: d != {s}", .{try className(a)});
+                const v: i128 = if (a.is(.bigint)) a.as(value.BigInt).get() else num.longOf(a);
+                if (plus and v >= 0) try tmp.byte('+');
+                if (comma) {
+                    var digits: [64]u8 = undefined;
+                    const ds = std.fmt.bufPrint(&digits, "{d}", .{if (v < 0) -v else v}) catch unreachable;
+                    if (v < 0) try tmp.byte('-');
+                    for (ds, 0..) |d, k| {
+                        if (k > 0 and (ds.len - k) % 3 == 0) try tmp.byte(',');
+                        try tmp.byte(d);
+                    }
+                } else try tmp.print("{d}", .{v});
+            },
+            'x', 'X' => {
+                const v = try num.toLong(a);
+                if (conv == 'x') try tmp.print("{x}", .{@as(u64, @bitCast(v))}) else try tmp.print("{X}", .{@as(u64, @bitCast(v))});
+            },
+            'o' => try tmp.print("{o}", .{@as(u64, @bitCast(try num.toLong(a)))}),
+            'f' => {
+                if (!num.isNumber(a) or num.isLong(a)) return err.throwf(.IllegalArgumentException, "IllegalFormatConversionException: f != {s}", .{try className(a)});
+                const d = try num.toDouble(a);
+                if (plus and d >= 0) try tmp.byte('+');
+                try fixed(&tmp, d, prec orelse 6, comma);
+            },
+            'e', 'E' => {
+                const d = try num.toDouble(a);
+                var buf: [64]u8 = undefined;
+                const s = std.fmt.bufPrint(&buf, "{e:.[1]}", .{ d, prec orelse 6 }) catch unreachable;
+                try javaExp(&tmp, s);
+            },
+            'c' => {
+                if (a.isChar()) try tmp.char(a.char()) else try tmp.char(@intCast(try num.toLong(a)));
+            },
+            'b', 'B' => try tmp.append(if (a == .nil or a == .false) "false" else "true"),
+            else => return err.throwf(.IllegalArgumentException, "UnknownFormatConversionException: Conversion = '{c}'", .{conv}),
+        }
+        const body = tmp.slice();
+        const units = str.countUnits(body);
+        if (units < width) {
+            const pad = width - units;
+            if (left) {
+                try b.append(body);
+                for (0..pad) |_| try b.byte(' ');
+            } else if (zero) {
+                var rest = body;
+                if (rest.len > 0 and (rest[0] == '-' or rest[0] == '+')) {
+                    try b.byte(rest[0]);
+                    rest = rest[1..];
+                }
+                for (0..pad) |_| try b.byte('0');
+                try b.append(rest);
+            } else {
+                for (0..pad) |_| try b.byte(' ');
+                try b.append(body);
+            }
+        } else try b.append(body);
+    }
+}
+
+/// %.Nf with Java's HALF_UP rounding of the decimal expansion.
+fn fixed(b: *B, d: f64, prec: usize, comma: bool) E!void {
+    if (std.math.isNan(d)) return b.append("NaN");
+    if (std.math.isInf(d)) return b.append(if (d > 0) "Infinity" else "-Infinity");
+    var buf: [512]u8 = undefined;
+    // Java's Formatter rounds the exact decimal value half-up.
+    const s = std.fmt.bufPrint(&buf, "{d:.[1]}", .{ d, prec }) catch return b.append("?");
+    if (!comma) return b.append(s);
+    var start: usize = 0;
+    if (s[0] == '-') {
+        try b.byte('-');
+        start = 1;
+    }
+    const dot = std.mem.indexOfScalar(u8, s, '.') orelse s.len;
+    const ip = s[start..dot];
+    for (ip, 0..) |c, k| {
+        if (k > 0 and (ip.len - k) % 3 == 0) try b.byte(',');
+        try b.byte(c);
+    }
+    try b.append(s[dot..]);
+}
+
+fn javaExp(b: *B, s: []const u8) E!void {
+    const e = std.mem.indexOfScalar(u8, s, 'e') orelse return b.append(s);
+    try b.append(s[0..e]);
+    try b.byte('e');
+    var exp = std.fmt.parseInt(i32, s[e + 1 ..], 10) catch 0;
+    if (exp < 0) {
+        try b.byte('-');
+        exp = -exp;
+    } else try b.byte('+');
+    if (exp < 10) try b.byte('0');
+    try b.print("{d}", .{exp});
+}
+
+fn formatF(args: []Value) E!Value {
+    try arity(args, 1, std.math.maxInt(usize), "format");
+    if (!args[0].is(.string)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.String", .{try className(args[0])});
+    var b = B{};
+    try format(&b, str.bytesOf(args[0]), args[1..]);
+    return b.toValue();
+}
+
+fn printfF(args: []Value) E!Value {
+    const s = try formatF(args);
+    try writeTo(try out(), str.bytesOf(s));
+    return .nil;
+}
+
+// ---------------------------------------------------------------- clojure.string
+
+fn strArg(v: Value, name: []const u8) E![]const u8 {
+    _ = name;
+    if (v.is(.string)) return str.bytesOf(v);
+    if (v.is(.string_builder)) return sbString(v);
+    if (v == .nil) return err.throwf(.NullPointerException, "", .{});
+    var b = B{};
+    try printer.strOf(&b, v);
+    return b.slice();
+}
+
+fn upperCase(args: []Value) E!Value {
+    try arity(args, 1, 1, "upper-case");
+    const s = try strArg(args[0], "upper-case");
+    return mapCase(s, true);
+}
+fn lowerCase(args: []Value) E!Value {
+    try arity(args, 1, 1, "lower-case");
+    const s = try strArg(args[0], "lower-case");
+    return mapCase(s, false);
+}
+fn mapCase(s: []const u8, upper: bool) E!Value {
+    const o = try str.alloc(s.len);
+    for (s, 0..) |c, i| o.bytes()[i] = if (upper) std.ascii.toUpper(c) else std.ascii.toLower(c);
+    return str.finish(o);
+}
+fn capitalize(args: []Value) E!Value {
+    try arity(args, 1, 1, "capitalize");
+    const s = try strArg(args[0], "capitalize");
+    if (s.len == 0) return str.fromBytes(s);
+    const o = try str.alloc(s.len);
+    o.bytes()[0] = std.ascii.toUpper(s[0]);
+    for (s[1..], 1..) |c, i| o.bytes()[i] = std.ascii.toLower(c);
+    return str.finish(o);
+}
+fn isWs(c: u8) bool {
+    return c == ' ' or c == '\t' or c == '\n' or c == '\r' or c == 0x0b or c == 0x0c or (c >= 0x1c and c <= 0x1f);
+}
+fn trimF(args: []Value) E!Value {
+    try arity(args, 1, 1, "trim");
+    const s = try strArg(args[0], "trim");
+    return str.fromBytes(std.mem.trim(u8, s, " \t\n\r\x0b\x0c"));
+}
+fn trimlF(args: []Value) E!Value {
+    try arity(args, 1, 1, "triml");
+    return str.fromBytes(std.mem.trimLeft(u8, try strArg(args[0], "triml"), " \t\n\r\x0b\x0c"));
+}
+fn trimrF(args: []Value) E!Value {
+    try arity(args, 1, 1, "trimr");
+    return str.fromBytes(std.mem.trimRight(u8, try strArg(args[0], "trimr"), " \t\n\r\x0b\x0c"));
+}
+fn trimNewline(args: []Value) E!Value {
+    try arity(args, 1, 1, "trim-newline");
+    return str.fromBytes(std.mem.trimRight(u8, try strArg(args[0], "trim-newline"), "\r\n"));
+}
+fn blankP(args: []Value) E!Value {
+    try arity(args, 1, 1, "blank?");
+    if (args[0] == .nil) return .true;
+    const s = try strArg(args[0], "blank?");
+    for (s) |c| if (!isWs(c)) return .false;
+    return .true;
+}
+fn startsWith(args: []Value) E!Value {
+    try arity(args, 2, 2, "starts-with?");
+    return Value.bool_(std.mem.startsWith(u8, try strArg(args[0], ""), try strArg(args[1], "")));
+}
+fn endsWith(args: []Value) E!Value {
+    try arity(args, 2, 2, "ends-with?");
+    return Value.bool_(std.mem.endsWith(u8, try strArg(args[0], ""), try strArg(args[1], "")));
+}
+fn includesP(args: []Value) E!Value {
+    try arity(args, 2, 2, "includes?");
+    return Value.bool_(std.mem.indexOf(u8, try strArg(args[0], ""), try strArg(args[1], "")) != null);
+}
+fn unitIndex(s: []const u8, byte_index: usize) i64 {
+    return str.countUnits(s[0..byte_index]);
+}
+fn indexOf(args: []Value) E!Value {
+    try arity(args, 2, 3, "index-of");
+    const s = try strArg(args[0], "");
+    var from: usize = 0;
+    if (args.len == 3) {
+        const f = try num.toLong(args[2]);
+        if (f > 0) from = str.byteOffset(args[0].as(value.Str), @intCast(@min(f, args[0].as(value.Str).units)));
+    }
+    const needle = if (args[1].isChar()) blk: {
+        var cb: [4]u8 = undefined;
+        const n = str.encodeChar(args[1].char(), &cb);
+        break :blk str.bytesOf(try str.fromBytes(cb[0..n]));
+    } else try strArg(args[1], "");
+    const i = std.mem.indexOfPos(u8, s, from, needle) orelse return .nil;
+    return num.makeLong(unitIndex(s, i));
+}
+fn lastIndexOf(args: []Value) E!Value {
+    try arity(args, 2, 3, "last-index-of");
+    const s = try strArg(args[0], "");
+    const needle = if (args[1].isChar()) blk: {
+        var cb: [4]u8 = undefined;
+        const n = str.encodeChar(args[1].char(), &cb);
+        break :blk str.bytesOf(try str.fromBytes(cb[0..n]));
+    } else try strArg(args[1], "");
+    const i = std.mem.lastIndexOf(u8, s, needle) orelse return .nil;
+    return num.makeLong(unitIndex(s, i));
+}
+fn reverseStr(args: []Value) E!Value {
+    try arity(args, 1, 1, "reverse");
+    const s = try strArg(args[0], "reverse");
+    var b = B{};
+    var cps: [*]u21 = @ptrCast(@alignCast(try heap.bytes(s.len * 4 + 4)));
+    var n: usize = 0;
+    var it = std.unicode.Utf8View.initUnchecked(s).iterator();
+    while (it.nextCodepoint()) |cp| {
+        cps[n] = cp;
+        n += 1;
+    }
+    while (n > 0) {
+        n -= 1;
+        try b.char(cps[n]);
+    }
+    return b.toValue();
+}
+fn joinF(args: []Value) E!Value {
+    try arity(args, 1, 2, "join");
+    const sep = if (args.len == 2) try strArg(args[0], "join") else "";
+    var b = B{};
+    var s = try seq.seq(args[args.len - 1]);
+    var first = true;
+    while (s != .nil) {
+        if (!first) try b.append(sep);
+        first = false;
+        try printer.strOf(&b, try seq.first(s));
+        s = try seq.next(s);
+    }
+    return b.toValue();
+}
+fn stringJoin(args: []Value) E!Value {
+    return joinF(args);
+}
+fn splitLines(args: []Value) E!Value {
+    try arity(args, 1, 1, "split-lines");
+    const s = try strArg(args[0], "split-lines");
+    var it = std.mem.splitScalar(u8, s, '\n');
+    var parts = @import("reader.zig").Buf{};
+    while (it.next()) |line| {
+        const l = if (line.len > 0 and line[line.len - 1] == '\r') line[0 .. line.len - 1] else line;
+        try parts.push(try str.fromBytes(l));
+    }
+    // Java's split drops trailing empty strings.
+    var n = parts.len;
+    while (n > 0 and parts.items[n - 1].as(value.Str).len == 0) n -= 1;
+    return coll.vectorFrom(parts.items[0..n]);
+}
+fn escapeF(args: []Value) E!Value {
+    try arity(args, 2, 2, "escape");
+    const s = try strArg(args[0], "escape");
+    var b = B{};
+    var it = std.unicode.Utf8View.initUnchecked(s).iterator();
+    while (it.nextCodepoint()) |cp| {
+        const r = try eval.call(args[1], &.{Value.makeChar(cp)});
+        if (r == .nil) try b.char(cp) else try printer.strOf(&b, r);
+    }
+    return b.toValue();
+}
+/// clojure.string/replace and replace-first with a string or char match;
+/// regex matches go through regex.zig.
+fn replaceImpl(args: []Value, first_only: bool) E!Value {
+    try arity(args, 3, 3, "replace");
+    const s = try strArg(args[0], "replace");
+    if (args[1].is(.regex)) return @import("regex.zig").replaceImpl(args, first_only);
+    var mb: [4]u8 = undefined;
+    var rb: [4]u8 = undefined;
+    const match = if (args[1].isChar()) mb[0..str.encodeChar(args[1].char(), &mb)] else try strArg(args[1], "");
+    const repl = if (args[2].isChar()) rb[0..str.encodeChar(args[2].char(), &rb)] else try strArg(args[2], "");
+    if (match.len == 0) return str.fromBytes(s);
+    var b = B{};
+    var i: usize = 0;
+    var done = false;
+    while (i < s.len) {
+        if (!done and std.mem.startsWith(u8, s[i..], match)) {
+            try b.append(repl);
+            i += match.len;
+            if (first_only) done = true;
+        } else {
+            try b.byte(s[i]);
+            i += 1;
+        }
+    }
+    return b.toValue();
+}
+fn replaceF(args: []Value) E!Value {
+    return replaceImpl(args, false);
+}
+fn replaceFirstF(args: []Value) E!Value {
+    return replaceImpl(args, true);
+}
+fn splitStr(args: []Value) E!Value {
+    try arity(args, 2, 3, "split");
+    if (args[1].is(.regex)) return @import("regex.zig").splitF(args);
+    return err.throwf(.ClassCastException, "split needs a regex", .{});
+}
+
+// ---------------------------------------------------------------- String methods
+
+pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
+    const is = struct {
+        fn f(a: []const u8, b: []const u8) bool {
+            return std.mem.eql(u8, a, b);
+        }
+    }.f;
+    if (target.is(.string_builder)) {
+        const sb = target.as(value.StringBuilder);
+        if (is(method, "append") and args.len == 1) {
+            var b = B{};
+            try printer.strOf(&b, args[0]);
+            if (args[0] == .nil) try b.append("null");
+            try writeTo(target, b.slice());
+            return target;
+        }
+        if (is(method, "toString")) return try str.fromBytes(sbString(target));
+        if (is(method, "length")) return try num.makeLong(str.countUnits(sbString(target)));
+        if (is(method, "setLength") and args.len == 1) {
+            sb.len = @intCast(@min(sb.len, @as(u32, @intCast(try num.toLong(args[0])))));
+            return .nil;
+        }
+        if (is(method, "write") and args.len == 1) {
+            var b = B{};
+            if (num.isLong(args[0])) try b.char(@intCast(num.longOf(args[0]))) else try printer.strOf(&b, args[0]);
+            try writeTo(target, b.slice());
+            return .nil;
+        }
+        if (is(method, "flush")) {
+            if (sb.h.aux == 1) flushStdout();
+            return .nil;
+        }
+        if (is(method, "reverse")) {
+            const r = try reverseStr(@constCast(&[_]Value{try str.fromBytes(sbString(target))}));
+            sb.len = 0;
+            try sbAppend(sb, str.bytesOf(r));
+            return target;
+        }
+        return null;
+    }
+    const sv = target.as(value.Str);
+    const s = sv.bytes();
+    if (is(method, "length")) return try num.makeLong(sv.units);
+    if (is(method, "isEmpty")) return Value.bool_(s.len == 0);
+    if (is(method, "isBlank")) return try blankP(@constCast(&[_]Value{target}));
+    if (is(method, "charAt") and args.len == 1) {
+        const i = try num.toLong(args[0]);
+        if (i < 0 or i >= sv.units) return err.throwf(.StringIndexOutOfBoundsException, "index {d}, length {d}", .{ i, sv.units });
+        return Value.makeChar(str.charAt(sv, @intCast(i)));
+    }
+    if (is(method, "substring")) {
+        var a = [_]Value{ target, if (args.len > 0) args[0] else Value.makeFix(0), if (args.len > 1) args[1] else Value.makeFix(sv.units) };
+        return try subsF(a[0..]);
+    }
+    if (is(method, "toUpperCase")) return try mapCase(s, true);
+    if (is(method, "toLowerCase")) return try mapCase(s, false);
+    if (is(method, "trim") or is(method, "strip")) return try str.fromBytes(std.mem.trim(u8, s, " \t\n\r\x0b\x0c"));
+    if (is(method, "startsWith") and args.len == 1) return Value.bool_(std.mem.startsWith(u8, s, try strArg(args[0], "")));
+    if (is(method, "endsWith") and args.len == 1) return Value.bool_(std.mem.endsWith(u8, s, try strArg(args[0], "")));
+    if (is(method, "contains") and args.len == 1) return Value.bool_(std.mem.indexOf(u8, s, try strArg(args[0], "")) != null);
+    if (is(method, "indexOf")) {
+        var a = [_]Value{ target, args[0], if (args.len > 1) args[1] else Value.makeFix(0) };
+        const r = try indexOf(a[0..]);
+        return if (r == .nil) Value.makeFix(-1) else r;
+    }
+    if (is(method, "lastIndexOf")) {
+        var a = [_]Value{ target, args[0] };
+        const r = try lastIndexOf(a[0..]);
+        return if (r == .nil) Value.makeFix(-1) else r;
+    }
+    if (is(method, "replace") and args.len == 2) {
+        var a = [_]Value{ target, args[0], args[1] };
+        return try replaceF(a[0..]);
+    }
+    if (is(method, "concat") and args.len == 1) {
+        var a = [_]Value{ target, args[0] };
+        return try strF(a[0..]);
+    }
+    if (is(method, "equalsIgnoreCase") and args.len == 1) return Value.bool_(std.ascii.eqlIgnoreCase(s, try strArg(args[0], "")));
+    if (is(method, "compareTo") and args.len == 1) return Value.makeFix(eq.compareStrings(s, try strArg(args[0], "")));
+    if (is(method, "intern")) return target;
+    if (is(method, "repeat") and args.len == 1) {
+        var b = B{};
+        var n = try num.toLong(args[0]);
+        while (n > 0) : (n -= 1) try b.append(s);
+        return try b.toValue();
+    }
+    if (is(method, "codePointAt") and args.len == 1) return try num.makeLong(str.charAt(sv, @intCast(try num.toLong(args[0]))));
+    if (is(method, "getBytes")) {
+        const a = try heap.alloc(value.Array, s.len * 8);
+        a.kind = 2;
+        a.len = @intCast(s.len);
+        for (s, 0..) |c, i| a.items()[i] = Value.makeFix(@as(i8, @bitCast(c)));
+        return Value.fromObj(a);
+    }
+    if (is(method, "split") and args.len >= 1) {
+        var a = [_]Value{ target, try rt.makeRegex(args[0]), if (args.len > 1) args[1] else Value.makeFix(0) };
+        return try splitStr(a[0..if (args.len > 1) 3 else 2]);
+    }
+    return null;
+}
+
+pub const entries = [_]Entry{
+    .{ .name = "print", .f = printF },
+    .{ .name = "println", .f = printlnF },
+    .{ .name = "pr", .f = prF },
+    .{ .name = "prn", .f = prnF },
+    .{ .name = "newline", .f = newlineF },
+    .{ .name = "flush", .f = flushF },
+    .{ .name = "pr-str", .f = prStrF },
+    .{ .name = "prn-str", .f = prnStrF },
+    .{ .name = "print-str", .f = printStrF },
+    .{ .name = "println-str", .f = printlnStrF },
+    .{ .name = "write*", .f = writeOut, .internal = true },
+    .{ .name = "writer-string*", .f = writerString, .internal = true },
+    .{ .name = "new-writer*", .f = newWriter, .internal = true },
+    .{ .name = "str", .f = strF },
+    .{ .name = "subs", .f = subsF },
+    .{ .name = "name", .f = nameF },
+    .{ .name = "namespace", .f = namespaceF },
+    .{ .name = "keyword", .f = keywordF },
+    .{ .name = "symbol", .f = symbolF },
+    .{ .name = "gensym", .f = gensymF },
+    .{ .name = "format", .f = formatF },
+    .{ .name = "printf", .f = printfF },
+    .{ .name = "string-join*", .f = stringJoin, .internal = true },
+    .{ .name = "clojure.string/upper-case", .f = upperCase },
+    .{ .name = "clojure.string/lower-case", .f = lowerCase },
+    .{ .name = "clojure.string/capitalize", .f = capitalize },
+    .{ .name = "clojure.string/trim", .f = trimF },
+    .{ .name = "clojure.string/triml", .f = trimlF },
+    .{ .name = "clojure.string/trimr", .f = trimrF },
+    .{ .name = "clojure.string/trim-newline", .f = trimNewline },
+    .{ .name = "clojure.string/blank?", .f = blankP },
+    .{ .name = "clojure.string/starts-with?", .f = startsWith },
+    .{ .name = "clojure.string/ends-with?", .f = endsWith },
+    .{ .name = "clojure.string/includes?", .f = includesP },
+    .{ .name = "clojure.string/index-of", .f = indexOf },
+    .{ .name = "clojure.string/last-index-of", .f = lastIndexOf },
+    .{ .name = "clojure.string/reverse", .f = reverseStr },
+    .{ .name = "clojure.string/join", .f = joinF },
+    .{ .name = "clojure.string/split-lines", .f = splitLines },
+    .{ .name = "clojure.string/escape", .f = escapeF },
+    .{ .name = "clojure.string/replace", .f = replaceF },
+    .{ .name = "clojure.string/replace-first", .f = replaceFirstF },
+    .{ .name = "clojure.string/split", .f = splitStr },
+};

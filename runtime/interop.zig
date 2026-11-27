@@ -1,0 +1,233 @@
+//! The Java shim: the methods, static members and constructors scripts
+//! call (usage/usage.edn lists them). Stage 2 covers the core's needs;
+//! stage 3 grows it to the hundred methods the user's code uses.
+const std = @import("std");
+const value = @import("value.zig");
+const heap = @import("heap.zig");
+const err = @import("err.zig");
+const coll = @import("coll.zig");
+const seq = @import("seq.zig");
+const num = @import("num.zig");
+const eq = @import("eq.zig");
+const ns = @import("ns.zig");
+const str = @import("str.zig");
+const rt = @import("rt.zig");
+const eval = @import("eval.zig");
+const classes = @import("classes.zig");
+const printer = @import("printer.zig");
+const builtins = @import("builtins.zig");
+const Value = value.Value;
+const E = err.Error;
+
+fn is(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, a, b);
+}
+
+fn shortName(name: []const u8) []const u8 {
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return name;
+    return name[dot + 1 ..];
+}
+
+pub fn knownClassName(name: []const u8) bool {
+    const s = shortName(name);
+    const known = [_][]const u8{ "StringBuilder", "Object", "File", "StringWriter", "Date", "UUID", "PersistentQueue" };
+    for (known) |k| if (is(s, k)) return true;
+    return false;
+}
+
+/// Class/member: a constant field or a native fn, or null if unknown.
+pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
+    const c = shortName(class_name);
+    if (is(c, "Long")) {
+        if (is(member, "MAX_VALUE")) return try num.makeLong(std.math.maxInt(i64));
+        if (is(member, "MIN_VALUE")) return try num.makeLong(std.math.minInt(i64));
+        if (is(member, "parseLong") or is(member, "valueOf")) return try builtins.nativeByName("parse-long*");
+    }
+    if (is(c, "Integer")) {
+        if (is(member, "MAX_VALUE")) return try num.makeLong(std.math.maxInt(i32));
+        if (is(member, "MIN_VALUE")) return try num.makeLong(std.math.minInt(i32));
+        if (is(member, "parseInt") or is(member, "valueOf")) return try builtins.nativeByName("parse-long*");
+    }
+    if (is(c, "Double")) {
+        if (is(member, "MAX_VALUE")) return try num.makeDouble(std.math.floatMax(f64));
+        if (is(member, "MIN_VALUE")) return try num.makeDouble(std.math.floatTrueMin(f64));
+        if (is(member, "POSITIVE_INFINITY")) return try num.makeDouble(std.math.inf(f64));
+        if (is(member, "NEGATIVE_INFINITY")) return try num.makeDouble(-std.math.inf(f64));
+        if (is(member, "NaN")) return try num.makeDouble(std.math.nan(f64));
+        if (is(member, "parseDouble") or is(member, "valueOf")) return try builtins.nativeByName("parse-double*");
+        if (is(member, "isNaN")) return try builtins.nativeByName("NaN?");
+    }
+    if (is(c, "Math") or is(c, "StrictMath")) {
+        if (is(member, "PI")) return try num.makeDouble(std.math.pi);
+        if (is(member, "E")) return try num.makeDouble(std.math.e);
+        var buf: [64]u8 = undefined;
+        const n = std.fmt.bufPrint(&buf, "math-{s}", .{member}) catch return null;
+        return builtins.nativeByNameOpt(n);
+    }
+    if (is(c, "System")) {
+        var buf: [64]u8 = undefined;
+        const n = std.fmt.bufPrint(&buf, "system-{s}", .{member}) catch return null;
+        return builtins.nativeByNameOpt(n);
+    }
+    if (is(c, "Thread") and is(member, "sleep")) return try builtins.nativeByName("system-sleep");
+    if (is(c, "String")) {
+        if (is(member, "valueOf")) return try builtins.nativeByName("str");
+        if (is(member, "join")) return try builtins.nativeByName("string-join*");
+        if (is(member, "format")) return try builtins.nativeByName("format");
+    }
+    if (is(c, "Character")) {
+        var buf: [64]u8 = undefined;
+        const n = std.fmt.bufPrint(&buf, "char-{s}", .{member}) catch return null;
+        return builtins.nativeByNameOpt(n);
+    }
+    if (is(c, "Boolean")) {
+        if (is(member, "TRUE")) return .true;
+        if (is(member, "FALSE")) return .false;
+        if (is(member, "parseBoolean")) return try builtins.nativeByName("parse-boolean*");
+    }
+    if (is(c, "Numbers") or is(c, "RT") or is(c, "Util")) {
+        var buf: [64]u8 = undefined;
+        const n = std.fmt.bufPrint(&buf, "rt-{s}", .{member}) catch return null;
+        return builtins.nativeByNameOpt(n);
+    }
+    if (is(c, "PersistentQueue") and is(member, "EMPTY")) return coll.empty_list;
+    if (is(c, "Pattern")) return @import("regex.zig").staticMember(member);
+    if (is(c, "Keyword") and is(member, "intern")) return try builtins.nativeByName("keyword");
+    if (is(c, "Symbol") and is(member, "intern")) return try builtins.nativeByName("symbol");
+    return null;
+}
+
+pub fn construct(class: Value, args: []Value) E!Value {
+    if (class.is(.class)) {
+        const c = class.as(value.Class);
+        if (c.record or c.kind == 1) return builtins.newRecord(class, args);
+        if (classes.isa(c, classes.get(.Throwable))) {
+            const msg: Value = if (args.len > 0 and args[0].is(.string)) args[0] else if (args.len > 0 and args[0].is(.exception)) try exceptionToString(args[0]) else .nil;
+            var cause: Value = .nil;
+            if (args.len > 1 and args[1].is(.exception)) cause = args[1];
+            if (args.len == 1 and args[0].is(.exception)) cause = args[0];
+            if (c == classes.get(.ExceptionInfo)) {
+                if (args.len < 2) return err.throwf(.IllegalArgumentException, "No matching ctor found for class clojure.lang.ExceptionInfo", .{});
+                return builtins.exInfo(args);
+            }
+            const e = try heap.alloc(value.Exception, 0);
+            e.class = c;
+            e.msg = msg;
+            e.data = .nil;
+            e.cause = cause;
+            return Value.fromObj(e);
+        }
+        if (c == classes.get(.StringBuilder)) return builtins.newStringBuilder(if (args.len > 0 and args[0].is(.string)) args[0] else .nil);
+        if (c == classes.get(.Object)) {
+            const a = try heap.alloc(value.Atom, 0);
+            a.* = .{ .h = .{ .tag = .atom }, .val = .nil, .meta = .nil, .validator = .nil, .watches = .nil };
+            a.h.aux = 1;
+            return Value.fromObj(a);
+        }
+        var b = str.Builder{};
+        try printer.prStr(&b, class, false);
+        return err.throwf(.IllegalArgumentException, "No matching ctor found for class {s}", .{b.slice()});
+    }
+    const name = shortName(class.as(value.Str).bytes());
+    if (is(name, "StringBuilder")) return builtins.newStringBuilder(if (args.len > 0 and args[0].is(.string)) args[0] else .nil);
+    if (is(name, "Object")) return construct(classes.val(.Object), args);
+    return err.throwf(.IllegalArgumentException, "No matching ctor found for class {s}", .{name});
+}
+
+fn exceptionToString(e: Value) E!Value {
+    var b = str.Builder{};
+    const ex = e.as(value.Exception);
+    try b.append(ex.class.name.as(value.Str).bytes());
+    if (ex.msg != .nil) {
+        try b.append(": ");
+        try b.append(ex.msg.as(value.Str).bytes());
+    }
+    return b.toValue();
+}
+
+fn noMethod(target: Value, method: []const u8) E {
+    var b = str.Builder{};
+    printer.className(&b, target) catch {};
+    return err.throwf(.IllegalArgumentException, "No matching method {s} found taking {d} args for class {s}", .{ method, 0, b.slice() });
+}
+
+/// (.method target args): dispatch on the target's type, then the name.
+pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
+    if (target == .nil) return err.throwf(.NullPointerException, "Cannot invoke \"Object.{s}()\" because target is null", .{method});
+    if (try rt.objMethod(target, method)) |f| return rt.callObjMethod(f, target, args);
+    if (try @import("regex.zig").method(target, method, args)) |r| return r;
+    // Methods every object has.
+    if (is(method, "toString") and args.len == 0) {
+        if (target.is(.exception)) return exceptionToString(target);
+        return builtins.callNative("str", &.{target});
+    }
+    if (is(method, "equals") and args.len == 1) return Value.bool_(try eq.equiv(target, args[0]));
+    if (is(method, "hashCode") and args.len == 0) return num.makeLong(@as(i32, @bitCast(try eq.hasheq(target))));
+    if (is(method, "getClass") and args.len == 0) return rt.classOf(target);
+    if (target.is(.class)) {
+        const c = target.as(value.Class);
+        if (is(method, "getName") or is(method, "getCanonicalName") or is(method, "getTypeName")) return c.name;
+        if (is(method, "getSimpleName")) return str.fromBytes(shortName(c.name.as(value.Str).bytes()));
+        if (is(method, "isInstance") and args.len == 1) return builtins.callNative("instance?", &.{ target, args[0] });
+    }
+    if (target.is(.exception)) {
+        const e = target.as(value.Exception);
+        if (is(method, "getMessage") or is(method, "getLocalizedMessage")) return e.msg;
+        if (is(method, "getCause")) return e.cause;
+        if (is(method, "getData")) return e.data;
+        if (is(method, "getStackTrace")) return coll.empty_vector;
+        if (is(method, "printStackTrace")) return .nil;
+    }
+    if (target.is(.string) or target.is(.string_builder)) {
+        if (try builtins.stringMethod(target, method, args)) |r| return r;
+    }
+    if (num.isNumber(target)) {
+        if (is(method, "longValue") or is(method, "intValue")) return num.makeLong(try num.toLong(target));
+        if (is(method, "doubleValue") or is(method, "floatValue")) return num.makeDouble(try num.toDouble(target));
+        if (is(method, "compareTo") and args.len == 1) return num.makeLong(try num.compare(target, args[0]));
+    }
+    if (is(method, "deref") and args.len == 0) return builtins.callNative("deref", &.{target});
+    if (is(method, "invoke")) return eval.call(target, args);
+    if (is(method, "applyTo") and args.len == 1) return eval.apply(target, &.{}, args[0]);
+    if (is(method, "get") and args.len == 1) return rt.get(target, args[0], .nil);
+    if (is(method, "nth") and args.len >= 1) return builtins.callNative("nth", if (args.len == 1) &.{ target, args[0] } else &.{ target, args[0], args[1] });
+    if ((is(method, "count") or is(method, "size") or is(method, "length")) and args.len == 0) return builtins.callNative("count", &.{target});
+    if (is(method, "containsKey") and args.len == 1) return builtins.callNative("contains?", &.{ target, args[0] });
+    if (is(method, "contains") and args.len == 1) return builtins.callNative("contains?", &.{ target, args[0] });
+    if (is(method, "isEmpty") and args.len == 0) return builtins.callNative("empty?", &.{target});
+    if (is(method, "seq") and args.len == 0) return seq.seq(target);
+    if (is(method, "first") and args.len == 0) return seq.first(target);
+    if (is(method, "next") and args.len == 0) return seq.next(target);
+    if (is(method, "more") and args.len == 0) return seq.rest(target);
+    if (is(method, "cons") and args.len == 1) return builtins.callNative("cons", &.{ args[0], target });
+    if (is(method, "meta") and args.len == 0) return rt.meta(target);
+    if (is(method, "withMeta") and args.len == 1) return rt.withMeta(target, args[0]);
+    if (is(method, "getName") and target.is(.namespace)) return Value.fromObj(target.as(value.Namespace).name);
+    if (is(method, "getName") and (target.is(.symbol) or target.is(.keyword))) return builtins.callNative("name", &.{target});
+    if (is(method, "getNamespace") and (target.is(.symbol) or target.is(.keyword))) return builtins.callNative("namespace", &.{target});
+    if (is(method, "sym") and target.is(.keyword)) return Value.fromObj(target.as(value.Keyword).sym);
+    if (is(method, "reset") and args.len == 1) return builtins.callNative("reset!", &.{ target, args[0] });
+    if (is(method, "bindRoot") and args.len == 1 and target.is(.var_)) {
+        target.as(value.Var).root = args[0];
+        return .nil;
+    }
+    if (is(method, "isMacro") and target.is(.var_)) return Value.bool_(target.as(value.Var).macro);
+    if (is(method, "setMacro") and target.is(.var_)) {
+        target.as(value.Var).macro = true;
+        return .nil;
+    }
+    if (is(method, "isBound") and target.is(.var_)) return Value.bool_(target.as(value.Var).root != .unbound);
+    if (is(method, "hasRoot") and target.is(.var_)) return Value.bool_(target.as(value.Var).root != .unbound);
+    if (is(method, "getRawRoot") and target.is(.var_)) return target.as(value.Var).root;
+    if (is(method, "isDynamic") and target.is(.var_)) return Value.bool_(target.as(value.Var).dynamic);
+    if (is(method, "setDynamic") and target.is(.var_)) {
+        target.as(value.Var).dynamic = true;
+        return target;
+    }
+    if (target.is(.record) and args.len == 0) {
+        // A record field by name: (.field rec) or (.-field rec).
+        const k = try ns.keyword(.nil, try str.fromBytes(method));
+        return rt.get(target, k, .nil);
+    }
+    return noMethod(target, method);
+}

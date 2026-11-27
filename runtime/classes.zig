@@ -1,0 +1,336 @@
+//! The Java classes and Clojure interfaces a script can name: in catch,
+//! instance?, class and type. Each knows its superclass and interfaces, so
+//! catch matches subclasses as the JVM does.
+const std = @import("std");
+const value = @import("value.zig");
+const heap = @import("heap.zig");
+const str = @import("str.zig");
+const Value = value.Value;
+
+pub const Id = enum(u16) {
+    Object,
+    Throwable,
+    Exception,
+    Error,
+    RuntimeException,
+    IllegalArgumentException,
+    IllegalStateException,
+    ArithmeticException,
+    ClassCastException,
+    IndexOutOfBoundsException,
+    ArrayIndexOutOfBoundsException,
+    StringIndexOutOfBoundsException,
+    NullPointerException,
+    UnsupportedOperationException,
+    NumberFormatException,
+    StackOverflowError,
+    OutOfMemoryError,
+    AssertionError,
+    ExceptionInfo,
+    ArityException,
+    IOException,
+    FileNotFoundException,
+    NoSuchFileException,
+    InterruptedException,
+    NoSuchElementException,
+    ExecutionException,
+    ClassNotFoundException,
+    IllegalAccessError,
+    // value classes
+    Number,
+    Long,
+    Integer,
+    Double,
+    Float,
+    Ratio,
+    BigInt,
+    BigInteger,
+    BigDecimal,
+    String,
+    Character,
+    Boolean,
+    Symbol,
+    Keyword,
+    PersistentList,
+    EmptyList,
+    Cons,
+    LazySeq,
+    ChunkedCons,
+    ArrayChunk,
+    PersistentVector,
+    MapEntry,
+    PersistentArrayMap,
+    PersistentHashMap,
+    PersistentHashSet,
+    PersistentTreeMap,
+    PersistentTreeSet,
+    ArraySeq,
+    VectorSeq,
+    StringSeq,
+    LongRange,
+    Fn,
+    Var,
+    Namespace,
+    Atom,
+    Volatile,
+    Delay,
+    Future,
+    Promise,
+    Reduced,
+    Class,
+    Pattern,
+    Matcher,
+    PatternSyntaxException,
+    TransientVector,
+    TransientMap,
+    TransientSet,
+    StringBuilder,
+    ObjectArray,
+    Iterate,
+    // interfaces
+    IFn,
+    ISeq,
+    Seqable,
+    Sequential,
+    IPersistentCollection,
+    IPersistentMap,
+    IPersistentVector,
+    IPersistentSet,
+    IPersistentList,
+    Associative,
+    Counted,
+    ILookup,
+    IDeref,
+    IBlockingDeref,
+    IRecord,
+    IType,
+    IObj,
+    IMeta,
+    IPending,
+    Named,
+    Indexed,
+    Sorted,
+    Reversible,
+    Comparable,
+    CharSequence,
+    Map,
+    Collection,
+    List,
+    RandomAccess,
+    Iterable,
+    Runnable,
+    Callable,
+    IReduceInit,
+    IKVReduce,
+    IHashEq,
+    IEditableCollection,
+    Thread,
+    Math,
+    System,
+    Integer_,
+};
+
+const Def = struct { id: Id, name: []const u8, super: ?Id, ifaces: []const Id = &.{} };
+
+const coll_ifaces = [_]Id{ .IPersistentCollection, .Seqable, .Counted, .IObj, .IMeta, .IHashEq, .Iterable };
+const seq_ifaces = [_]Id{ .ISeq, .Sequential, .IPersistentCollection, .Seqable, .IObj, .IMeta, .IHashEq, .Collection, .List, .Iterable };
+const lazy_ifaces = [_]Id{ .ISeq, .Sequential, .IPersistentCollection, .Seqable, .IObj, .IMeta, .IHashEq, .IPending, .Collection, .List, .Iterable };
+const vec_ifaces = [_]Id{ .IPersistentVector, .Associative, .Sequential, .IPersistentCollection, .Seqable, .Counted, .Indexed, .ILookup, .IFn, .IObj, .IMeta, .IHashEq, .Reversible, .Comparable, .List, .RandomAccess, .Collection, .Iterable, .IEditableCollection, .IReduceInit, .IKVReduce };
+const map_ifaces = [_]Id{ .IPersistentMap, .Associative, .IPersistentCollection, .Seqable, .Counted, .ILookup, .IFn, .IObj, .IMeta, .IHashEq, .Map, .Iterable, .IEditableCollection, .IKVReduce };
+const set_ifaces = [_]Id{ .IPersistentSet, .IPersistentCollection, .Seqable, .Counted, .IFn, .IObj, .IMeta, .IHashEq, .Collection, .Iterable, .IEditableCollection };
+const throw_ifaces = [_]Id{};
+
+const defs = [_]Def{
+    .{ .id = .Object, .name = "java.lang.Object", .super = null },
+    .{ .id = .Throwable, .name = "java.lang.Throwable", .super = .Object },
+    .{ .id = .Exception, .name = "java.lang.Exception", .super = .Throwable },
+    .{ .id = .Error, .name = "java.lang.Error", .super = .Throwable },
+    .{ .id = .RuntimeException, .name = "java.lang.RuntimeException", .super = .Exception },
+    .{ .id = .IllegalArgumentException, .name = "java.lang.IllegalArgumentException", .super = .RuntimeException },
+    .{ .id = .IllegalStateException, .name = "java.lang.IllegalStateException", .super = .RuntimeException },
+    .{ .id = .ArithmeticException, .name = "java.lang.ArithmeticException", .super = .RuntimeException },
+    .{ .id = .ClassCastException, .name = "java.lang.ClassCastException", .super = .RuntimeException },
+    .{ .id = .IndexOutOfBoundsException, .name = "java.lang.IndexOutOfBoundsException", .super = .RuntimeException },
+    .{ .id = .ArrayIndexOutOfBoundsException, .name = "java.lang.ArrayIndexOutOfBoundsException", .super = .IndexOutOfBoundsException },
+    .{ .id = .StringIndexOutOfBoundsException, .name = "java.lang.StringIndexOutOfBoundsException", .super = .IndexOutOfBoundsException },
+    .{ .id = .NullPointerException, .name = "java.lang.NullPointerException", .super = .RuntimeException },
+    .{ .id = .UnsupportedOperationException, .name = "java.lang.UnsupportedOperationException", .super = .RuntimeException },
+    .{ .id = .NumberFormatException, .name = "java.lang.NumberFormatException", .super = .IllegalArgumentException },
+    .{ .id = .StackOverflowError, .name = "java.lang.StackOverflowError", .super = .Error },
+    .{ .id = .OutOfMemoryError, .name = "java.lang.OutOfMemoryError", .super = .Error },
+    .{ .id = .AssertionError, .name = "java.lang.AssertionError", .super = .Error },
+    .{ .id = .ExceptionInfo, .name = "clojure.lang.ExceptionInfo", .super = .RuntimeException },
+    .{ .id = .ArityException, .name = "clojure.lang.ArityException", .super = .IllegalArgumentException },
+    .{ .id = .IOException, .name = "java.io.IOException", .super = .Exception },
+    .{ .id = .FileNotFoundException, .name = "java.io.FileNotFoundException", .super = .IOException },
+    .{ .id = .NoSuchFileException, .name = "java.nio.file.NoSuchFileException", .super = .IOException },
+    .{ .id = .InterruptedException, .name = "java.lang.InterruptedException", .super = .Exception },
+    .{ .id = .NoSuchElementException, .name = "java.util.NoSuchElementException", .super = .RuntimeException },
+    .{ .id = .ExecutionException, .name = "java.util.concurrent.ExecutionException", .super = .Exception },
+    .{ .id = .ClassNotFoundException, .name = "java.lang.ClassNotFoundException", .super = .Exception },
+    .{ .id = .IllegalAccessError, .name = "java.lang.IllegalAccessError", .super = .Error },
+    .{ .id = .Number, .name = "java.lang.Number", .super = .Object },
+    .{ .id = .Long, .name = "java.lang.Long", .super = .Number, .ifaces = &.{.Comparable} },
+    .{ .id = .Integer, .name = "java.lang.Integer", .super = .Number, .ifaces = &.{.Comparable} },
+    .{ .id = .Double, .name = "java.lang.Double", .super = .Number, .ifaces = &.{.Comparable} },
+    .{ .id = .Float, .name = "java.lang.Float", .super = .Number, .ifaces = &.{.Comparable} },
+    .{ .id = .Ratio, .name = "clojure.lang.Ratio", .super = .Number, .ifaces = &.{.Comparable} },
+    .{ .id = .BigInt, .name = "clojure.lang.BigInt", .super = .Number, .ifaces = &.{.Comparable} },
+    .{ .id = .BigInteger, .name = "java.math.BigInteger", .super = .Number, .ifaces = &.{.Comparable} },
+    .{ .id = .BigDecimal, .name = "java.math.BigDecimal", .super = .Number, .ifaces = &.{.Comparable} },
+    .{ .id = .String, .name = "java.lang.String", .super = .Object, .ifaces = &.{ .CharSequence, .Comparable } },
+    .{ .id = .Character, .name = "java.lang.Character", .super = .Object, .ifaces = &.{.Comparable} },
+    .{ .id = .Boolean, .name = "java.lang.Boolean", .super = .Object, .ifaces = &.{.Comparable} },
+    .{ .id = .Symbol, .name = "clojure.lang.Symbol", .super = .Object, .ifaces = &.{ .IFn, .IObj, .IMeta, .Named, .Comparable, .IHashEq } },
+    .{ .id = .Keyword, .name = "clojure.lang.Keyword", .super = .Object, .ifaces = &.{ .IFn, .Named, .Comparable, .IHashEq } },
+    .{ .id = .PersistentList, .name = "clojure.lang.PersistentList", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{ .IPersistentList, .Counted, .IReduceInit }) },
+    .{ .id = .EmptyList, .name = "clojure.lang.PersistentList$EmptyList", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{ .IPersistentList, .Counted }) },
+    .{ .id = .Cons, .name = "clojure.lang.Cons", .super = .Object, .ifaces = &seq_ifaces },
+    .{ .id = .LazySeq, .name = "clojure.lang.LazySeq", .super = .Object, .ifaces = &lazy_ifaces },
+    .{ .id = .ChunkedCons, .name = "clojure.lang.ChunkedCons", .super = .Object, .ifaces = &seq_ifaces },
+    .{ .id = .ArrayChunk, .name = "clojure.lang.ArrayChunk", .super = .Object, .ifaces = &.{ .Indexed, .Counted } },
+    .{ .id = .PersistentVector, .name = "clojure.lang.PersistentVector", .super = .Object, .ifaces = &vec_ifaces },
+    .{ .id = .MapEntry, .name = "clojure.lang.MapEntry", .super = .Object, .ifaces = &vec_ifaces },
+    .{ .id = .PersistentArrayMap, .name = "clojure.lang.PersistentArrayMap", .super = .Object, .ifaces = &map_ifaces },
+    .{ .id = .PersistentHashMap, .name = "clojure.lang.PersistentHashMap", .super = .Object, .ifaces = &map_ifaces },
+    .{ .id = .PersistentHashSet, .name = "clojure.lang.PersistentHashSet", .super = .Object, .ifaces = &set_ifaces },
+    .{ .id = .PersistentTreeMap, .name = "clojure.lang.PersistentTreeMap", .super = .Object, .ifaces = &(map_ifaces ++ [_]Id{ .Sorted, .Reversible }) },
+    .{ .id = .PersistentTreeSet, .name = "clojure.lang.PersistentTreeSet", .super = .Object, .ifaces = &(set_ifaces ++ [_]Id{ .Sorted, .Reversible }) },
+    .{ .id = .ArraySeq, .name = "clojure.lang.ArraySeq", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{ .Counted, .IReduceInit }) },
+    .{ .id = .VectorSeq, .name = "clojure.lang.PersistentVector$ChunkedSeq", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{.Counted}) },
+    .{ .id = .StringSeq, .name = "clojure.lang.StringSeq", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{.Counted}) },
+    .{ .id = .LongRange, .name = "clojure.lang.LongRange", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{ .Counted, .IReduceInit }) },
+    .{ .id = .Fn, .name = "clojure.lang.AFunction", .super = .Object, .ifaces = &.{ .IFn, .IObj, .IMeta, .Runnable, .Callable } },
+    .{ .id = .Var, .name = "clojure.lang.Var", .super = .Object, .ifaces = &.{ .IFn, .IDeref, .IMeta } },
+    .{ .id = .Namespace, .name = "clojure.lang.Namespace", .super = .Object, .ifaces = &.{.IMeta} },
+    .{ .id = .Atom, .name = "clojure.lang.Atom", .super = .Object, .ifaces = &.{ .IDeref, .IMeta } },
+    .{ .id = .Volatile, .name = "clojure.lang.Volatile", .super = .Object, .ifaces = &.{.IDeref} },
+    .{ .id = .Delay, .name = "clojure.lang.Delay", .super = .Object, .ifaces = &.{ .IDeref, .IPending } },
+    .{ .id = .Future, .name = "clojure.core$future_call$reify__8477", .super = .Object, .ifaces = &.{ .IDeref, .IBlockingDeref, .IPending } },
+    .{ .id = .Promise, .name = "clojure.core$promise$reify__8524", .super = .Object, .ifaces = &.{ .IDeref, .IBlockingDeref, .IPending, .IFn } },
+    .{ .id = .Reduced, .name = "clojure.lang.Reduced", .super = .Object, .ifaces = &.{.IDeref} },
+    .{ .id = .Class, .name = "java.lang.Class", .super = .Object },
+    .{ .id = .Pattern, .name = "java.util.regex.Pattern", .super = .Object },
+    .{ .id = .Matcher, .name = "java.util.regex.Matcher", .super = .Object },
+    .{ .id = .PatternSyntaxException, .name = "java.util.regex.PatternSyntaxException", .super = .IllegalArgumentException },
+    .{ .id = .TransientVector, .name = "clojure.lang.PersistentVector$TransientVector", .super = .Object, .ifaces = &.{ .Counted, .IFn } },
+    .{ .id = .TransientMap, .name = "clojure.lang.PersistentArrayMap$TransientArrayMap", .super = .Object, .ifaces = &.{ .Counted, .IFn } },
+    .{ .id = .TransientSet, .name = "clojure.lang.PersistentHashSet$TransientHashSet", .super = .Object, .ifaces = &.{ .Counted, .IFn } },
+    .{ .id = .StringBuilder, .name = "java.lang.StringBuilder", .super = .Object, .ifaces = &.{.CharSequence} },
+    .{ .id = .ObjectArray, .name = "[Ljava.lang.Object;", .super = .Object },
+    .{ .id = .Iterate, .name = "clojure.lang.Iterate", .super = .Object, .ifaces = &seq_ifaces },
+    .{ .id = .IFn, .name = "clojure.lang.IFn", .super = null },
+    .{ .id = .ISeq, .name = "clojure.lang.ISeq", .super = null },
+    .{ .id = .Seqable, .name = "clojure.lang.Seqable", .super = null },
+    .{ .id = .Sequential, .name = "clojure.lang.Sequential", .super = null },
+    .{ .id = .IPersistentCollection, .name = "clojure.lang.IPersistentCollection", .super = null },
+    .{ .id = .IPersistentMap, .name = "clojure.lang.IPersistentMap", .super = null },
+    .{ .id = .IPersistentVector, .name = "clojure.lang.IPersistentVector", .super = null },
+    .{ .id = .IPersistentSet, .name = "clojure.lang.IPersistentSet", .super = null },
+    .{ .id = .IPersistentList, .name = "clojure.lang.IPersistentList", .super = null },
+    .{ .id = .Associative, .name = "clojure.lang.Associative", .super = null },
+    .{ .id = .Counted, .name = "clojure.lang.Counted", .super = null },
+    .{ .id = .ILookup, .name = "clojure.lang.ILookup", .super = null },
+    .{ .id = .IDeref, .name = "clojure.lang.IDeref", .super = null },
+    .{ .id = .IBlockingDeref, .name = "clojure.lang.IBlockingDeref", .super = null },
+    .{ .id = .IRecord, .name = "clojure.lang.IRecord", .super = null },
+    .{ .id = .IType, .name = "clojure.lang.IType", .super = null },
+    .{ .id = .IObj, .name = "clojure.lang.IObj", .super = null },
+    .{ .id = .IMeta, .name = "clojure.lang.IMeta", .super = null },
+    .{ .id = .IPending, .name = "clojure.lang.IPending", .super = null },
+    .{ .id = .Named, .name = "clojure.lang.Named", .super = null },
+    .{ .id = .Indexed, .name = "clojure.lang.Indexed", .super = null },
+    .{ .id = .Sorted, .name = "clojure.lang.Sorted", .super = null },
+    .{ .id = .Reversible, .name = "clojure.lang.Reversible", .super = null },
+    .{ .id = .Comparable, .name = "java.lang.Comparable", .super = null },
+    .{ .id = .CharSequence, .name = "java.lang.CharSequence", .super = null },
+    .{ .id = .Map, .name = "java.util.Map", .super = null },
+    .{ .id = .Collection, .name = "java.util.Collection", .super = null },
+    .{ .id = .List, .name = "java.util.List", .super = null },
+    .{ .id = .RandomAccess, .name = "java.util.RandomAccess", .super = null },
+    .{ .id = .Iterable, .name = "java.lang.Iterable", .super = null },
+    .{ .id = .Runnable, .name = "java.lang.Runnable", .super = null },
+    .{ .id = .Callable, .name = "java.util.concurrent.Callable", .super = null },
+    .{ .id = .IReduceInit, .name = "clojure.lang.IReduceInit", .super = null },
+    .{ .id = .IKVReduce, .name = "clojure.lang.IKVReduce", .super = null },
+    .{ .id = .IHashEq, .name = "clojure.lang.IHashEq", .super = null },
+    .{ .id = .IEditableCollection, .name = "clojure.lang.IEditableCollection", .super = null },
+    .{ .id = .Thread, .name = "java.lang.Thread", .super = .Object },
+    .{ .id = .Math, .name = "java.lang.Math", .super = .Object },
+    .{ .id = .System, .name = "java.lang.System", .super = .Object },
+    .{ .id = .Integer_, .name = "java.lang.Integer", .super = .Number },
+};
+
+comptime {
+    std.debug.assert(defs.len == @typeInfo(Id).@"enum".fields.len);
+    for (defs, 0..) |d, i| std.debug.assert(@intFromEnum(d.id) == i);
+}
+
+var table: [defs.len]*value.Class = undefined;
+
+pub fn get(id: Id) *value.Class {
+    return table[@intFromEnum(id)];
+}
+
+pub fn val(id: Id) Value {
+    return Value.fromObj(get(id));
+}
+
+pub fn init() !void {
+    for (defs, 0..) |d, i| {
+        const c = try heap.alloc(value.Class, 0);
+        c.name = try str.fromBytes(d.name);
+        c.super = .nil;
+        c.ifaces = .nil;
+        c.fields = .nil;
+        c.methods = .nil;
+        c.record = false;
+        c.kind = 0;
+        table[i] = c;
+    }
+    const coll = @import("coll.zig");
+    for (defs, 0..) |d, i| {
+        if (d.super) |s| table[i].super = val(s);
+        if (d.ifaces.len > 0) {
+            var vs: [64]Value = undefined;
+            std.debug.assert(d.ifaces.len <= vs.len);
+            for (d.ifaces, 0..) |f, k| vs[k] = val(f);
+            table[i].ifaces = try coll.vectorFrom(vs[0..d.ifaces.len]);
+        }
+    }
+}
+
+/// Find a class by its full name or its short name (catch Exception).
+pub fn byName(name: []const u8) ?*value.Class {
+    for (defs, 0..) |d, i| {
+        if (std.mem.eql(u8, d.name, name)) return table[i];
+    }
+    for (defs, 0..) |d, i| {
+        const dot = std.mem.lastIndexOfScalar(u8, d.name, '.') orelse continue;
+        if (std.mem.eql(u8, d.name[dot + 1 ..], name)) return table[i];
+    }
+    return null;
+}
+
+/// Is a a subclass of b, or b one of its interfaces, transitively?
+pub fn isa(a: *value.Class, b: *value.Class) bool {
+    if (a == b) return true;
+    if (b == get(.Object)) return true;
+    var c: ?*value.Class = a;
+    var depth: u32 = 0;
+    while (c) |k| : (depth += 1) {
+        std.debug.assert(depth < 64);
+        if (k == b) return true;
+        if (k.ifaces.is(.vector)) {
+            const coll = @import("coll.zig");
+            var i: u32 = 0;
+            const n = coll.vecCount(k.ifaces);
+            while (i < n) : (i += 1) {
+                const f = coll.vecNth(k.ifaces, i);
+                if (f.as(value.Class) == b) return true;
+            }
+        }
+        c = if (k.super.is(.class)) k.super.as(value.Class) else null;
+    }
+    return false;
+}

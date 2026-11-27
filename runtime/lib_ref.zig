@@ -1,0 +1,1054 @@
+//! Reference types (refs.qnt: atoms as compare-and-set with validators and
+//! watches, delays and promises run once, futures see the bindings of
+//! their creation), vars and namespaces (vars.qnt), eval and require, and
+//! the java.lang statics the core needs.
+const std = @import("std");
+const value = @import("value.zig");
+const heap = @import("heap.zig");
+const err = @import("err.zig");
+const coll = @import("coll.zig");
+const seq = @import("seq.zig");
+const num = @import("num.zig");
+const eq = @import("eq.zig");
+const ns = @import("ns.zig");
+const str = @import("str.zig");
+const rt = @import("rt.zig");
+const eval = @import("eval.zig");
+const analyze = @import("analyze.zig");
+const reader = @import("reader.zig");
+const printer = @import("printer.zig");
+const classes = @import("classes.zig");
+const builtins = @import("builtins.zig");
+const lib_str = @import("lib_str.zig");
+const Value = value.Value;
+const E = err.Error;
+const arity = builtins.arity;
+const Entry = builtins.Entry;
+
+fn className(v: Value) E![]const u8 {
+    var b = str.Builder{};
+    try printer.className(&b, v);
+    return b.slice();
+}
+
+// ---------------------------------------------------------------- atoms
+
+fn atomF(args: []Value) E!Value {
+    try arity(args, 1, std.math.maxInt(usize), "atom");
+    const a = try heap.alloc(value.Atom, 0);
+    a.* = .{ .h = .{ .tag = .atom }, .val = args[0], .meta = .nil, .validator = .nil, .watches = .nil };
+    var i: usize = 1;
+    while (i + 1 < args.len) : (i += 2) {
+        const k = args[i];
+        if (k == try ns.kw("meta")) a.meta = args[i + 1];
+        if (k == try ns.kw("validator")) a.validator = args[i + 1];
+    }
+    if (a.validator != .nil) try validate(a.validator, a.val);
+    return Value.fromObj(a);
+}
+
+fn atomArg(v: Value, name: []const u8) E!*value.Atom {
+    if (!v.is(.atom)) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IAtom ({s})", .{ try className(v), name });
+    return v.as(value.Atom);
+}
+
+fn validate(f: Value, x: Value) E!void {
+    if (f == .nil) return;
+    const ok = eval.call(f, &.{x}) catch |e| return e;
+    if (!ok.truthy()) return err.throwf(.IllegalStateException, "Invalid reference state", .{});
+}
+
+/// Set the atom and notify each watch once (refs.qnt: watchesOnce).
+fn setAtom(a: *value.Atom, old: Value, new: Value) E!void {
+    try validate(a.validator, new);
+    a.val = new;
+    if (a.watches != .nil) {
+        const kvs = try coll.mapKvs(a.watches);
+        var i: usize = 0;
+        while (i < kvs.len) : (i += 2) _ = try eval.call(kvs[i + 1], &.{ kvs[i], Value.fromObj(a), old, new });
+    }
+}
+
+fn swapF(args: []Value) E!Value {
+    try arity(args, 2, std.math.maxInt(usize), "swap!");
+    const a = try atomArg(args[0], "swap!");
+    const old = a.val;
+    var call_args: [32]Value = undefined;
+    if (args.len + 1 > call_args.len) return err.throwf(.IllegalArgumentException, "too many args to swap!", .{});
+    call_args[0] = old;
+    @memcpy(call_args[1 .. args.len - 1], args[2..]);
+    const new = try eval.call(args[1], call_args[0 .. args.len - 1]);
+    try setAtom(a, old, new);
+    return new;
+}
+
+fn swapVals(args: []Value) E!Value {
+    try arity(args, 2, std.math.maxInt(usize), "swap-vals!");
+    const old = args[0].as(value.Atom).val;
+    const new = try swapF(args);
+    return coll.vectorFrom(&.{ old, new });
+}
+
+fn resetF(args: []Value) E!Value {
+    try arity(args, 2, 2, "reset!");
+    const a = try atomArg(args[0], "reset!");
+    try setAtom(a, a.val, args[1]);
+    return args[1];
+}
+
+fn resetVals(args: []Value) E!Value {
+    try arity(args, 2, 2, "reset-vals!");
+    const a = try atomArg(args[0], "reset-vals!");
+    const old = a.val;
+    try setAtom(a, old, args[1]);
+    return coll.vectorFrom(&.{ old, args[1] });
+}
+
+fn casF(args: []Value) E!Value {
+    try arity(args, 3, 3, "compare-and-set!");
+    const a = try atomArg(args[0], "compare-and-set!");
+    if (a.val != args[1]) {
+        // Identity, as the JVM compares; small numbers are interned there.
+        if (!(num.isNumber(a.val) and num.isNumber(args[1]) and try eq.equiv(a.val, args[1]) and a.val.isFix())) return .false;
+    }
+    try setAtom(a, a.val, args[2]);
+    return .true;
+}
+
+fn addWatch(args: []Value) E!Value {
+    try arity(args, 3, 3, "add-watch");
+    const a = try atomArg(args[0], "add-watch");
+    a.watches = try coll.mapAssoc(if (a.watches == .nil) coll.empty_map else a.watches, args[1], args[2]);
+    return args[0];
+}
+
+fn removeWatch(args: []Value) E!Value {
+    try arity(args, 2, 2, "remove-watch");
+    const a = try atomArg(args[0], "remove-watch");
+    if (a.watches != .nil) a.watches = try coll.mapDissoc(a.watches, args[1]);
+    return args[0];
+}
+
+fn setValidator(args: []Value) E!Value {
+    try arity(args, 2, 2, "set-validator!");
+    const a = try atomArg(args[0], "set-validator!");
+    if (args[1] != .nil) try validate(args[1], a.val);
+    a.validator = args[1];
+    return .nil;
+}
+
+fn getValidator(args: []Value) E!Value {
+    try arity(args, 1, 1, "get-validator");
+    return (try atomArg(args[0], "get-validator")).validator;
+}
+
+fn volatileF(args: []Value) E!Value {
+    try arity(args, 1, 1, "volatile!");
+    const v = try heap.alloc(value.Volatile, 0);
+    v.val = args[0];
+    return Value.fromObj(v);
+}
+
+fn vresetF(args: []Value) E!Value {
+    try arity(args, 2, 2, "vreset!");
+    if (!args[0].is(.volatile_)) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Volatile", .{try className(args[0])});
+    args[0].as(value.Volatile).val = args[1];
+    return args[1];
+}
+
+fn volatileP(args: []Value) E!Value {
+    try arity(args, 1, 1, "volatile?");
+    return Value.bool_(args[0].is(.volatile_));
+}
+
+// ---------------------------------------------------------------- delays, futures, promises
+
+fn newDelay(kind: u8, f: Value) E!*value.Delay {
+    const d = try heap.alloc(value.Delay, 0);
+    d.* = .{ .h = .{ .tag = .delay }, .fn_ = f, .val = .nil, .err = .nil, .kind = kind, .done = false };
+    return d;
+}
+
+fn delayStar(args: []Value) E!Value {
+    try arity(args, 1, 1, "delay*");
+    return Value.fromObj(try newDelay(0, args[0]));
+}
+
+/// Run a delay's body once; a body that throws throws again on each force.
+fn forceDelay(d: *value.Delay) E!Value {
+    if (d.done) {
+        if (d.err != .nil) return err.throwValue(d.err);
+        return d.val;
+    }
+    const f = d.fn_;
+    d.fn_ = .nil;
+    const r = eval.call(f, &.{}) catch |e| {
+        d.err = err.thrown;
+        d.done = true;
+        return e;
+    };
+    d.val = r;
+    d.done = true;
+    return r;
+}
+
+/// A future runs at once, in this thread, with the bindings of its
+/// creation (refs.qnt: futureSeesCreationBindings). Stage 2 is single
+/// threaded; deref order is the same as a pool that finishes before it.
+fn futureCall(args: []Value) E!Value {
+    try arity(args, 1, 1, "future-call");
+    const d = try newDelay(1, args[0]);
+    _ = forceDelay(d) catch {};
+    return Value.fromObj(d);
+}
+
+fn promiseF(args: []Value) E!Value {
+    try arity(args, 0, 0, "promise");
+    return Value.fromObj(try newDelay(2, .nil));
+}
+
+/// A promise keeps its first value (refs.qnt: promiseFirstWins).
+fn deliverF(args: []Value) E!Value {
+    try arity(args, 2, 2, "deliver");
+    const d = args[0].as(value.Delay);
+    if (d.done) return .nil;
+    d.val = args[1];
+    d.done = true;
+    return args[0];
+}
+
+fn forceF(args: []Value) E!Value {
+    try arity(args, 1, 1, "force");
+    if (args[0].is(.delay) and args[0].as(value.Delay).kind == 0) return forceDelay(args[0].as(value.Delay));
+    return args[0];
+}
+
+pub fn derefValue(x: Value, timeout: ?Value) E!Value {
+    if (!x.isObj()) return cantDeref(x);
+    switch (x.obj().tag) {
+        .atom => return x.as(value.Atom).val,
+        .var_ => return eval.deref(x.as(value.Var)),
+        .volatile_ => return x.as(value.Volatile).val,
+        .reduced => return x.as(value.Reduced).val,
+        .record => if (try rt.objMethod(x, "deref")) |f| return rt.callObjMethod(f, x, &.{}) else return cantDeref(x),
+        .delay => {
+            const d = x.as(value.Delay);
+            if (d.kind == 2 and !d.done) {
+                if (timeout) |t| return t;
+                return err.throwf(.IllegalStateException, "deref of an undelivered promise would block forever (single-threaded)", .{});
+            }
+            if (d.kind == 1 and d.done and d.err != .nil) {
+                return err.throwValue(try err.make(.ExecutionException, try causeMessage(d.err), .nil, d.err));
+            }
+            return forceDelay(d);
+        },
+        else => return cantDeref(x),
+    }
+}
+
+fn causeMessage(e: Value) E!Value {
+    var b = str.Builder{};
+    const ex = e.as(value.Exception);
+    try b.append(ex.class.name.as(value.Str).bytes());
+    if (ex.msg != .nil) {
+        try b.append(": ");
+        try b.append(ex.msg.as(value.Str).bytes());
+    }
+    return b.toValue();
+}
+
+fn cantDeref(x: Value) E {
+    return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IDeref", .{try className(x)});
+}
+
+fn derefF(args: []Value) E!Value {
+    try arity(args, 1, 3, "deref");
+    return derefValue(args[0], if (args.len == 3) args[2] else null);
+}
+
+fn delayP(args: []Value) E!Value {
+    try arity(args, 1, 1, "delay?");
+    return Value.bool_(args[0].is(.delay) and args[0].as(value.Delay).kind == 0);
+}
+
+fn futureP(args: []Value) E!Value {
+    try arity(args, 1, 1, "future?");
+    return Value.bool_(args[0].is(.delay) and args[0].as(value.Delay).kind == 1);
+}
+
+fn futureDone(args: []Value) E!Value {
+    try arity(args, 1, 1, "future-done?");
+    return .true;
+}
+
+// ---------------------------------------------------------------- vars
+
+fn varArg(v: Value) E!*value.Var {
+    if (!v.is(.var_)) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Var", .{try className(v)});
+    return v.as(value.Var);
+}
+
+fn varGet(args: []Value) E!Value {
+    try arity(args, 1, 1, "var-get");
+    return eval.deref(try varArg(args[0]));
+}
+
+fn varSet(args: []Value) E!Value {
+    try arity(args, 2, 2, "var-set");
+    return eval.setVar(try varArg(args[0]), args[1]);
+}
+
+fn alterVarRoot(args: []Value) E!Value {
+    try arity(args, 2, std.math.maxInt(usize), "alter-var-root");
+    const v = try varArg(args[0]);
+    var call_args: [16]Value = undefined;
+    call_args[0] = if (v.root == .unbound) .nil else v.root;
+    @memcpy(call_args[1 .. args.len - 1], args[2..]);
+    v.root = try eval.call(args[1], call_args[0 .. args.len - 1]);
+    return v.root;
+}
+
+fn boundP(args: []Value) E!Value {
+    for (args) |a| {
+        const v = try varArg(a);
+        if (v.root == .unbound and v.bound_count == 0) return .false;
+    }
+    return .true;
+}
+
+fn threadBoundP(args: []Value) E!Value {
+    for (args) |a| {
+        const v = try varArg(a);
+        if (v.bound_count == 0) return .false;
+    }
+    return .true;
+}
+
+fn findVar(args: []Value) E!Value {
+    try arity(args, 1, 1, "find-var");
+    const s = args[0];
+    if (!s.is(.symbol) or s.as(value.Symbol).ns == .nil) return err.throwf(.IllegalArgumentException, "Symbol must be namespace-qualified", .{});
+    const target = ns.findNs(try ns.intern(null, ns.symNs(s).?)) orelse return err.throwf(.IllegalArgumentException, "No such namespace: {s}", .{ns.symNs(s).?});
+    const m = ns.data(target).mappings.get(try ns.intern(null, ns.symName(s))) orelse return .nil;
+    return if (m.is(.var_)) m else .nil;
+}
+
+fn resolveIn(n: *value.Namespace, s: Value) E!Value {
+    if (!s.is(.symbol)) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Symbol", .{try className(s)});
+    const saved = rt.currentNs();
+    try eval.pushBindings(try coll.mapFromKvs(&.{ Value.fromObj(rt.ns_var), Value.fromObj(n) }, false));
+    defer eval.popBindings();
+    _ = saved;
+    const r = analyze.resolveGlobal(s, false) catch return .nil;
+    if (r == .unbound) return .nil;
+    return r;
+}
+
+fn resolveF(args: []Value) E!Value {
+    try arity(args, 1, 2, "resolve");
+    return resolveIn(rt.currentNs(), args[args.len - 1]);
+}
+
+fn nsResolve(args: []Value) E!Value {
+    try arity(args, 2, 3, "ns-resolve");
+    return resolveIn(try theNs(args[0]), args[args.len - 1]);
+}
+
+fn internF(args: []Value) E!Value {
+    try arity(args, 2, 3, "intern");
+    const n = try theNs(args[0]);
+    const s = args[1].as(value.Symbol);
+    const v = try ns.internVar(n, try ns.intern(null, ns.symName(args[1])));
+    if (s.meta != .nil) v.meta = s.meta;
+    if (args.len == 3) v.root = args[2];
+    return Value.fromObj(v);
+}
+
+/// (def-class* 'Name class): Name resolves to the class in this namespace.
+fn defClass(args: []Value) E!Value {
+    try arity(args, 2, 2, "def-class*");
+    try ns.data(rt.currentNs()).mappings.put(args[0].as(value.Symbol), args[1]);
+    return args[1];
+}
+
+fn setMacro(args: []Value) E!Value {
+    try arity(args, 1, 1, "set-macro*");
+    const v = try varArg(args[0]);
+    v.macro = true;
+    return args[0];
+}
+
+fn setDynamic(args: []Value) E!Value {
+    try arity(args, 1, 1, "set-dynamic*");
+    const v = try varArg(args[0]);
+    v.dynamic = true;
+    return args[0];
+}
+
+fn pushBindings(args: []Value) E!Value {
+    try arity(args, 1, 1, "push-thread-bindings");
+    try eval.pushBindings(args[0]);
+    return .nil;
+}
+
+fn popBindings(args: []Value) E!Value {
+    try arity(args, 0, 0, "pop-thread-bindings");
+    eval.popBindings();
+    return .nil;
+}
+
+fn getThreadBindings(args: []Value) E!Value {
+    try arity(args, 0, 0, "get-thread-bindings");
+    return eval.currentBindings();
+}
+
+// ---------------------------------------------------------------- metadata
+
+fn metaF(args: []Value) E!Value {
+    try arity(args, 1, 1, "meta");
+    return rt.meta(args[0]);
+}
+
+fn withMetaF(args: []Value) E!Value {
+    try arity(args, 2, 2, "with-meta");
+    if (args[1] != .nil and !coll.isMap(args[1])) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IPersistentMap", .{try className(args[1])});
+    return rt.withMeta(args[0], args[1]);
+}
+
+fn resetMeta(args: []Value) E!Value {
+    try arity(args, 2, 2, "reset-meta!");
+    const x = args[0];
+    switch (x.obj().tag) {
+        .var_ => x.as(value.Var).meta = args[1],
+        .atom => x.as(value.Atom).meta = args[1],
+        .namespace => x.as(value.Namespace).meta = args[1],
+        else => return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IReference", .{try className(x)}),
+    }
+    return args[1];
+}
+
+// ---------------------------------------------------------------- namespaces
+
+pub fn theNs(v: Value) E!*value.Namespace {
+    if (v.is(.namespace)) return v.as(value.Namespace);
+    if (v.is(.symbol)) return ns.findNs(v.as(value.Symbol)) orelse err.throwf(.Exception, "No namespace: {s} found", .{ns.symName(v)});
+    return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Symbol", .{try className(v)});
+}
+
+fn theNsF(args: []Value) E!Value {
+    try arity(args, 1, 1, "the-ns");
+    return Value.fromObj(try theNs(args[0]));
+}
+
+fn findNsF(args: []Value) E!Value {
+    try arity(args, 1, 1, "find-ns");
+    const n = ns.findNs(args[0].as(value.Symbol)) orelse return .nil;
+    return Value.fromObj(n);
+}
+
+fn createNs(args: []Value) E!Value {
+    try arity(args, 1, 1, "create-ns");
+    return Value.fromObj(try ns.findOrCreateNs(args[0].as(value.Symbol)));
+}
+
+fn nsName(args: []Value) E!Value {
+    try arity(args, 1, 1, "ns-name");
+    return Value.fromObj((try theNs(args[0])).name);
+}
+
+fn allNs(args: []Value) E!Value {
+    _ = args;
+    var out = coll.empty_list;
+    for (ns.allNs()) |d| {
+        if (ns.nsName(d.ns)[0] == ' ') continue;
+        out = try coll.cons(Value.fromObj(d.ns), out);
+    }
+    return out;
+}
+
+fn inNs(args: []Value) E!Value {
+    try arity(args, 1, 1, "in-ns");
+    if (!args[0].is(.symbol)) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Symbol", .{try className(args[0])});
+    const n = try ns.findOrCreateNs(args[0].as(value.Symbol));
+    _ = try eval.setVar(rt.ns_var, Value.fromObj(n));
+    return Value.fromObj(n);
+}
+
+/// Mappings of ns as a map; which: 0 publics, 1 interns, 2 all, 3 refers.
+fn nsTable(n: *value.Namespace, which: u8) E!Value {
+    var m = coll.empty_map;
+    const d = ns.data(n);
+    for (d.mappings.keys, d.mappings.vals) |k, v| {
+        const s = k orelse continue;
+        if (!v.is(.var_)) {
+            if (which == 2) m = try coll.mapAssoc(m, Value.fromObj(s), v);
+            continue;
+        }
+        const own = v.as(value.Var).ns == n;
+        const ok = switch (which) {
+            0 => own and !v.as(value.Var).private,
+            1 => own,
+            2 => true,
+            else => !own,
+        };
+        if (ok) m = try coll.mapAssoc(m, Value.fromObj(s), v);
+    }
+    if ((which == 2 or which == 3) and d.refer_core) {
+        const c = ns.data(ns.core);
+        for (c.mappings.keys, c.mappings.vals) |k, v| {
+            const s = k orelse continue;
+            if (!v.is(.var_) or v.as(value.Var).private) continue;
+            if (d.excludes.get(s) != null or d.mappings.get(s) != null) continue;
+            m = try coll.mapAssoc(m, Value.fromObj(s), v);
+        }
+    }
+    return m;
+}
+
+fn nsPublics(args: []Value) E!Value {
+    try arity(args, 1, 1, "ns-publics");
+    return nsTable(try theNs(args[0]), 0);
+}
+fn nsInterns(args: []Value) E!Value {
+    try arity(args, 1, 1, "ns-interns");
+    return nsTable(try theNs(args[0]), 1);
+}
+fn nsMap(args: []Value) E!Value {
+    try arity(args, 1, 1, "ns-map");
+    return nsTable(try theNs(args[0]), 2);
+}
+fn nsRefers(args: []Value) E!Value {
+    try arity(args, 1, 1, "ns-refers");
+    return nsTable(try theNs(args[0]), 3);
+}
+fn nsAliases(args: []Value) E!Value {
+    try arity(args, 1, 1, "ns-aliases");
+    const d = ns.data(try theNs(args[0]));
+    var m = coll.empty_map;
+    for (d.aliases.keys, d.aliases.vals) |k, v| {
+        const s = k orelse continue;
+        m = try coll.mapAssoc(m, Value.fromObj(s), v);
+    }
+    return m;
+}
+fn nsUnmap(args: []Value) E!Value {
+    try arity(args, 2, 2, "ns-unmap");
+    const n = try theNs(args[0]);
+    const s = args[1].as(value.Symbol);
+    const d = ns.data(n);
+    try d.mappings.remove(s.base);
+    if (n != ns.core and ns.data(ns.core).mappings.get(s.base) != null) try d.excludes.put(s.base, .true);
+    return .nil;
+}
+fn nsUnalias(args: []Value) E!Value {
+    try arity(args, 2, 2, "ns-unalias");
+    try ns.data(try theNs(args[0])).aliases.remove(args[1].as(value.Symbol).base);
+    return .nil;
+}
+fn removeNs(args: []Value) E!Value {
+    try arity(args, 1, 1, "remove-ns");
+    const n = ns.findNs(args[0].as(value.Symbol)) orelse return .nil;
+    _ = ns.removeNs(args[0].as(value.Symbol));
+    return Value.fromObj(n);
+}
+fn aliasF(args: []Value) E!Value {
+    try arity(args, 2, 2, "alias");
+    const target = try theNs(args[1]);
+    try ns.data(rt.currentNs()).aliases.put(args[0].as(value.Symbol), Value.fromObj(target));
+    return .nil;
+}
+
+/// (refer* ns-sym filters-map): :only, :exclude and :rename.
+fn referStar(args: []Value) E!Value {
+    try arity(args, 2, 2, "refer*");
+    const from = try theNs(args[0]);
+    const opts = args[1];
+    const cur = ns.data(rt.currentNs());
+    const only = try rt.get(opts, try ns.kw("only"), .nil);
+    const exclude = try rt.get(opts, try ns.kw("exclude"), .nil);
+    const rename = try rt.get(opts, try ns.kw("rename"), .nil);
+    if (from == ns.core and only == .nil) {
+        // (:refer-clojure :exclude [...]) keeps the implicit refer.
+        if (exclude != .nil) for (try seq.toSlice(exclude)) |s| try cur.excludes.put(s.as(value.Symbol).base, .true);
+        if (rename != .nil) {
+            const kvs = try coll.mapKvs(rename);
+            var i: usize = 0;
+            while (i < kvs.len) : (i += 2) {
+                const v = ns.lookup(ns.core, kvs[i].as(value.Symbol)) orelse continue;
+                try cur.excludes.put(kvs[i].as(value.Symbol).base, .true);
+                try cur.mappings.put(kvs[i + 1].as(value.Symbol), v);
+            }
+        }
+        return .nil;
+    }
+    if (from == ns.core and only != .nil) {
+        cur.refer_core = false;
+    }
+    const pubs = try nsTable(from, 0);
+    const kvs = try coll.mapKvs(pubs);
+    var i: usize = 0;
+    while (i < kvs.len) : (i += 2) {
+        const s = kvs[i];
+        if (only != .nil and !try inColl(only, s)) continue;
+        if (exclude != .nil and try inColl(exclude, s)) continue;
+        var target = s;
+        if (rename != .nil) target = try rt.get(rename, s, s);
+        try cur.mappings.put(target.as(value.Symbol), kvs[i + 1]);
+    }
+    if (only != .nil) {
+        for (try seq.toSlice(only)) |s| {
+            if ((try coll.mapFind(pubs, s)) == null) {
+                if (ns.data(from).mappings.get(s.as(value.Symbol))) |pv| {
+                    if (pv.is(.var_) and pv.as(value.Var).private) return err.throwf(.IllegalAccessError, "{s} is not public", .{ns.symName(s)});
+                }
+                return err.throwf(.IllegalAccessError, "{s} does not exist", .{ns.symName(s)});
+            }
+        }
+    }
+    return .nil;
+}
+
+fn inColl(c: Value, x: Value) E!bool {
+    var s = try seq.seq(c);
+    while (s != .nil) {
+        if (try eq.equiv(try seq.first(s), x)) return true;
+        s = try seq.next(s);
+    }
+    return false;
+}
+
+fn requireStar(args: []Value) E!Value {
+    try arity(args, 1, 2, "require*");
+    try rt.requireNs(args[0].as(value.Symbol), args.len == 2 and args[1].truthy());
+    return .nil;
+}
+
+fn loadFileF(args: []Value) E!Value {
+    try arity(args, 1, 1, "load-file");
+    return rt.loadFile(str.bytesOf(args[0]));
+}
+
+fn loadStringF(args: []Value) E!Value {
+    try arity(args, 1, 1, "load-string");
+    return rt.loadString(str.bytesOf(args[0]), .nil);
+}
+
+fn readStringF(args: []Value) E!Value {
+    try arity(args, 1, 2, "read-string");
+    const s = args[args.len - 1];
+    var r = reader.Reader{ .src = str.bytesOf(s) };
+    return (try r.read()) orelse err.exInfo("EOF while reading", .{}, .nil);
+}
+
+fn evalF(args: []Value) E!Value {
+    try arity(args, 1, 1, "eval");
+    return analyze.evalForm(args[0]);
+}
+
+fn macroexpand1F(args: []Value) E!Value {
+    try arity(args, 1, 1, "macroexpand-1");
+    return analyze.macroexpand1(args[0]);
+}
+
+fn macroexpandF(args: []Value) E!Value {
+    try arity(args, 1, 1, "macroexpand");
+    var f = args[0];
+    var steps: u32 = 0;
+    while (steps < 10_000) : (steps += 1) {
+        const e = try analyze.macroexpand1(f);
+        if (e == f) return f;
+        f = e;
+    }
+    return f;
+}
+
+fn specialSymbolP(args: []Value) E!Value {
+    try arity(args, 1, 1, "special-symbol?");
+    if (!args[0].is(.symbol)) return .false;
+    return Value.bool_(args[0].as(value.Symbol).ns == .nil and analyze.isSpecial(args[0].as(value.Symbol)));
+}
+
+// ---------------------------------------------------------------- statics
+
+fn slurpF(args: []Value) E!Value {
+    try arity(args, 1, std.math.maxInt(usize), "slurp");
+    if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "Cannot open <{s}> as a Reader.", .{try builtins.showValue(args[0])});
+    const path = str.bytesOf(args[0]);
+    const src = rt.readFile(path) orelse return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{path});
+    return str.fromBytes(src);
+}
+
+fn spitF(args: []Value) E!Value {
+    try arity(args, 2, std.math.maxInt(usize), "spit");
+    const path = str.bytesOf(args[0]);
+    var append = false;
+    var i: usize = 2;
+    while (i + 1 < args.len) : (i += 2) {
+        if (args[i] == try ns.kw("append")) append = args[i + 1].truthy();
+    }
+    var b = str.Builder{};
+    try printer.strOf(&b, args[1]);
+    const f = std.fs.cwd().createFile(path, .{ .truncate = !append }) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{path});
+    defer f.close();
+    if (append) f.seekFromEnd(0) catch {};
+    f.writeAll(b.slice()) catch return err.throwf(.IOException, "write failed: {s}", .{path});
+    return .nil;
+}
+
+fn sysGetenv(args: []Value) E!Value {
+    if (args.len == 0) {
+        var m = coll.empty_map;
+        for (std.os.environ) |entry| {
+            const e = std.mem.span(entry);
+            const i = std.mem.indexOfScalar(u8, e, '=') orelse continue;
+            m = try coll.mapAssoc(m, try str.fromBytes(e[0..i]), try str.fromBytes(e[i + 1 ..]));
+        }
+        return m;
+    }
+    const name = str.bytesOf(args[0]);
+    const v = std.posix.getenv(name) orelse return .nil;
+    return str.fromBytes(v);
+}
+fn sysMillis(args: []Value) E!Value {
+    _ = args;
+    return num.makeLong(std.time.milliTimestamp());
+}
+fn sysNanos(args: []Value) E!Value {
+    _ = args;
+    return num.makeLong(@truncate(std.time.nanoTimestamp()));
+}
+fn sysExit(args: []Value) E!Value {
+    lib_str.flushStdout();
+    const code: u8 = if (args.len > 0) @truncate(@as(u64, @bitCast(try num.toLong(args[0])))) else 0;
+    std.posix.exit(code);
+}
+fn sysProperty(args: []Value) E!Value {
+    try arity(args, 1, 2, "System/getProperty");
+    const k = str.bytesOf(args[0]);
+    if (std.mem.eql(u8, k, "line.separator")) return str.fromBytes("\n");
+    if (std.mem.eql(u8, k, "file.separator")) return str.fromBytes("/");
+    if (std.mem.eql(u8, k, "path.separator")) return str.fromBytes(":");
+    if (std.mem.eql(u8, k, "os.name")) return str.fromBytes("Linux");
+    if (std.mem.eql(u8, k, "user.home")) return if (std.posix.getenv("HOME")) |h| str.fromBytes(h) else .nil;
+    if (std.mem.eql(u8, k, "user.dir")) {
+        var buf: [4096]u8 = undefined;
+        const d = std.posix.getcwd(&buf) catch return .nil;
+        return str.fromBytes(d);
+    }
+    if (std.mem.eql(u8, k, "java.io.tmpdir")) return str.fromBytes("/tmp");
+    if (std.mem.eql(u8, k, "babashka.version")) return str.fromBytes("1.12.214");
+    return if (args.len == 2) args[1] else .nil;
+}
+fn sysSleep(args: []Value) E!Value {
+    try arity(args, 1, 1, "Thread/sleep");
+    const ms = try num.toLong(args[0]);
+    if (ms > 0) std.Thread.sleep(@as(u64, @intCast(ms)) * std.time.ns_per_ms);
+    return .nil;
+}
+fn identityHash(args: []Value) E!Value {
+    try arity(args, 1, 1, "System/identityHashCode");
+    const x = args[0].bits() >> 3;
+    return num.makeLong(@as(i32, @bitCast(@as(u32, @truncate(x ^ (x >> 32))))));
+}
+
+fn d1(args: []Value, name: []const u8) E!f64 {
+    try arity(args, 1, 1, name);
+    if (!num.isNumber(args[0])) return num.notNumber(args[0]);
+    return num.toDouble(args[0]);
+}
+fn mathSqrt(args: []Value) E!Value {
+    return num.makeDouble(@sqrt(try d1(args, "Math/sqrt")));
+}
+fn mathFloor(args: []Value) E!Value {
+    return num.makeDouble(@floor(try d1(args, "Math/floor")));
+}
+fn mathCeil(args: []Value) E!Value {
+    return num.makeDouble(@ceil(try d1(args, "Math/ceil")));
+}
+fn mathRound(args: []Value) E!Value {
+    const d = try d1(args, "Math/round");
+    return num.makeLong(@intFromFloat(@floor(d + 0.5)));
+}
+fn mathRint(args: []Value) E!Value {
+    return num.makeDouble(@round(try d1(args, "Math/rint")));
+}
+fn mathLog(args: []Value) E!Value {
+    return num.makeDouble(@log(try d1(args, "Math/log")));
+}
+fn mathLog10(args: []Value) E!Value {
+    return num.makeDouble(@log10(try d1(args, "Math/log10")));
+}
+fn mathExp(args: []Value) E!Value {
+    return num.makeDouble(@exp(try d1(args, "Math/exp")));
+}
+fn mathSin(args: []Value) E!Value {
+    return num.makeDouble(@sin(try d1(args, "Math/sin")));
+}
+fn mathCos(args: []Value) E!Value {
+    return num.makeDouble(@cos(try d1(args, "Math/cos")));
+}
+fn mathTan(args: []Value) E!Value {
+    return num.makeDouble(@tan(try d1(args, "Math/tan")));
+}
+fn mathAtan(args: []Value) E!Value {
+    return num.makeDouble(std.math.atan(try d1(args, "Math/atan")));
+}
+fn mathPow(args: []Value) E!Value {
+    try arity(args, 2, 2, "Math/pow");
+    return num.makeDouble(std.math.pow(f64, try num.toDouble(args[0]), try num.toDouble(args[1])));
+}
+fn mathAtan2(args: []Value) E!Value {
+    try arity(args, 2, 2, "Math/atan2");
+    return num.makeDouble(std.math.atan2(try num.toDouble(args[0]), try num.toDouble(args[1])));
+}
+fn mathMax(args: []Value) E!Value {
+    try arity(args, 2, 2, "Math/max");
+    return if (try num.lessThan(args[0], args[1])) args[1] else args[0];
+}
+fn mathMin(args: []Value) E!Value {
+    try arity(args, 2, 2, "Math/min");
+    return if (try num.lessThan(args[1], args[0])) args[1] else args[0];
+}
+fn mathRandom(args: []Value) E!Value {
+    _ = args;
+    return builtins.callNative("rand", &.{});
+}
+fn mathSignum(args: []Value) E!Value {
+    const d = try d1(args, "Math/signum");
+    return num.makeDouble(if (d > 0) 1.0 else if (d < 0) -1.0 else d);
+}
+fn mathFloorDiv(args: []Value) E!Value {
+    try arity(args, 2, 2, "Math/floorDiv");
+    const b = try num.toLong(args[1]);
+    if (b == 0) return err.throwf(.ArithmeticException, "/ by zero", .{});
+    return num.makeLong(@divFloor(try num.toLong(args[0]), b));
+}
+fn mathFloorMod(args: []Value) E!Value {
+    try arity(args, 2, 2, "Math/floorMod");
+    const b = try num.toLong(args[1]);
+    if (b == 0) return err.throwf(.ArithmeticException, "/ by zero", .{});
+    return num.makeLong(@mod(try num.toLong(args[0]), b));
+}
+
+fn parseLongStar(args: []Value) E!Value {
+    try arity(args, 1, 2, "Long/parseLong");
+    const s = str.bytesOf(args[0]);
+    const radix: u8 = if (args.len == 2) @intCast(try num.toLong(args[1])) else 10;
+    const t = if (s.len > 0 and s[0] == '+') s[1..] else s;
+    const v = std.fmt.parseInt(i64, t, radix) catch return err.throwf(.NumberFormatException, "For input string: \"{s}\"", .{s});
+    return num.makeLong(v);
+}
+fn parseDoubleStar(args: []Value) E!Value {
+    try arity(args, 1, 1, "Double/parseDouble");
+    const s = std.mem.trim(u8, str.bytesOf(args[0]), " \t\n\r");
+    const v = std.fmt.parseFloat(f64, s) catch return err.throwf(.NumberFormatException, "For input string: \"{s}\"", .{s});
+    return num.makeDouble(v);
+}
+fn parseLong(args: []Value) E!Value {
+    try arity(args, 1, 1, "parse-long");
+    if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "Expected string, got {s}", .{try className(args[0])});
+    const s = str.bytesOf(args[0]);
+    const t = if (s.len > 0 and s[0] == '+') s[1..] else s;
+    if (t.len == 0 or (t[0] == '-' and t.len == 1)) return .nil;
+    for (t, 0..) |c, i| if (!(std.ascii.isDigit(c) or (i == 0 and c == '-'))) return .nil;
+    const v = std.fmt.parseInt(i64, t, 10) catch return .nil;
+    return num.makeLong(v);
+}
+fn parseDouble(args: []Value) E!Value {
+    try arity(args, 1, 1, "parse-double");
+    if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "Expected string, got {s}", .{try className(args[0])});
+    const s = str.bytesOf(args[0]);
+    if (std.mem.eql(u8, s, "NaN")) return num.makeDouble(std.math.nan(f64));
+    if (std.mem.eql(u8, s, "Infinity")) return num.makeDouble(std.math.inf(f64));
+    if (std.mem.eql(u8, s, "-Infinity")) return num.makeDouble(-std.math.inf(f64));
+    for (s) |c| if (!(std.ascii.isDigit(c) or c == '.' or c == '-' or c == '+' or c == 'e' or c == 'E')) return .nil;
+    const v = std.fmt.parseFloat(f64, s) catch return .nil;
+    return num.makeDouble(v);
+}
+fn parseBoolean(args: []Value) E!Value {
+    try arity(args, 1, 1, "parse-boolean");
+    if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "Expected string, got {s}", .{try className(args[0])});
+    const s = str.bytesOf(args[0]);
+    if (std.mem.eql(u8, s, "true")) return .true;
+    if (std.mem.eql(u8, s, "false")) return .false;
+    return .nil;
+}
+fn parseBooleanStar(args: []Value) E!Value {
+    try arity(args, 1, 1, "Boolean/parseBoolean");
+    if (args[0] == .nil) return .false;
+    return Value.bool_(std.ascii.eqlIgnoreCase(str.bytesOf(args[0]), "true"));
+}
+fn nanP(args: []Value) E!Value {
+    const d = try d1(args, "NaN?");
+    return Value.bool_(std.math.isNan(d));
+}
+fn infiniteP(args: []Value) E!Value {
+    const d = try d1(args, "infinite?");
+    return Value.bool_(std.math.isInf(d));
+}
+
+fn charArg(args: []Value, name: []const u8) E!u21 {
+    try arity(args, 1, 1, name);
+    if (args[0].isChar()) return args[0].char();
+    return @intCast(try num.toLong(args[0]));
+}
+fn charDigit(args: []Value) E!Value {
+    const c = try charArg(args, "Character/isDigit");
+    return Value.bool_(c < 128 and std.ascii.isDigit(@intCast(c)));
+}
+fn charLetter(args: []Value) E!Value {
+    const c = try charArg(args, "Character/isLetter");
+    return Value.bool_((c < 128 and std.ascii.isAlphabetic(@intCast(c))) or c > 0xBF);
+}
+fn charLetterOrDigit(args: []Value) E!Value {
+    const c = try charArg(args, "Character/isLetterOrDigit");
+    return Value.bool_((c < 128 and std.ascii.isAlphanumeric(@intCast(c))) or c > 0xBF);
+}
+fn charWhitespace(args: []Value) E!Value {
+    const c = try charArg(args, "Character/isWhitespace");
+    return Value.bool_(c == ' ' or c == '\t' or c == '\n' or c == '\r' or c == 0x0b or c == 0x0c or (c >= 0x1c and c <= 0x1f));
+}
+fn charUpper(args: []Value) E!Value {
+    const c = try charArg(args, "Character/isUpperCase");
+    return Value.bool_(c < 128 and std.ascii.isUpper(@intCast(c)));
+}
+fn charLower(args: []Value) E!Value {
+    const c = try charArg(args, "Character/isLowerCase");
+    return Value.bool_(c < 128 and std.ascii.isLower(@intCast(c)));
+}
+fn charToUpper(args: []Value) E!Value {
+    const c = try charArg(args, "Character/toUpperCase");
+    return Value.makeChar(if (c < 128) std.ascii.toUpper(@intCast(c)) else c);
+}
+fn charToLower(args: []Value) E!Value {
+    const c = try charArg(args, "Character/toLowerCase");
+    return Value.makeChar(if (c < 128) std.ascii.toLower(@intCast(c)) else c);
+}
+fn charDigitValue(args: []Value) E!Value {
+    try arity(args, 2, 2, "Character/digit");
+    const c = args[0].char();
+    const radix: u8 = @intCast(try num.toLong(args[1]));
+    if (c > 127) return Value.makeFix(-1);
+    const d = std.fmt.charToDigit(@intCast(c), radix) catch return Value.makeFix(-1);
+    return Value.makeFix(d);
+}
+fn charGetNumericValue(args: []Value) E!Value {
+    const c = try charArg(args, "Character/getNumericValue");
+    if (c > 127) return Value.makeFix(-1);
+    const d = std.fmt.charToDigit(@intCast(c), 36) catch return Value.makeFix(-1);
+    return Value.makeFix(d);
+}
+
+pub const entries = [_]Entry{
+    .{ .name = "atom", .f = atomF },
+    .{ .name = "swap!", .f = swapF },
+    .{ .name = "swap-vals!", .f = swapVals },
+    .{ .name = "reset!", .f = resetF },
+    .{ .name = "reset-vals!", .f = resetVals },
+    .{ .name = "compare-and-set!", .f = casF },
+    .{ .name = "add-watch", .f = addWatch },
+    .{ .name = "remove-watch", .f = removeWatch },
+    .{ .name = "set-validator!", .f = setValidator },
+    .{ .name = "get-validator", .f = getValidator },
+    .{ .name = "volatile!", .f = volatileF },
+    .{ .name = "vreset!", .f = vresetF },
+    .{ .name = "volatile?", .f = volatileP },
+    .{ .name = "delay*", .f = delayStar, .internal = true },
+    .{ .name = "future-call", .f = futureCall },
+    .{ .name = "promise", .f = promiseF },
+    .{ .name = "deliver", .f = deliverF },
+    .{ .name = "force", .f = forceF },
+    .{ .name = "deref", .f = derefF },
+    .{ .name = "delay?", .f = delayP },
+    .{ .name = "future?", .f = futureP },
+    .{ .name = "future-done?", .f = futureDone },
+    .{ .name = "var-get", .f = varGet },
+    .{ .name = "var-set", .f = varSet },
+    .{ .name = "alter-var-root", .f = alterVarRoot },
+    .{ .name = "bound?", .f = boundP },
+    .{ .name = "thread-bound?", .f = threadBoundP },
+    .{ .name = "find-var", .f = findVar },
+    .{ .name = "resolve", .f = resolveF },
+    .{ .name = "ns-resolve", .f = nsResolve },
+    .{ .name = "intern", .f = internF },
+    .{ .name = "set-macro*", .f = setMacro, .internal = true },
+    .{ .name = "def-class*", .f = defClass, .internal = true },
+    .{ .name = "set-dynamic*", .f = setDynamic, .internal = true },
+    .{ .name = "push-thread-bindings", .f = pushBindings },
+    .{ .name = "pop-thread-bindings", .f = popBindings },
+    .{ .name = "get-thread-bindings", .f = getThreadBindings },
+    .{ .name = "meta", .f = metaF },
+    .{ .name = "with-meta", .f = withMetaF },
+    .{ .name = "reset-meta!", .f = resetMeta },
+    .{ .name = "the-ns", .f = theNsF },
+    .{ .name = "find-ns", .f = findNsF },
+    .{ .name = "create-ns", .f = createNs },
+    .{ .name = "ns-name", .f = nsName },
+    .{ .name = "all-ns", .f = allNs },
+    .{ .name = "in-ns", .f = inNs },
+    .{ .name = "ns-publics", .f = nsPublics },
+    .{ .name = "ns-interns", .f = nsInterns },
+    .{ .name = "ns-map", .f = nsMap },
+    .{ .name = "ns-refers", .f = nsRefers },
+    .{ .name = "ns-aliases", .f = nsAliases },
+    .{ .name = "ns-unmap", .f = nsUnmap },
+    .{ .name = "ns-unalias", .f = nsUnalias },
+    .{ .name = "remove-ns", .f = removeNs },
+    .{ .name = "alias", .f = aliasF },
+    .{ .name = "refer*", .f = referStar, .internal = true },
+    .{ .name = "require*", .f = requireStar, .internal = true },
+    .{ .name = "load-file", .f = loadFileF },
+    .{ .name = "load-string", .f = loadStringF },
+    .{ .name = "read-string", .f = readStringF },
+    .{ .name = "eval", .f = evalF },
+    .{ .name = "macroexpand-1", .f = macroexpand1F },
+    .{ .name = "macroexpand", .f = macroexpandF },
+    .{ .name = "special-symbol?", .f = specialSymbolP },
+    .{ .name = "slurp", .f = slurpF },
+    .{ .name = "spit", .f = spitF },
+    .{ .name = "system-getenv", .f = sysGetenv, .internal = true },
+    .{ .name = "system-currentTimeMillis", .f = sysMillis, .internal = true },
+    .{ .name = "system-nanoTime", .f = sysNanos, .internal = true },
+    .{ .name = "system-exit", .f = sysExit, .internal = true },
+    .{ .name = "system-getProperty", .f = sysProperty, .internal = true },
+    .{ .name = "system-sleep", .f = sysSleep, .internal = true },
+    .{ .name = "system-identityHashCode", .f = identityHash, .internal = true },
+    .{ .name = "math-sqrt", .f = mathSqrt, .internal = true },
+    .{ .name = "math-floor", .f = mathFloor, .internal = true },
+    .{ .name = "math-ceil", .f = mathCeil, .internal = true },
+    .{ .name = "math-round", .f = mathRound, .internal = true },
+    .{ .name = "math-rint", .f = mathRint, .internal = true },
+    .{ .name = "math-log", .f = mathLog, .internal = true },
+    .{ .name = "math-log10", .f = mathLog10, .internal = true },
+    .{ .name = "math-exp", .f = mathExp, .internal = true },
+    .{ .name = "math-sin", .f = mathSin, .internal = true },
+    .{ .name = "math-cos", .f = mathCos, .internal = true },
+    .{ .name = "math-tan", .f = mathTan, .internal = true },
+    .{ .name = "math-atan", .f = mathAtan, .internal = true },
+    .{ .name = "math-pow", .f = mathPow, .internal = true },
+    .{ .name = "math-atan2", .f = mathAtan2, .internal = true },
+    .{ .name = "math-max", .f = mathMax, .internal = true },
+    .{ .name = "math-min", .f = mathMin, .internal = true },
+    .{ .name = "math-random", .f = mathRandom, .internal = true },
+    .{ .name = "math-signum", .f = mathSignum, .internal = true },
+    .{ .name = "math-floorDiv", .f = mathFloorDiv, .internal = true },
+    .{ .name = "math-floorMod", .f = mathFloorMod, .internal = true },
+    .{ .name = "parse-long*", .f = parseLongStar, .internal = true },
+    .{ .name = "parse-double*", .f = parseDoubleStar, .internal = true },
+    .{ .name = "parse-boolean*", .f = parseBooleanStar, .internal = true },
+    .{ .name = "parse-long", .f = parseLong },
+    .{ .name = "parse-double", .f = parseDouble },
+    .{ .name = "parse-boolean", .f = parseBoolean },
+    .{ .name = "NaN?", .f = nanP },
+    .{ .name = "infinite?", .f = infiniteP },
+    .{ .name = "char-isDigit", .f = charDigit, .internal = true },
+    .{ .name = "char-isLetter", .f = charLetter, .internal = true },
+    .{ .name = "char-isLetterOrDigit", .f = charLetterOrDigit, .internal = true },
+    .{ .name = "char-isWhitespace", .f = charWhitespace, .internal = true },
+    .{ .name = "char-isUpperCase", .f = charUpper, .internal = true },
+    .{ .name = "char-isLowerCase", .f = charLower, .internal = true },
+    .{ .name = "char-toUpperCase", .f = charToUpper, .internal = true },
+    .{ .name = "char-toLowerCase", .f = charToLower, .internal = true },
+    .{ .name = "char-digit", .f = charDigitValue, .internal = true },
+    .{ .name = "char-getNumericValue", .f = charGetNumericValue, .internal = true },
+};
