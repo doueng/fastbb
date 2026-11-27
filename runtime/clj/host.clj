@@ -46,15 +46,15 @@
              nm# (fn [this#] (fastbb.impl/field* this# 0))]
          (fastbb.impl/set-methods*
           ~vname
-          (merge
-           {:toString nm#
-            :name nm#
-            :ordinal (fn [this#] (fastbb.impl/field* this# 1))
-            :compareTo (fn [this# o#] (compare (fastbb.impl/field* this# 1) (fastbb.impl/field* o# 1)))
-            :fastbb/statics (assoc by-name#
-                                   "valueOf" (fn [n#] (or (by-name# n#) (throw (IllegalArgumentException. (str "No enum constant " ~cname "." n#)))))
-                                   "values" (fn [] (object-array consts#)))}
-           ~extra-methods)))))
+          {:toString nm#
+           :name nm#
+           :ordinal (fn [this#] (fastbb.impl/field* this# 1))
+           :compareTo (fn [this# o#] (compare (fastbb.impl/field* this# 1) (fastbb.impl/field* o# 1)))
+           :fastbb/statics (assoc by-name#
+                                  "valueOf" (fn [n#] (or (by-name# n#) (throw (IllegalArgumentException. (str "No enum constant " ~cname "." n#)))))
+                                  "values" (fn [] (object-array consts#)))}))
+       ;; Separately, so the methods can name the enum's constants.
+       (fastbb.impl/host-methods!* ~vname ~extra-methods)))
 
 ;; ---------------------------------------------------------------- paths
 

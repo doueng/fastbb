@@ -328,6 +328,11 @@ pub fn compare(a: Value, b: Value) E!i32 {
             }
             return 0;
         },
+        .record => {
+            // A deftype, reify or host object: its compareTo method.
+            const rt = @import("rt.zig");
+            if (try rt.objMethod(a, "compareTo")) |f| return @truncate(try num.toLong(try rt.callObjMethod(f, a, &.{b})));
+        },
         else => {},
     };
     return castFail(a, "java.lang.Comparable");

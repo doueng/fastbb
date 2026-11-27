@@ -38,7 +38,7 @@ pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     return Value.fromObj(n);
 }
 
-const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries };
+const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_time.zig").entries };
 
 fn findEntry(name: []const u8) ?*const Entry {
     inline for (all_tables) |t| {
@@ -1379,6 +1379,24 @@ fn hostStaticsF(args: []Value) E!Value {
     return args[0];
 }
 
+/// (host-methods!* class {kw fn}): merge methods into a host class.
+fn hostMethodsF(args: []Value) E!Value {
+    try arity(args, 2, 2, "host-methods!*");
+    if (!args[0].is(.class)) return err.throwf(.IllegalArgumentException, "host-methods!* needs a class", .{});
+    const c = args[0].as(value.Class);
+    var m = if (c.methods == .nil) coll.empty_map else c.methods;
+    var s = try seq.seq(args[1]);
+    var guard: u32 = 0;
+    while (s != .nil) : (guard += 1) {
+        std.debug.assert(guard < 1 << 20);
+        const e = try seq.first(s);
+        m = try coll.mapAssoc(m, try seq.first(e), try seq.first(try seq.rest(e)));
+        s = try seq.next(s);
+    }
+    c.methods = m;
+    return args[0];
+}
+
 /// (set-methods* class {kw fn}): the interface methods of a deftype or defrecord.
 fn setMethods(args: []Value) E!Value {
     try arity(args, 2, 2, "set-methods*");
@@ -1780,6 +1798,7 @@ pub const entries = [_]Entry{
     .{ .name = "record-from-map*", .f = recordFromMap, .internal = true },
     .{ .name = "set-methods*", .f = setMethods, .internal = true },
     .{ .name = "host-statics!*", .f = hostStaticsF, .internal = true },
+    .{ .name = "host-methods!*", .f = hostMethodsF, .internal = true },
     .{ .name = "make-reify-class*", .f = makeReifyClass, .internal = true },
     .{ .name = "reify*", .f = reifyInstance, .internal = true },
     .{ .name = "method*", .f = methodOf, .internal = true },
