@@ -35,6 +35,14 @@ pub const Reader = struct {
     extra_features: Value = .nil,
     /// read's {:read-cond :preserve}; not supported yet, read as :allow.
     preserve_cond: bool = false,
+    /// clojure.edn's reader: tags resolve through tag_readers and
+    /// default_reader only, never *data-readers*.
+    edn: bool = false,
+    /// A map of tag symbol to fn (read's and edn's :readers).
+    tag_readers: Value = .nil,
+    /// clojure.edn's :default, called with the tag and the form.
+    default_reader: Value = .nil,
+
     /// Where locate last stopped: a position, its line and that line's start.
     loc_pos: usize = 0,
     loc_line_start: usize = 0,
@@ -50,6 +58,29 @@ pub const Reader = struct {
             }
         }
         return .{ .line = self.line, .col = @intCast(pos - self.loc_line_start + 1) };
+    }
+
+    /// A tagged literal's value: :readers, then #inst and #uuid, then
+    /// *data-readers*, then the default reader; else an error, as in bb.
+    fn tagged(self: *Reader, tag: Value, form: Value) E!Value {
+        const eval = @import("eval.zig");
+        if (self.tag_readers != .nil) {
+            if (try coll.mapFind(self.tag_readers, tag)) |f| return eval.call(f.*, &.{form});
+        }
+        if (tag.is(.symbol) and ns.symNs(tag) == null) {
+            if (try @import("lib_host.zig").readTagged(ns.symName(tag), form)) |v| return v;
+        }
+        if (!self.edn) {
+            const dr = try eval.deref(rt.data_readers_var);
+            if (dr != .nil and coll.isMap(dr)) {
+                if (try coll.mapFind(dr, tag)) |f| return eval.call(f.*, &.{form});
+            }
+        }
+        const dflt = if (self.edn) self.default_reader else try eval.deref(rt.default_reader_var);
+        if (dflt != .nil) return eval.call(dflt, &.{ tag, form });
+        const name = if (tag.is(.symbol)) ns.symName(tag) else "?";
+        if (self.edn) return err.throwf(.RuntimeException, "No reader function for tag {s}", .{name});
+        return err.throwf(.Exception, "No reader function for tag {s}", .{name});
     }
 
     fn fail(self: *Reader, comptime fmt: []const u8, args: anytype) E {
@@ -397,7 +428,7 @@ pub const Reader = struct {
                 // A tagged literal: #inst, #uuid or a user tag, read as its form.
                 const tag_ = try self.readForm();
                 const form = try self.readForm();
-                return try rt.taggedLiteral(tag_, form);
+                return try self.tagged(tag_, form);
             },
         }
     }

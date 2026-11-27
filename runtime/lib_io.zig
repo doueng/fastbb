@@ -132,10 +132,17 @@ fn unread(v: Value) E!void {
 
 /// One form from the reader; eof (or an error when eof is unbound) at the end.
 fn readForm(v: Value, eof: Value, features: Value, preserve: bool) E!Value {
+    return readFormWith(v, eof, .{ .src = "", .extra_features = features, .preserve_cond = preserve });
+}
+
+/// One form from the reader with cfg's options (its src is replaced).
+fn readFormWith(v: Value, eof: Value, cfg: reader.Reader) E!Value {
+    if (!isReader(v)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.io.PushbackReader", .{"value"});
     const r = try src(v);
     const t = text(r);
     const p = pos(r);
-    var rd = reader.Reader{ .src = t[p..], .extra_features = features, .preserve_cond = preserve };
+    var rd = cfg;
+    rd.src = t[p..];
     const form = try rd.read();
     setPos(r, p + rd.pos);
     if (form) |f| return f;
@@ -209,7 +216,38 @@ fn stringReaderF(args: []Value) E!Value {
     return wrap(.LineNumberingPushbackReader, try source(.StringReader, args[0]));
 }
 
+/// The reader options of clojure.edn: :eof, :readers and :default.
+fn ednCfg(opts: Value) E!struct { cfg: reader.Reader, eof: Value } {
+    var cfg = reader.Reader{ .src = "", .edn = true };
+    var eof: Value = .unbound;
+    if (opts != .nil) {
+        if (try coll.mapFind(opts, try ns.kw("eof"))) |e| eof = e.*;
+        if (try coll.mapFind(opts, try ns.kw("readers"))) |x| cfg.tag_readers = x.*;
+        if (try coll.mapFind(opts, try ns.kw("default"))) |x| cfg.default_reader = x.*;
+    }
+    return .{ .cfg = cfg, .eof = eof };
+}
+
+/// (edn-read-string* opts s): nil at the end unless :eof says otherwise.
+fn ednReadString(args: []Value) E!Value {
+    try arity(args, 2, 2, "edn-read-string*");
+    if (args[1] == .nil) return .nil;
+    const o = try ednCfg(args[0]);
+    var rd = o.cfg;
+    rd.src = str.bytesOf(args[1]);
+    if (try rd.read()) |f| return f;
+    return if (o.eof == .unbound) .nil else o.eof;
+}
+
+fn ednRead(args: []Value) E!Value {
+    try arity(args, 2, 2, "edn-read*");
+    const o = try ednCfg(args[0]);
+    return readFormWith(args[1], o.eof, o.cfg);
+}
+
 pub const entries = [_]Entry{
+    .{ .name = "edn-read-string*", .f = ednReadString, .internal = true },
+    .{ .name = "edn-read*", .f = ednRead, .internal = true },
     .{ .name = "read-line", .f = readLineF },
     .{ .name = "read", .f = readF },
     .{ .name = "string-reader*", .f = stringReaderF, .internal = true },

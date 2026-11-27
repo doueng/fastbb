@@ -24,6 +24,7 @@ const core_src = @embedFile("core.clj");
 pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.set", .src = @embedFile("clj/set.clj") },
     .{ .name = "clojure.walk", .src = @embedFile("clj/walk.clj") },
+    .{ .name = "clojure.edn", .src = @embedFile("clj/edn.clj") },
 };
 
 var exit_code: u8 = 0;
@@ -60,7 +61,8 @@ fn boot() !void {
     _ = try dynVar(ns.core, "*warn-on-reflection*", .false);
     _ = try dynVar(ns.core, "*unchecked-math*", .false);
     _ = try dynVar(ns.core, "*assert*", .true);
-    _ = try dynVar(ns.core, "*data-readers*", coll.empty_map);
+    rt.data_readers_var = try dynVar(ns.core, "*data-readers*", coll.empty_map);
+    rt.default_reader_var = try dynVar(ns.core, "*default-data-reader-fn*", .nil);
     _ = try dynVar(ns.core, "*clojure-version*", try coll.mapFromKvs(&.{ try ns.kw("major"), Value.makeFix(1), try ns.kw("minor"), Value.makeFix(12), try ns.kw("incremental"), Value.makeFix(0) }, false));
     _ = try dynVar(ns.core, "*command-line-args*", .nil);
     // clojure.core loads in clojure.core.
@@ -73,7 +75,7 @@ fn boot() !void {
     // fills one on first use (rt.ensureLoaded). The user namespace starts
     // with bb's default aliases for the ones fastbb has.
     for (embedded_libs) |l| _ = try ns.findOrCreateNs(try ns.intern(null, l.name));
-    const aliases = [_][2][]const u8{ .{ "str", "clojure.string" }, .{ "set", "clojure.set" } };
+    const aliases = [_][2][]const u8{ .{ "str", "clojure.string" }, .{ "set", "clojure.set" }, .{ "edn", "clojure.edn" } };
     for (aliases) |a| {
         const target = ns.findNs(try ns.intern(null, a[1])) orelse continue;
         try ns.data(ns.user).aliases.put(try ns.intern(null, a[0]), Value.fromObj(target));
@@ -124,8 +126,16 @@ fn usage() noreturn {
     std.posix.exit(2);
 }
 
+/// FBB_STATS=1: heap and code use on stderr, after boot and at exit.
+fn stats(when: []const u8) void {
+    if (std.c.getenv("FBB_STATS") == null) return;
+    std.debug.print("fbb {s}: heap {d} KB, code {d} KB\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10 });
+}
+
 fn runChecked() !void {
     try boot();
+    stats("boot");
+    defer stats("exit");
     var i: usize = 1;
     var expr: ?[]const u8 = null;
     var file: ?[]const u8 = null;

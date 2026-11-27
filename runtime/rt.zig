@@ -26,6 +26,8 @@ pub var out_var: *value.Var = undefined;
 pub var file_var: *value.Var = undefined;
 pub var unbound_class: Value = .nil;
 pub var booting: bool = false;
+pub var data_readers_var: *value.Var = undefined;
+pub var default_reader_var: *value.Var = undefined;
 
 pub fn currentNs() *value.Namespace {
     const v = eval.deref(ns_var) catch return ns.user;
@@ -648,9 +650,20 @@ pub fn readFile(path: []const u8) ?[]u8 {
     defer f.close();
     const size = f.getEndPos() catch return null;
     if (size > max) return null;
-    const buf = heap.bytes(size + 1) catch return null;
-    const n = f.readAll(buf[0..size]) catch return null;
-    return buf[0..n];
+    if (size > 0) {
+        const buf = heap.bytes(size + 1) catch return null;
+        const n = f.readAll(buf[0..size]) catch return null;
+        return buf[0..n];
+    }
+    // /proc files and pipes report size 0: read to the end, bounded by max.
+    var b = str.Builder{};
+    var chunk: [4096]u8 = undefined;
+    while (b.slice().len < max) {
+        const n = f.read(&chunk) catch return null;
+        if (n == 0) break;
+        b.append(chunk[0..n]) catch return null;
+    }
+    return @constCast(b.slice());
 }
 
 pub fn loadFile(path: []const u8) E!Value {

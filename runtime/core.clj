@@ -1361,7 +1361,6 @@
 (def ^:dynamic *e nil)
 (def ^:dynamic *print-dup* false)
 (def ^:dynamic *read-eval* true)
-(def ^:dynamic *default-data-reader-fn* nil)
 (def ^:dynamic *math-context* nil)
 (def ^:dynamic *compile-files* false)
 (def ^:dynamic *compile-path* nil)

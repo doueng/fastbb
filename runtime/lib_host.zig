@@ -230,7 +230,45 @@ pub fn dateString(b: *B, millis: i64) E!void {
 }
 
 /// pr of a host object; false when v is not one.
+// ---------------------------------------------------------------- tagged literals
+
+var tagged_fields: Value = .nil;
+
+/// (tagged-literal tag form): a host record with fields tag and form, so
+/// (:tag x) and (:form x) work; it prints as #tag form.
+fn taggedLiteralF(args: []Value) E!Value {
+    try arity(args, 2, 2, "tagged-literal");
+    const c = classes.get(.TaggedLiteral);
+    if (c.kind != kind_host) {
+        if (tagged_fields == .nil) tagged_fields = try coll.vectorFrom(&.{ try ns.sym("tag"), try ns.sym("form") });
+        c.kind = kind_host;
+        c.fields = tagged_fields;
+        c.methods = .nil;
+    }
+    const r = try heap.alloc(value.Record, 16);
+    r.class = c;
+    r.ext = .nil;
+    r.meta = .nil;
+    r.len = 2;
+    r.fields()[0] = args[0];
+    r.fields()[1] = args[1];
+    return Value.fromObj(r);
+}
+
+fn taggedLiteralP(args: []Value) E!Value {
+    try arity(args, 1, 1, "tagged-literal?");
+    return Value.bool_(isHost(args[0], .TaggedLiteral));
+}
+
 pub fn pr(b: *B, v: Value) E!bool {
+    if (isHost(v, .TaggedLiteral)) {
+        const printer = @import("printer.zig");
+        try b.byte('#');
+        try printer.prStr(b, v.as(value.Record).fields()[0], true);
+        try b.byte(' ');
+        try printer.prStr(b, v.as(value.Record).fields()[1], true);
+        return true;
+    }
     if (@import("lib_io.zig").isReader(v)) {
         const name = v.as(value.Record).class.name.as(value.Str).bytes();
         const id = @intFromPtr(v.obj()) >> 3 & 0xffffffff;
@@ -323,6 +361,8 @@ pub const entries = [_]Entry{
     .{ .name = "parse-uuid", .f = parseUuidF },
     .{ .name = "uuid?", .f = uuidP },
     .{ .name = "date-ms*", .f = instMs, .internal = true },
+    .{ .name = "tagged-literal", .f = taggedLiteralF },
+    .{ .name = "tagged-literal?", .f = taggedLiteralP },
     .{ .name = "uuid-from-string*", .f = uuidFromString, .internal = true },
     .{ .name = "new-date*", .f = newDate, .internal = true },
 };

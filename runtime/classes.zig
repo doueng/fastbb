@@ -107,6 +107,7 @@ pub const Id = enum(u16) {
     PushbackReader,
     LineNumberingPushbackReader,
     InputStreamReader,
+    TaggedLiteral,
     // interfaces
     IFn,
     ISeq,
@@ -261,6 +262,7 @@ const defs = [_]Def{
     .{ .id = .PushbackReader, .name = "java.io.PushbackReader", .super = .Reader },
     .{ .id = .LineNumberingPushbackReader, .name = "clojure.lang.LineNumberingPushbackReader", .super = .PushbackReader },
     .{ .id = .InputStreamReader, .name = "java.io.InputStreamReader", .super = .Reader },
+    .{ .id = .TaggedLiteral, .name = "clojure.lang.TaggedLiteral", .super = .Object },
     .{ .id = .IFn, .name = "clojure.lang.IFn", .super = null },
     .{ .id = .ISeq, .name = "clojure.lang.ISeq", .super = null },
     .{ .id = .Seqable, .name = "clojure.lang.Seqable", .super = null },

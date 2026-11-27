@@ -15,6 +15,10 @@ var start: usize = 0;
 
 fn reserve(len: usize) !usize {
     const p = try std.posix.mmap(null, len, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0);
+    // No transparent huge pages: on a 16K-page kernel (Asahi) one huge page
+    // is 32 MB, so the first touch of the heap or the code arena would cost
+    // a short script 32 MB of memory each.
+    std.posix.madvise(p.ptr, len, std.posix.MADV.NOHUGEPAGE) catch {};
     return @intFromPtr(p.ptr);
 }
 
@@ -62,8 +66,15 @@ pub fn alloc(comptime T: type, extra: usize) err.Error!*T {
 var code_top: usize = 0;
 var code_end: usize = 0;
 
+var code_start: usize = 0;
+
+pub fn codeUsed() usize {
+    return code_top - code_start;
+}
+
 pub fn initCode() !void {
     code_top = try reserve(limits.code_bytes_max);
+    code_start = code_top;
     code_end = code_top + limits.code_bytes_max;
 }
 
