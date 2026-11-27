@@ -74,7 +74,7 @@ pub fn meta(v: Value) E!Value {
 /// bb's metadata for the public vars of its built-in namespaces
 /// (runtime/clj/meta.edn, from bb gen-meta), read on first use.
 const builtin_meta_src = @embedFile("clj/meta.edn");
-var builtin_meta: Value = .unbound;
+pub var builtin_meta: Value = .unbound;
 
 /// A var's metadata. A built-in var's is bb's entry for it, with what the
 /// runtime set (core.clj's defn, alter-meta!) kept where bb has no key.
@@ -372,8 +372,8 @@ pub fn callObjMethod(f: Value, this: Value, args: []const Value) E!Value {
 }
 
 /// User classes from defrecord and deftype, by short or full name.
-var record_classes: [512]Value = undefined;
-var record_count: u32 = 0;
+pub var record_classes: [512]Value = undefined;
+pub var record_count: u32 = 0;
 
 pub fn registerClass(c: Value) E!void {
     if (record_count == record_classes.len) return err.throwf(.IllegalStateException, "too many record types", .{});
@@ -458,7 +458,7 @@ pub fn fnClassName(v: Value) E![]const u8 {
 
 // ---------------------------------------------------------------- invoke
 
-var unbound_cls: ?*value.Class = null;
+pub var unbound_cls: ?*value.Class = null;
 
 fn unboundToString(args: []Value) E!Value {
     var b = str.Builder{};
@@ -629,7 +629,7 @@ pub fn concatLazy(a: Value, b: Value) E!Value {
 
 pub var classpath: [16][]const u8 = undefined;
 pub var classpath_len: u32 = 0;
-var loaded: ns.SymTable = .{};
+pub var loaded: ns.SymTable = .{};
 
 /// Read and evaluate every form of src; the value of the last.
 pub fn loadString(src: []const u8, file: Value) E!Value {

@@ -18,7 +18,7 @@ const B = str.Builder;
 
 pub const kind_host: u8 = 3;
 
-var payload_fields: Value = .nil;
+pub var payload_fields: Value = .nil;
 
 pub fn hostClassOf(id: classes.Id) E!*value.Class {
     return hostClass(id);
@@ -232,7 +232,7 @@ pub fn dateString(b: *B, millis: i64) E!void {
 /// pr of a host object; false when v is not one.
 // ---------------------------------------------------------------- tagged literals
 
-var tagged_fields: Value = .nil;
+pub var tagged_fields: Value = .nil;
 
 /// (tagged-literal tag form): a host record with fields tag and form, so
 /// (:tag x) and (:form x) work; it prints as #tag form.

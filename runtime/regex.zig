@@ -43,7 +43,10 @@ pub const flag = struct {
     pub const unicode_character_class: u32 = 256;
 };
 
-var mcontext: ?*c.pcre2_match_context_8 = null;
+/// Patterns compiled to C memory; the core image needs none at save.
+pub var compiled_count: u32 = 0;
+
+pub var mcontext: ?*c.pcre2_match_context_8 = null;
 
 fn matchContext() E!*c.pcre2_match_context_8 {
     if (mcontext) |m| return m;
@@ -256,6 +259,7 @@ pub fn compiled(rx: *Regex) E!void {
     _ = c.pcre2_pattern_info_8(p, c.PCRE2_INFO_CAPTURECOUNT, &ngroups);
     const md = c.pcre2_match_data_create_from_pattern_8(p, null) orelse return err.outOfMemory();
     rx.prog = p;
+    compiled_count += 1;
     rx.md = md;
     rx.groups = ngroups;
 }

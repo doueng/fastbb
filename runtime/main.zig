@@ -28,6 +28,8 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
 };
 
 var exit_code: u8 = 0;
+/// --dump-image PATH: boot from source and save the core image.
+var dumping = false;
 var argv: [][:0]u8 = &.{};
 
 fn dynVar(n: *value.Namespace, name: []const u8, root: Value) !*value.Var {
@@ -39,12 +41,13 @@ fn dynVar(n: *value.Namespace, name: []const u8, root: Value) !*value.Var {
 fn boot() !void {
     try heap.init();
     try heap.initCode();
+    try eval.init();
+    if (!dumping and @import("image.zig").load()) return;
     try ns.init();
     try coll.init();
     try classes.init();
     try err.init();
     try ns.init2();
-    try eval.init();
     try analyze.init();
     try builtins.init();
     rt.ns_var = try dynVar(ns.core, "*ns*", Value.fromObj(ns.user));
@@ -133,6 +136,7 @@ fn stats(when: []const u8) void {
 }
 
 fn runChecked() !void {
+    dumping = argv.len > 1 and std.mem.eql(u8, argv[1], "--dump-image");
     try boot();
     stats("boot");
     defer stats("exit");
@@ -159,6 +163,8 @@ fn runChecked() !void {
             expr = argv[i];
             i += 1;
             break;
+        } else if (std.mem.eql(u8, a, "--dump-image") and i + 1 < argv.len) {
+            return @import("image.zig").save(argv[i + 1]);
         } else if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
             usage();
         } else {

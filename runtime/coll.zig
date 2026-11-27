@@ -16,7 +16,7 @@ pub var empty_vector: Value = .nil;
 pub var empty_map: Value = .nil;
 pub var empty_set: Value = .nil;
 pub var empty_hash_map: Value = .nil;
-var empty_vnode: *value.VNode = undefined;
+pub var empty_vnode: *value.VNode = undefined;
 
 pub fn init() !void {
     const l = try heap.alloc(value.List, 0);

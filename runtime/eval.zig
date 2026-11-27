@@ -91,7 +91,37 @@ pub const Node = union(enum) {
     /// analysis; a rebound or redefined var takes the generic call.
     prim1: struct { op: PrimOp, v: *value.Var, orig: Value, a: *Node },
     prim2: struct { op: PrimOp, v: *value.Var, orig: Value, a: *Node, b: *Node },
+    /// (loop [...] (if test (recur ...) other)), or with the branches the
+    /// other way: the test and the recur run in one Zig loop.
+    loop_if: *LoopIf,
 };
+
+pub const LoopIf = struct {
+    slots: []u32,
+    inits: []*Node,
+    test_: *Node,
+    recur_on_true: bool,
+    rslots: []u32,
+    rargs: []*Node,
+    other: *Node,
+};
+
+noinline fn evLoopIf(x: *const LoopIf, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    for (x.slots, x.inits) |s, i| fr[s] = try ev(i, fr, cl);
+    var tmp: [limits.recur_args_max]Value = undefined;
+    std.debug.assert(x.rargs.len <= tmp.len);
+    var iterations: u64 = 0;
+    while (true) : (iterations += 1) {
+        const c = (try opndL(x.test_, fr, cl)).truthy();
+        if (c == x.recur_on_true) {
+            for (x.rargs, 0..) |a, i| tmp[i] = try opndL(a, fr, cl);
+            for (x.rslots, 0..) |s, i| fr[s] = tmp[i];
+            continue;
+        }
+        const r = try ev(x.other, fr, cl);
+        if (r != .recur) return r;
+    }
+}
 
 pub const PrimOp = enum(u8) { add, sub, mul, lt, gt, le, ge, num_eq, eq, identical, bit_and, bit_or, bit_xor, inc, dec, zero_p, pos_p, neg_p, nil_p, not_, some_p };
 
@@ -115,16 +145,20 @@ pub const prims = [_]Prim{
 // ---------------------------------------------------------------- stacks
 
 var stack: [*]Value = undefined;
-var stack_top: u32 = 0;
+pub var stack_top: u32 = 0;
 var depth: u32 = 0;
 
 const Binding = struct { v: *value.Var, val: Value, frame: u32 };
 var bindings: [limits.binding_stack_max]Binding = undefined;
-var bindings_len: u32 = 0;
+pub var bindings_len: u32 = 0;
 var binding_frame: u32 = 0;
 
 pub fn init() !void {
-    stack = @ptrCast(@alignCast(try heap.bytes(@as(usize, limits.value_stack_slots) * 8)));
+    // Outside the heap, so the core image does not carry it.
+    const len = @as(usize, limits.value_stack_slots) * 8;
+    const p = try std.posix.mmap(null, len, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true }, -1, 0);
+    heap.noHugePages(p.ptr, len);
+    stack = @ptrCast(@alignCast(p.ptr));
 }
 
 pub fn makeLong(i: i64) E!Value {
@@ -231,8 +265,68 @@ inline fn opnd(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     return switch (n.*) {
         .local => |i| fr[i],
         .constant => |v| v,
+        // Primitives nest ((+ acc (bit-and i 255))): small frames of their
+        // own instead of ev's.
+        .prim1 => |*x| evPrim1(x, fr, cl),
+        .prim2 => |*x| evPrim2(x, fr, cl),
         else => ev(n, fr, cl),
     };
+}
+
+/// A local's or a constant's value, or null for anything else.
+inline fn leafVal(n: *Node, fr: [*]Value) ?Value {
+    return switch (n.*) {
+        .local => |i| fr[i],
+        .constant => |v| v,
+        else => null,
+    };
+}
+
+/// opnd that also computes a primitive of leaves in place ((inc i),
+/// (< i n), (bit-and i 255)): the hot operands of loops. Used by the small
+/// evaluators below, not by ev, whose frame it would grow.
+inline fn opndL(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    switch (n.*) {
+        .local => |i| return fr[i],
+        .constant => |v| return v,
+        .prim1 => |*x| {
+            if (leafVal(x.a, fr)) |a| {
+                if (x.v.root == x.orig and x.v.bound_count == 0) {
+                    if (prim1Fast(x.op, a)) |r| return r;
+                }
+            }
+            return evPrim1(x, fr, cl);
+        },
+        .prim2 => |*x| {
+            if (leafVal(x.a, fr)) |a| if (leafVal(x.b, fr)) |b| {
+                if (x.v.root == x.orig and x.v.bound_count == 0) {
+                    if (prim2Fast(x.op, a, b)) |r| return r;
+                }
+            };
+            return evPrim2(x, fr, cl);
+        },
+        else => return ev(n, fr, cl),
+    }
+}
+
+const Prim1Node = @FieldType(Node, "prim1");
+const Prim2Node = @FieldType(Node, "prim2");
+
+noinline fn evPrim1(x: *const Prim1Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    const a = try opnd(x.a, fr, cl);
+    if (x.v.root == x.orig and x.v.bound_count == 0) {
+        if (prim1Fast(x.op, a)) |r| return r;
+    }
+    return primSlow(x.v, &.{a});
+}
+
+noinline fn evPrim2(x: *const Prim2Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    const a = try opnd(x.a, fr, cl);
+    const b = try opnd(x.b, fr, cl);
+    if (x.v.root == x.orig and x.v.bound_count == 0) {
+        if (prim2Fast(x.op, a, b)) |r| return r;
+    }
+    return primSlow(x.v, &.{ a, b });
 }
 
 pub fn ev(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
@@ -281,22 +375,10 @@ pub fn ev(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
         .case_ => |x| return evCase(x.expr, x.keys, x.bodies, x.default, fr, cl),
         .host_call => |x| return evHostCall(x.method, x.target, x.args, fr, cl),
         .new_ => |x| return evNew(x.class, x.args, fr, cl),
-        .prim1 => |x| {
-            const a = try opnd(x.a, fr, cl);
-            if (x.v.root == x.orig and x.v.bound_count == 0) {
-                if (prim1Fast(x.op, a)) |r| return r;
-            }
-            return primSlow(x.v, &.{a});
-        },
-        .prim2 => |x| {
-            const a = try opnd(x.a, fr, cl);
-            const b = try opnd(x.b, fr, cl);
-            if (x.v.root == x.orig and x.v.bound_count == 0) {
-                if (prim2Fast(x.op, a, b)) |r| return r;
-            }
-            return primSlow(x.v, &.{ a, b });
-        },
+        .prim1 => |*x| return evPrim1(x, fr, cl),
+        .prim2 => |*x| return evPrim2(x, fr, cl),
         .letfn => |x| return evLetfn(x.slots, x.fns, x.body, fr, cl),
+        .loop_if => |x| return evLoopIf(x, fr, cl),
     }
 }
 

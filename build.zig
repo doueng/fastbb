@@ -19,11 +19,30 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        // The canary check costs every call of the evaluator about 5%; the
+        // runtime's own bounds checks (ReleaseSafe) stay on.
+        .stack_protector = false,
     });
     addPcre2(b, mod, pcre2_dir);
     const exe = b.addExecutable(.{ .name = "fbb", .root_module = mod, .linkage = .static });
-    const install = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = .prefix } });
-    b.getInstallStep().dependOn(&install.step);
+    // build/fbb is the runtime with its core image appended (runtime/image.zig):
+    // the raw binary boots from core.clj and saves the image, which then
+    // goes on the end of a copy, padded so it starts on a 64K boundary.
+    // -Dimage=false installs the raw binary.
+    if (b.option(bool, "image", "append the core image (default true)") orelse true) {
+        const dump = b.addRunArtifact(exe);
+        dump.addArg("--dump-image");
+        const img = dump.addOutputFileArg("fbb.img");
+        const join = b.addSystemCommand(&.{ "sh", "-c", "cp \"$1\" \"$3\" && chmod u+w \"$3\" && truncate -s %65536 \"$3\" && cat \"$2\" >> \"$3\"", "_" });
+        join.addArtifactArg(exe);
+        join.addFileArg(img);
+        const out = join.addOutputFileArg("fbb");
+        const install = b.addInstallFileWithDir(out, .prefix, "fbb");
+        b.getInstallStep().dependOn(&install.step);
+    } else {
+        const install = b.addInstallArtifact(exe, .{ .dest_dir = .{ .override = .prefix } });
+        b.getInstallStep().dependOn(&install.step);
+    }
 
     const tests = b.addTest(.{ .root_module = mod });
     const run_tests = b.addRunArtifact(tests);

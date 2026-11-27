@@ -46,7 +46,7 @@ fn findEntry(name: []const u8) ?*const Entry {
     return null;
 }
 
-var impl_ns: *value.Namespace = undefined;
+pub var impl_ns: *value.Namespace = undefined;
 
 pub fn init() !void {
     impl_ns = try ns.findOrCreateNs(try ns.intern(null, "fastbb.impl"));

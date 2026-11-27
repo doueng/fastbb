@@ -12,10 +12,10 @@ const coll = @import("coll.zig");
 const Value = value.Value;
 const E = err.Error;
 
-var syms: []?*value.Symbol = &.{};
-var syms_count: u32 = 0;
-var kws: []?*value.Keyword = &.{};
-var kws_count: u32 = 0;
+pub var syms: []?*value.Symbol = &.{};
+pub var syms_count: u32 = 0;
+pub var kws: []?*value.Keyword = &.{};
+pub var kws_count: u32 = 0;
 
 pub fn init() !void {
     const p: [*]?*value.Symbol = @ptrCast(@alignCast(try heap.bytes(limits.intern_slots * 8)));
@@ -201,8 +201,8 @@ pub const NsData = struct {
 };
 
 pub const ns_max = 1024;
-var nss: [ns_max]NsData = undefined;
-var ns_count: u32 = 0;
+pub var nss: [ns_max]NsData = undefined;
+pub var ns_count: u32 = 0;
 
 pub var core: *value.Namespace = undefined;
 pub var user: *value.Namespace = undefined;

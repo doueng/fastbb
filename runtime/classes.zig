@@ -312,7 +312,7 @@ comptime {
     for (defs, 0..) |d, i| std.debug.assert(@intFromEnum(d.id) == i);
 }
 
-var table: [defs.len]*value.Class = undefined;
+pub var table: [defs.len]*value.Class = undefined;
 
 pub fn get(id: Id) *value.Class {
     return table[@intFromEnum(id)];

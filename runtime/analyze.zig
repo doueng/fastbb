@@ -139,7 +139,7 @@ fn constant(v: Value) E!*Node {
     return node(.{ .constant = v });
 }
 
-var syms: struct {
+pub var syms: struct {
     quote: *value.Symbol = undefined,
     if_: *value.Symbol = undefined,
     do_: *value.Symbol = undefined,
@@ -613,7 +613,19 @@ fn analyzeLet(items: []Value, ctx: *FnCtx, is_loop: bool) E!*Node {
     ctx.recur_slots = if (is_loop) slots else saved_recur;
     defer ctx.recur_slots = saved_recur;
     const b = try body(items[2..], ctx);
-    if (is_loop) return node(.{ .loop_ = .{ .slots = slots, .inits = inits, .body = b } });
+    if (is_loop) {
+        if (b.* == .if_) {
+            const x = b.if_;
+            const on_true = x.t.* == .recur;
+            if (on_true or x.f.* == .recur) {
+                const r = if (on_true) x.t.recur else x.f.recur;
+                const li = try heap.codeOne(eval.LoopIf);
+                li.* = .{ .slots = slots, .inits = inits, .test_ = x.c, .recur_on_true = on_true, .rslots = r.slots, .rargs = r.args, .other = if (on_true) x.f else x.t };
+                return node(.{ .loop_if = li });
+            }
+        }
+        return node(.{ .loop_ = .{ .slots = slots, .inits = inits, .body = b } });
+    }
     return node(.{ .let_ = .{ .slots = slots, .inits = inits, .body = b } });
 }
 
