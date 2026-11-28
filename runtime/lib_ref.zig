@@ -81,27 +81,37 @@ fn iatomCall(args: []Value, method: []const u8) E!?Value {
     return try rt.callObjMethod(f, args[0], &.{ args[1], args[2], args[3], rest });
 }
 
+/// swap!'s old and new values. f runs again when another fiber set the
+/// atom while it ran (it may switch: a wait, or a slice's end), as
+/// Clojure's compare-and-set loop runs it again.
+fn swapCore(args: []Value, name: []const u8) E!struct { old: Value, new: Value } {
+    const a = try atomArg(args[0], name);
+    var call_args: [32]Value = undefined;
+    if (args.len + 1 > call_args.len) return err.throwf(.IllegalArgumentException, "too many args to swap!", .{});
+    @memcpy(call_args[1 .. args.len - 1], args[2..]);
+    var tries: u64 = 0;
+    while (tries < std.math.maxInt(u64)) : (tries += 1) {
+        const old = a.val;
+        call_args[0] = old;
+        const new = try eval.call(args[1], call_args[0 .. args.len - 1]);
+        if (a.val != old) continue;
+        try setAtom(a, old, new);
+        return .{ .old = old, .new = new };
+    }
+    unreachable;
+}
+
 fn swapF(args: []Value) E!Value {
     try arity(args, 2, std.math.maxInt(usize), "swap!");
     if (try iatomCall(args, "swap")) |r| return r;
-    const a = try atomArg(args[0], "swap!");
-    const old = a.val;
-    var call_args: [32]Value = undefined;
-    if (args.len + 1 > call_args.len) return err.throwf(.IllegalArgumentException, "too many args to swap!", .{});
-    call_args[0] = old;
-    @memcpy(call_args[1 .. args.len - 1], args[2..]);
-    const new = try eval.call(args[1], call_args[0 .. args.len - 1]);
-    try setAtom(a, old, new);
-    return new;
+    return (try swapCore(args, "swap!")).new;
 }
 
 fn swapVals(args: []Value) E!Value {
     try arity(args, 2, std.math.maxInt(usize), "swap-vals!");
     if (try iatomCall(args, "swapVals")) |r| return r;
-    _ = try atomArg(args[0], "swap-vals!");
-    const old = args[0].as(value.Atom).val;
-    const new = try swapF(args);
-    return coll.vectorFrom(&.{ old, new });
+    const r = try swapCore(args, "swap-vals!");
+    return coll.vectorFrom(&.{ r.old, r.new });
 }
 
 fn resetF(args: []Value) E!Value {

@@ -309,12 +309,12 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case11530425754156499820/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case3081027825558500317/lib\"]",
   :out "",
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case7122808164866679557/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case259977998325749803/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -351,7 +351,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x7ec5eeac \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x27274aee \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -620,6 +620,8 @@
   :out
   "\"SIG_DFL\"\n[[\"USR1\" 10 \"SIGUSR1\"]]\n\"Unknown signal: NOPE\"\ntrue\n\"Unhandled signal: SIGUSR2\"\n\"SIG_IGN\"\n",
   :exit 0},
+ :effects-threads-busy-main
+ {:value "[:child-done true]", :out "", :exit 0},
  :effects-threads-completable
  {:value "[false 21 :recovered]", :out "", :exit 0},
  :effects-threads-condition {:value ":woken", :out "", :exit 0},
@@ -628,7 +630,10 @@
  {:value "[[\"ok\" \"ok\" \"ok\"] true]", :out "", :exit 0},
  :effects-threads-join {:value "[5 false]", :out "", :exit 0},
  :effects-threads-latch {:value "[true 0]", :out "", :exit 0},
+ :effects-threads-latch-busy {:value "[true 0]", :out "", :exit 0},
+ :effects-threads-lock-counter {:value "30000", :out "", :exit 0},
  :effects-threads-locking {:value "true", :out "", :exit 0},
+ :effects-threads-locking-counter {:value "30000", :out "", :exit 0},
  :effects-threads-nondaemon-exit
  {:value "nil", :out ":main\n:late\n", :exit 0},
  :effects-threads-pmap-parallel
@@ -637,9 +642,11 @@
  {:value "[[0 1 2 3] true true]", :out "", :exit 0},
  :effects-threads-promise-timeout {:value "[:t 1]", :out "", :exit 0},
  :effects-threads-queue {:value "[0 1 2 nil]", :out "", :exit 0},
+ :effects-threads-queue-producers {:value "540000", :out "", :exit 0},
  :effects-threads-scheduled {:value "true", :out "", :exit 0},
  :effects-threads-semaphore {:value "1", :out "", :exit 0},
  :effects-threads-socket-self {:value "\"echo hi\"", :out "", :exit 0},
+ :effects-threads-swap-contended {:value "160000", :out "", :exit 0},
  :effects-unix-socket-channel
  {:value "[\"echo:hi\" nil true :refused]", :out "", :exit 0},
  :gen-0000 {:value "#{15 -15}", :out "", :exit 0},

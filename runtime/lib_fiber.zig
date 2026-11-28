@@ -154,6 +154,7 @@ fn switchTo(next: usize) void {
     err.thrown = to.thrown;
     gc.stack_hi = to.stack_hi;
     to.status = .running;
+    slice_start = std.time.milliTimestamp();
     fbb_swap_context(&from.sp, to.sp);
 }
 
@@ -288,6 +289,29 @@ fn schedule() E!void {
 /// watched descriptor), up to the nearest deadline; marks the fibers it
 /// wakes ready. With nothing to wait for it reports a deadlock.
 fn pollParked() E!void {
+    return pollParkedFor(false);
+}
+
+/// When the running fiber's slice began (its last switch in).
+var slice_start: i64 = 0;
+
+/// The evaluator calls this now and then (eval.tick). Once the running
+/// fiber has had limits.fiber_slice_ms, a poll that does not wait wakes the
+/// fibers whose descriptor or deadline is done, and the ready ones run
+/// before this one goes on. Never within analysis, and nothing to do while
+/// the main fiber is the only one there has been.
+pub fn preempt() E!void {
+    if (high <= 1 or analyze.expanding > 0) return;
+    const now = std.time.milliTimestamp();
+    if (now - slice_start < limits.fiber_slice_ms) return;
+    slice_start = now;
+    try pollParkedFor(true);
+    if (pickReady() == null) return;
+    fibers[cur].status = .ready;
+    try schedule();
+}
+
+fn pollParkedFor(now_only: bool) E!void {
     var fds: [limits.fibers_max]posix.pollfd = undefined;
     var who: [limits.fibers_max]usize = undefined;
     var n: usize = 0;
@@ -302,7 +326,7 @@ fn pollParked() E!void {
         if (f.deadline >= 0 and (nearest < 0 or f.deadline < nearest)) nearest = f.deadline;
     }
     const now = std.time.milliTimestamp();
-    const ms: i32 = if (nearest < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, nearest - now)));
+    const ms: i32 = if (now_only) 0 else if (nearest < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, nearest - now)));
     const lp = @import("lib_proc.zig");
     if (n == 0 and ms < 0 and !lp.hasWork()) return deadlock();
     try lp.pollRound(fds[0..n], ms);

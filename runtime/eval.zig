@@ -109,6 +109,34 @@ pub const LoopIf = struct {
     other: *Node,
 };
 
+/// Counts calls and loop turns; every 4096 the running fiber may yield its
+/// time slice (lib_fiber.preempt), so a busy fiber does not starve one whose
+/// child or socket is done, as bb's threads, which run in parallel, do not.
+/// Never in the namespaces of the runtime's own concurrency and servers
+/// (their host classes check, then act, assuming no switch between): a
+/// slice that ends there waits for the next tick elsewhere.
+var ticks: u32 = 0;
+var slice_due = false;
+
+const atomic_nss = [_][]const u8{ "fastbb.jdk", "fastbb.host", "fastbb.watch", "fastbb.net", "fastbb.nio", "fastbb.process", "org.httpkit.server", "org.httpkit.client", "babashka.nrepl.server" };
+
+fn preemptible(cl: ?*value.Fn) bool {
+    const f = cl orelse return true;
+    const p: *FnProto = @ptrCast(@alignCast(f.proto));
+    const n = ns.nsName(p.ns);
+    for (atomic_nss) |a| if (std.mem.eql(u8, n, a)) return false;
+    return true;
+}
+
+inline fn tick(cl: ?*value.Fn) E!void {
+    ticks +%= 1;
+    if (ticks & 0xfff == 0) slice_due = true;
+    if (!slice_due) return;
+    if (!preemptible(cl)) return;
+    slice_due = false;
+    try @import("lib_fiber.zig").preempt();
+}
+
 noinline fn evLoopIf(x: *const LoopIf, fr: [*]Value, cl: ?*value.Fn) E!Value {
     for (x.slots, x.inits) |s, i| fr[s] = try ev(i, fr, cl);
     var tmp: [limits.recur_args_max]Value = undefined;
@@ -119,6 +147,7 @@ noinline fn evLoopIf(x: *const LoopIf, fr: [*]Value, cl: ?*value.Fn) E!Value {
         if (c == x.recur_on_true) {
             for (x.rargs, 0..) |a, i| tmp[i] = try opndL(a, fr, cl);
             for (x.rslots, 0..) |s, i| fr[s] = tmp[i];
+            try tick(cl);
             continue;
         }
         const r = try ev(x.other, fr, cl);
@@ -132,16 +161,16 @@ pub const Prim = struct { name: []const u8, op: PrimOp, nargs: u8 };
 
 /// The primitives the analyser inlines, by clojure.core name and arity.
 pub const prims = [_]Prim{
-    .{ .name = "+", .op = .add, .nargs = 2 },          .{ .name = "-", .op = .sub, .nargs = 2 },
-    .{ .name = "*", .op = .mul, .nargs = 2 },          .{ .name = "<", .op = .lt, .nargs = 2 },
-    .{ .name = ">", .op = .gt, .nargs = 2 },           .{ .name = "<=", .op = .le, .nargs = 2 },
-    .{ .name = ">=", .op = .ge, .nargs = 2 },          .{ .name = "==", .op = .num_eq, .nargs = 2 },
-    .{ .name = "=", .op = .eq, .nargs = 2 },           .{ .name = "identical?", .op = .identical, .nargs = 2 },
+    .{ .name = "+", .op = .add, .nargs = 2 },           .{ .name = "-", .op = .sub, .nargs = 2 },
+    .{ .name = "*", .op = .mul, .nargs = 2 },           .{ .name = "<", .op = .lt, .nargs = 2 },
+    .{ .name = ">", .op = .gt, .nargs = 2 },            .{ .name = "<=", .op = .le, .nargs = 2 },
+    .{ .name = ">=", .op = .ge, .nargs = 2 },           .{ .name = "==", .op = .num_eq, .nargs = 2 },
+    .{ .name = "=", .op = .eq, .nargs = 2 },            .{ .name = "identical?", .op = .identical, .nargs = 2 },
     .{ .name = "bit-and", .op = .bit_and, .nargs = 2 }, .{ .name = "bit-or", .op = .bit_or, .nargs = 2 },
     .{ .name = "bit-xor", .op = .bit_xor, .nargs = 2 }, .{ .name = "inc", .op = .inc, .nargs = 1 },
-    .{ .name = "dec", .op = .dec, .nargs = 1 },        .{ .name = "zero?", .op = .zero_p, .nargs = 1 },
-    .{ .name = "pos?", .op = .pos_p, .nargs = 1 },     .{ .name = "neg?", .op = .neg_p, .nargs = 1 },
-    .{ .name = "nil?", .op = .nil_p, .nargs = 1 },     .{ .name = "not", .op = .not_, .nargs = 1 },
+    .{ .name = "dec", .op = .dec, .nargs = 1 },         .{ .name = "zero?", .op = .zero_p, .nargs = 1 },
+    .{ .name = "pos?", .op = .pos_p, .nargs = 1 },      .{ .name = "neg?", .op = .neg_p, .nargs = 1 },
+    .{ .name = "nil?", .op = .nil_p, .nargs = 1 },      .{ .name = "not", .op = .not_, .nargs = 1 },
     .{ .name = "some?", .op = .some_p, .nargs = 1 },
 };
 
@@ -416,6 +445,7 @@ pub fn ev(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
             for (x.slots, x.inits) |s, i| fr[s] = try ev(i, fr, cl);
             var iterations: u64 = 0;
             while (true) : (iterations += 1) {
+                try tick(cl);
                 const r = try ev(x.body, fr, cl);
                 if (r != .recur) return r;
             }
@@ -795,6 +825,7 @@ fn runArity(f: *value.Fn, ar: *Arity, base: u32) E!Value {
     if (ar.self_slot) |s| fr[s] = Value.fromObj(f);
     var iterations: u64 = 0;
     while (true) : (iterations += 1) {
+        try tick(f);
         const r = try ev(ar.body, fr, f);
         if (r != .recur) return r;
     }

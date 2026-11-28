@@ -727,4 +727,34 @@
   :layer :effects,
   :tags #{:threads :net},
   :program
-  "(let [ss (java.net.ServerSocket. 18742) t (doto (Thread. #(with-open [s (.accept ss)] (let [r (java.io.BufferedReader. (java.io.InputStreamReader. (.getInputStream s))) o (.getOutputStream s)] (.write o (.getBytes (str \"echo \" (.readLine r) \"\\n\"))) (.flush o)))) .start)] (with-open [c (java.net.Socket. \"127.0.0.1\" 18742)] (let [o (.getOutputStream c) r (java.io.BufferedReader. (java.io.InputStreamReader. (.getInputStream c)))] (.write o (.getBytes \"hi\\n\")) (.flush o) (let [l (.readLine r)] (.join t) (.close ss) l))))"}]
+  "(let [ss (java.net.ServerSocket. 18742) t (doto (Thread. #(with-open [s (.accept ss)] (let [r (java.io.BufferedReader. (java.io.InputStreamReader. (.getInputStream s))) o (.getOutputStream s)] (.write o (.getBytes (str \"echo \" (.readLine r) \"\\n\"))) (.flush o)))) .start)] (with-open [c (java.net.Socket. \"127.0.0.1\" 18742)] (let [o (.getOutputStream c) r (java.io.BufferedReader. (java.io.InputStreamReader. (.getInputStream c)))] (.write o (.getBytes \"hi\\n\")) (.flush o) (let [l (.readLine r)] (.join t) (.close ss) l))))"}
+ {:id :effects-threads-swap-contended,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [a (atom 0) fs (mapv (fn [_] (future (dotimes [i 20000] (swap! a (fn [x] (let [y (reduce + (range 20))] (+ x 1 (* 0 y)))))))) (range 8))] (run! deref fs) @a)"}
+ {:id :effects-threads-queue-producers,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [q (java.util.concurrent.LinkedBlockingQueue.) n 3000 ps (mapv (fn [k] (future (dotimes [i n] (.put q (reduce + (range 10)))))) (range 4)) c (future (loop [s 0 i 0] (if (= i (* 4 n)) s (recur (+ s (.take q)) (inc i)))))] (run! deref ps) @c)"}
+ {:id :effects-threads-lock-counter,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [l (java.util.concurrent.locks.ReentrantLock.) a (volatile! 0) fs (mapv (fn [_] (future (dotimes [i 5000] (.lock l) (try (let [v @a] (reduce + (range 30)) (vreset! a (inc v))) (finally (.unlock l)))))) (range 6))] (run! deref fs) @a)"}
+ {:id :effects-threads-locking-counter,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [o (Object.) a (volatile! 0) fs (mapv (fn [_] (future (dotimes [i 5000] (locking o (let [v @a] (reduce + (range 30)) (vreset! a (inc v))))))) (range 6))] (run! deref fs) @a)"}
+ {:id :effects-threads-latch-busy,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [l (java.util.concurrent.CountDownLatch. 50)] (dotimes [i 50] (future (reduce + (range 20000)) (.countDown l))) [(.await l 5 java.util.concurrent.TimeUnit/SECONDS) (.getCount l)])"}
+ {:id :effects-threads-busy-main,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(require '[babashka.process :as p]) (let [f (future (dotimes [_ 5] (p/sh \"true\")) :child-done) n (loop [i 0] (if (future-done? f) i (recur (inc i))))] [@f (pos? n)])"}]

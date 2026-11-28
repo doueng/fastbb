@@ -9,10 +9,11 @@
 // loop wakes a sleeper. At the script's end main parks until every
 // non-daemon fiber has ended, and only then exits.
 //
-// Switching only where a fiber blocks makes the check and the park one
-// step, so an unpark cannot fall between them. The contrast, Atomic =
-// false, lets any fiber be switched out anywhere, as an OS thread can be:
-// then a wakeup is lost and the exit waits forever.
+// A fiber also yields at the end of a time slice, but only in the
+// script's own code (eval.tick), never between the runtime's check and its
+// park, so the two stay one step and an unpark cannot fall between them.
+// The contrast, Atomic = false, lets any fiber be switched out anywhere,
+// as an OS thread can be: then a wakeup is lost and the exit waits forever.
 module fibers {
   // Fibers besides main: 1 to N.
   const N: int
@@ -115,9 +116,14 @@ module fibers {
   action poll = { nondet i = oneOf(All) pollOf(i) }
   action anyWorker = { nondet i = oneOf(Workers) workerStep(i) }
 
-  // An OS thread's preemption, only in the contrast.
+  // Where a slice may end: main before the script's end, a worker before
+  // its wait or at its end. Anywhere at all in the contrast.
+  def sliceable(i: int): bool =
+    if (i == 0) pc.get(0) <= 2 else pc.get(i) == 0 or pc.get(i) == 3
+
+  // A slice's end, or an OS thread's preemption in the contrast.
   action preempt = all {
-    not(Atomic), cur >= 0, not(exited),
+    cur >= 0, not(exited), not(Atomic) or sliceable(cur),
     status' = status.set(cur, "ready"), cur' = -1,
     waitOn' = waitOn, pc' = pc, flag' = flag, nondaemon' = nondaemon, exited' = exited,
   }

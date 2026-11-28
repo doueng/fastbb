@@ -36,6 +36,8 @@ pub const gc_segments_max: u32 = 16;
 /// Green threads at once (lib_fiber.zig): the main one, futures, Threads
 /// and watched-descriptor handlers.
 pub const fibers_max: usize = 256;
+/// How long a busy fiber runs before the ready ones get a turn (lib_fiber.preempt).
+pub const fiber_slice_ms: i64 = 10;
 /// Monitors (locking) held at once.
 pub const monitors_max: usize = 1024;
 /// Native stack reserved per fiber besides the main one; pages are taken

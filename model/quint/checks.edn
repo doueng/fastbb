@@ -26,6 +26,6 @@
   :invariants ["neverStuck" "collectsAll" "pipesBounded"]}
  {:file "pumps.qnt" :main "inOrderErrFirst"}
  {:file "pumps.qnt" :main "inOrderCat"}
- {:file "fibers.qnt" :main "threads" :states 918
+ {:file "fibers.qnt" :main "threads" :states 1762
   :invariants ["neverStuck" "oneRunning" "exitWaitsForThreads" "countsNonDaemon" "noLostWakeup"]}
  {:file "fibers.qnt" :main "preemptive"}]
