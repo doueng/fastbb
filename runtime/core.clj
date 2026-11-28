@@ -724,14 +724,14 @@
   `(letfn* ~(vec (mapcat (fn [spec] [(first spec) (cons 'clojure.core/fn spec)]) fnspecs)) ~@body))
 
 (defmacro future [& body] `(future-call (fn [] ~@body)))
-;; A future here has run by the time it exists, so it cannot be cancelled,
-;; as bb's that has finished; a java.util.concurrent.Future is asked.
+;; A future runs in a fiber of its own: cancelling one that has not ended
+;; interrupts it, as bb's thread; a java.util.concurrent.Future is asked.
 (defn- as-future* [f]
   (when-not (or (future? f) (instance? java.util.concurrent.Future f))
     (throw (ClassCastException. (str (.getName (class f)) " cannot be cast to java.util.concurrent.Future"))))
   f)
-(defn future-cancel [f] (if (future? (as-future* f)) false (.cancel f true)))
-(defn future-cancelled? [f] (if (future? (as-future* f)) false (.isCancelled f)))
+(defn future-cancel [f] (if (future? (as-future* f)) (fastbb.impl/future-cancel* f) (.cancel f true)))
+(defn future-cancelled? [f] (if (future? (as-future* f)) (fastbb.impl/future-cancelled?* f) (.isCancelled f)))
 ;; No agent threads run here, so there are none to stop.
 (defn shutdown-agents [] nil)
 (defmacro io! [& body] `(do ~@body))

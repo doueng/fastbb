@@ -161,7 +161,8 @@
 (defn resource
   "Returns the URL for a named resource on the classpath, or nil."
   ([n] (some (fn [dir]
-               (let [f (java.io.File. dir n)]
+               ;; Under the entry made absolute and normal, as bb's classpath is.
+               (let [f (java.io.File. (str (.normalize (.toAbsolutePath (.toPath (java.io.File. dir))))) n)]
                  (when (.exists f) (.toURL (.toURI (.getAbsoluteFile f))))))
              (fastbb.impl/classpath*)))
   ([n _loader] (resource n)))

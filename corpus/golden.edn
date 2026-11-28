@@ -222,7 +222,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x549673ec {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0x73196e8f {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -329,7 +329,7 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case16506995394311296731/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case9927590692860496134/lib\"]",
   :out "",
   :exit 0},
  :effects-default-data-readers
@@ -347,6 +347,11 @@
   "[\"\" \"a\" \"\" \"\" #uuid \"00000000-0000-0000-0000-000000000000\" #uuid \"ffffffff-ffff-ffff-0000-000000000001\" #uuid \"0000011f-71fb-04cb-ffff-ffffc521974f\" \"No matching ctor found for class java.util.UUID\" java.lang.String/1 -128 32767]",
   :out "",
   :exit 0},
+ :effects-endless-range-is-iterate
+ {:value
+  "[clojure.lang.Iterate clojure.lang.Iterate clojure.lang.LongRange true true false false (0 1 2) 10]",
+  :out "",
+  :exit 0},
  :effects-ffi-errors
  {:value
   "[\"babashka.ffi: the pointer at address 4096 has size 0; give it a size with reinterpret\" \"Already closed\" \"babashka.ffi: expected a pointer (a MemorySegment), got 5. Wrap a raw address with (ffi/segment addr)\" \"babashka.ffi: abs expects 1 args, got 2\" \"babashka.ffi: alloc takes an integer alignment, got :x\" \"babashka.ffi: :void is not an argument type: [:void]\"]",
@@ -357,13 +362,23 @@
   "[6 5 9 \"42-x-3.14\" -7 4294967289 1.5 [104 105 0] \"hi\" 64 4 8 true true false]",
   :out "",
   :exit 0},
+ :effects-ffi-libc-symbols
+ {:value "[\"No such file or directory\" true -1 0 [0 0 2]]",
+  :out "",
+  :exit 0},
  :effects-ffi-sqlite-callback
  {:value "[0 [[\"1\" \"x\"] [\"2\" \"yé\"]] [100 3 \"x,yé\"]]",
   :out "",
   :exit 0},
+ :effects-file-space {:value "[true true 0 0 true]", :out "", :exit 0},
+ :effects-file-streams-on-devices
+ {:value
+  "[[[0 0 0 0 0] 0 [4 [0 0 0 0]] 3] :wrote [10 0] \"Stream Closed\" [-1 []]]",
+  :out "",
+  :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case17297129363410522767/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case4555090919885749159/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -400,7 +415,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x7512a53a \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x48c01d79 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -531,6 +546,11 @@
   "[\"/home/engstrand/.cache/app\" \"/home/engstrand/.config\" \"/home/engstrand/.local/share/d\"]",
   :out "",
   :exit 0},
+ :effects-future-cancel-interrupts
+ {:value
+  "[3 0 false true true true true 3 [:cancelled nil] false [false false 42]]",
+  :out "",
+  :exit 0},
  :effects-httpkit-bind
  {:value "[:bind-exception :stopped]", :out "", :exit 0},
  :effects-httpkit-client
@@ -570,6 +590,8 @@
   :out "",
   :exit 0},
  :effects-io-with-open-writer {:value "\"ab\\nc\"", :out "", :exit 0},
+ :effects-last-index-of-from
+ {:value "[-1 -1 1 -1 3 -1 0 1 1 4 3 2 nil]", :out "", :exit 0},
  :effects-long-bit-statics
  {:value
   "[64 2 -9223372036854775808 72057594037927936 63 3 64 64 -9223372036854775808 4 2 -9223372036854775808 12.0 0.0 3 -1023 1024 -1023]",
@@ -583,6 +605,11 @@
   :exit 0},
  :effects-mix-tmp-workflow
  {:value "[\"staged\\n\" false]", :out "", :exit 0},
+ :effects-offset-date-time
+ {:value
+  "[java.time.OffsetDateTime \"2024-03-01T10:15:30+02:00\" 1709280930 \"-05:30\" \"2024-03-01T10:15:30Z\" java.time.OffsetDateTime \"2024-03-01T10:15Z\" true true true java.time.format.DateTimeParseException]",
+  :out "",
+  :exit 0},
  :effects-print-meta-readably
  {:value
   "[\"hello a\" \"x\" \"a\" \"^{:a true} [1 ^{:b true} {} ^String x ^{:c true} #{} ^{:d 1} (1)]\" true]",
@@ -701,6 +728,11 @@
   :exit 0},
  :effects-thread-default-handler
  {:value "[[\"w\" \"boom\"] true]", :out "", :exit 0},
+ :effects-thread-interrupt-ends-waits
+ {:value
+  "[[:interrupted nil false] [:interrupted nil false] [:interrupted nil false] [:interrupted nil false] [true true false false 1 true [2 5] 0] [true true false :interrupted false]]",
+  :out "",
+  :exit 0},
  :effects-threads-busy-main
  {:value "[:child-done true]", :out "", :exit 0},
  :effects-threads-completable
@@ -732,6 +764,8 @@
  {:value "[\"got hi\" true :closed]", :out "", :exit 0},
  :effects-unix-socket-channel
  {:value "[\"echo:hi\" nil true :refused]", :out "", :exit 0},
+ :effects-user-dir-fixed
+ {:value "[true true true true]", :out "", :exit 0},
  :gen-0000 {:value "#{15 -15}", :out "", :exit 0},
  :gen-0001 {:value "1.5", :out "", :exit 0},
  :gen-0002 {:value "12", :out "", :exit 0},
@@ -767,7 +801,7 @@
  :gen-0028 {:value "-5", :out "", :exit 0},
  :gen-0029
  {:value
-  "#object[clojure.core$juxt$fn__5910 0x6efd8a0e \"clojure.core$juxt$fn__5910@6efd8a0e\"]",
+  "#object[clojure.core$juxt$fn__5910 0x2aa4a4c8 \"clojure.core$juxt$fn__5910@2aa4a4c8\"]",
   :out "",
   :exit 0},
  :gen-0030 {:value "(-10 -8 2)", :out "", :exit 0},
@@ -2405,7 +2439,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x56d8e1e7 \"sci.impl.fns$fun$arity_1__1522@56d8e1e7\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x341cea2d \"sci.impl.fns$fun$arity_1__1522@341cea2d\"]",
   :out "",
   :exit 0},
  :mined-c61f4456
@@ -2460,7 +2494,7 @@
  :mined-ccfe8b1b {:value "true", :out "", :exit 0},
  :mined-cd00f4ce
  {:value
-  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x7282dfc7 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@7282dfc7\"]",
+  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x20145e1a \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@20145e1a\"]",
   :out "",
   :exit 0},
  :mined-cd5b7f74 {:value "{:a 1}", :out "", :exit 0},
@@ -2628,8 +2662,7 @@
  :mined-ed39690f
  {:value "{:expired 200, :self-signed 200, :untrusted-root 200}",
   :out "",
-  :exit 0,
-  :skip :nondeterministic},
+  :exit 0},
  :mined-ed4d21fa {:value "2", :out "", :exit 0},
  :mined-ed773866 {:value ":changed", :out "", :exit 0},
  :mined-ed7f0fc3 {:value "\"forty-two\"", :out "", :exit 0},

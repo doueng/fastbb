@@ -5,9 +5,13 @@
 (ns fastbb.time
   (:require [fastbb.host :refer [defhost defenum new*]]))
 
+;; The interfaces of the date-times, for instance?.
+(def TemporalAccessor (fastbb.host/interface* "java.time.temporal.TemporalAccessor"))
+(def Temporal (fastbb.host/interface* "java.time.temporal.Temporal"))
+
 (declare Instant Duration LocalDate LocalTime LocalDateTime ZonedDateTime ZoneId ZoneOffset
          DayOfWeek Month ChronoUnit instant* duration* duration-of-nanos local-date* local-time* ldt* zdt* zone-offset*
-         zdt-of-instant zdt-of-local call-op)
+         zdt-of-instant zdt-of-local call-op odt*)
 
 (defn- fld [x i] (fastbb.impl/field* x i))
 
@@ -140,7 +144,7 @@
   (hashCode [_] (hash id)))
 
 (defhost ZoneOffset "java.time.ZoneOffset" [secs]
-  {:super ZoneId :ifaces [Comparable]}
+  {:super ZoneId :ifaces [Comparable TemporalAccessor]}
   (getTotalSeconds [_] secs)
   (getId [_] (offset-str secs))
   (toString [_] (offset-str secs))
@@ -316,7 +320,7 @@
     (- n (Math/floorMod (long n) (long u)))))
 
 (defhost Instant "java.time.Instant" [sec nano]
-  {:ifaces [Comparable]}
+  {:ifaces [Comparable Temporal TemporalAccessor]}
   (getEpochSecond [_] sec)
   (getNano [_] nano)
   (toEpochMilli [_] (+ (* sec 1000) (quot nano 1000000)))
@@ -468,7 +472,7 @@
 (defn- temporal-query [t q] (if (fn? q) (q t) (.queryFrom q t)))
 
 (defhost LocalDate "java.time.LocalDate" [y m d]
-  {:ifaces [Comparable]}
+  {:ifaces [Comparable Temporal TemporalAccessor]}
   (toLocalDate [this] this)
   (get [this f] (field-get :date this f))
   (getLong [this f] (long (field-get :date this f)))
@@ -537,7 +541,7 @@
 (defn- time-plus-nanos [t n] (time-of-nano-of-day (+ (nano-of-day t) n)))
 
 (defhost LocalTime "java.time.LocalTime" [h mi s n]
-  {:ifaces [Comparable]}
+  {:ifaces [Comparable Temporal TemporalAccessor]}
   (toLocalTime [this] this)
   (get [this f] (field-get :time this f))
   (getLong [this f] (long (field-get :time this f)))
@@ -603,7 +607,7 @@
       (date-until (fld a 0) end-date unit))))
 
 (defhost LocalDateTime "java.time.LocalDateTime" [date time]
-  {:ifaces [Comparable]}
+  {:ifaces [Comparable Temporal TemporalAccessor]}
   (get [this f] (field-get :date-time this f))
   (getLong [this f] (long (field-get :date-time this f)))
   (isSupported [_ f] (if (instance? ChronoField f) (field-supported? :date-time f) (not= "Forever" (str f))))
@@ -650,7 +654,7 @@
   (with [_ adj] (if (instance? LocalTime adj) (ldt* date adj) (ldt* (adjust adj date) time)))
   (truncatedTo [_ unit] (ldt* date (.truncatedTo time unit)))
   (atZone [this zone] (zdt-of-local this zone))
-  (atOffset [this zone] (zdt-of-local this zone))
+  (atOffset [this zone] (odt* (zdt-of-local this zone)))
   (toEpochSecond [this off] (- (Math/floorDiv (long (ldt-epoch-nanos this)) 1000000000) (.getTotalSeconds off)))
   (toInstant [this off] (instant* (- (Math/floorDiv (long (ldt-epoch-nanos this)) 1000000000) (.getTotalSeconds off)) (.getNano time)))
   (isBefore [this o] (neg? (.compareTo this o)))
@@ -697,7 +701,7 @@
 (defn- with-local [z f] (zdt-of-local (f (fld z 0)) (fld z 2)))
 
 (defhost ZonedDateTime "java.time.ZonedDateTime" [ldt off zone]
-  {:ifaces [Comparable]}
+  {:ifaces [Comparable Temporal TemporalAccessor]}
   (get [this f] (field-get :zoned this f))
   (getLong [this f] (long (field-get :zoned this f)))
   (isSupported [_ f] true)
@@ -707,7 +711,7 @@
   (toLocalTime [_] (.toLocalTime ldt))
   (toInstant [this] (instant* (zdt-instant-sec this) (.getNano ldt)))
   (toEpochSecond [this] (zdt-instant-sec this))
-  (toOffsetDateTime [this] this)
+  (toOffsetDateTime [this] (odt* this))
   (getZone [_] zone)
   (getOffset [_] (zone-offset* off))
   (getYear [_] (.getYear ldt))
@@ -766,11 +770,22 @@
   (hashCode [_] (hash [ldt off (str zone)]))
   (toString [_] (str ldt (offset-str off) (when-not (instance? ZoneOffset zone) (str "[" zone "]")))))
 
+;; ---------------------------------------------------------------- OffsetDateTime
+
+;; A ZonedDateTime whose zone is its offset, under its own class: reads go
+;; to it, and what returns a date-time returns an OffsetDateTime again.
+(declare OffsetDateTime)
+
+(defn- odt* [z] (new* OffsetDateTime (if (instance? ZoneOffset (fld z 2)) z (zdt* (fld z 0) (fld z 1) (zone-offset* (fld z 1))))))
+
+(defn- odt-wrap [x] (if (instance? ZonedDateTime x) (odt* x) x))
+
 (defn- epoch-nanos
   "Nanoseconds since the epoch of an instant-like temporal."
   [t]
   (cond (instance? Instant t) (+ (* (fld t 0) 1000000000) (fld t 1))
         (instance? ZonedDateTime t) (zdt-epoch-nanos t)
+        (instance? OffsetDateTime t) (zdt-epoch-nanos (fld t 0))
         (instance? LocalDateTime t) (ldt-epoch-nanos t)
         (instance? LocalTime t) (nano-of-day t)
         :else (dt-ex (str "Unable to obtain Instant from TemporalAccessor: " t))))
@@ -1159,3 +1174,45 @@
   "ofLocal" (fn [ldt z _pref] (zdt-of-local ldt z))
   "parse" (fn ([s] (parse-zdt (str s))) ([s f] (parse-by (str s) f :zdt)))
   "from" (fn [t] t)})
+
+;; ---------------------------------------------------------------- OffsetDateTime, after the statics it parses with
+
+(defmacro ^:private odt-methods
+  "Methods that hand the call to the ZonedDateTime, wrapping what it returns."
+  [& specs]
+  `(fastbb.impl/host-methods!* OffsetDateTime
+                               ~(into {} (for [[m & arities] specs]
+                                           [(keyword (name m))
+                                            `(fn ~@(for [n arities]
+                                                     (let [as (repeatedly n gensym)]
+                                                       `([this# ~@as] (odt-wrap (. (fastbb.impl/field* this# 0) ~m ~@as))))))]))))
+
+(defhost OffsetDateTime "java.time.OffsetDateTime" [z]
+  {:ifaces [Comparable Temporal TemporalAccessor]
+   :statics {"parse" (fn
+                       ([s] (if-let [i (clojure.string/index-of (str s) "[")]
+                              (throw (java.time.format.DateTimeParseException. (str "Text '" s "' could not be parsed, unparsed text found at index " i)))
+                              (odt* (ZonedDateTime/parse s))))
+                       ([s fmt] (odt* (ZonedDateTime/parse s fmt))))
+             "now" (fn ([] (odt* (ZonedDateTime/now))) ([zone] (odt* (ZonedDateTime/now zone))))
+             "of" (fn ([ldt off] (odt* (zdt-of-local ldt off)))
+                    ([d t off] (odt* (zdt-of-local (LocalDateTime/of d t) off)))
+                    ([y mo d h mi s n off] (odt* (zdt-of-local (LocalDateTime/of y mo d h mi s n) off))))
+             "ofInstant" (fn [inst zone] (odt* (zdt-of-instant inst zone)))}}
+  (toZonedDateTime [_] z)
+  (atZoneSameInstant [_ zone] (.withZoneSameInstant z zone))
+  (atZoneSimilarLocal [_ zone] (.withZoneSameLocal z zone))
+  (withOffsetSameInstant [_ off] (odt* (.withZoneSameInstant z off)))
+  (withOffsetSameLocal [_ off] (odt* (.withZoneSameLocal z off)))
+  (compareTo [_ o] (.compareTo z (fld o 0)))
+  (equals [_ o] (and (instance? OffsetDateTime o) (.equals z (fld o 0))))
+  (hashCode [_] (.hashCode z))
+  (toString [_] (str z)))
+
+(odt-methods (get 1) (getLong 1) (isSupported 1) (query 1) (toLocalDateTime 0) (toLocalDate 0) (toLocalTime 0)
+             (toInstant 0) (toEpochSecond 0) (getOffset 0) (getYear 0) (getMonthValue 0) (getMonth 0)
+             (getDayOfMonth 0) (getDayOfYear 0) (getDayOfWeek 0) (getHour 0) (getMinute 0) (getSecond 0) (getNano 0)
+             (plusDays 1) (plusWeeks 1) (plusMonths 1) (plusYears 1) (plusHours 1) (plusMinutes 1) (plusSeconds 1) (plusNanos 1)
+             (minusDays 1) (minusWeeks 1) (minusMonths 1) (minusYears 1) (minusHours 1) (minusMinutes 1) (minusSeconds 1) (minusNanos 1)
+             (plus 1 2) (minus 1 2) (withYear 1) (withMonth 1) (withDayOfMonth 1) (withHour 1) (withMinute 1) (withSecond 1) (withNano 1)
+             (with 1) (truncatedTo 1) (isBefore 1) (isAfter 1) (isEqual 1) (until 2) (format 1))

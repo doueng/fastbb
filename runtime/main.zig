@@ -245,8 +245,7 @@ var file_buf: [std.fs.max_path_bytes]u8 = undefined;
 /// when it does not fit.
 fn absolute(buf: []u8, path: []const u8) []const u8 {
     if (path.len > 0 and path[0] == '/') return path;
-    var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const cwd = std.posix.getcwd(&cwd_buf) catch return path;
+    const cwd = @import("lib_fs.zig").userDir() orelse return path;
     return std.fmt.bufPrint(buf, "{s}/{s}", .{ cwd, path }) catch path;
 }
 
@@ -258,6 +257,7 @@ fn cli(name: []const u8, args: []const Value) !Value {
 }
 
 fn runChecked() !void {
+    _ = @import("lib_fs.zig").userDir();
     dumping = argv.len > 1 and std.mem.eql(u8, argv[1], "--dump-image");
     try boot();
     if (!dumping) {

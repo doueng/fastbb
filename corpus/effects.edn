@@ -840,4 +840,49 @@
   :layer :effects,
   :tags #{:fs},
   :program
-  "(require '[babashka.fs :as fs]) (fs/create-dirs \"g/a/b/.h\") (fs/create-dirs \"g/.hd/x\") (fs/create-dirs \"g/c\") (doseq [f [\"g/a/x.clj\" \"g/a/b/y.clj\" \"g/a/b/.h/z.clj\" \"g/.hd/x/w.clj\" \"g/.top.clj\" \"g/c/é.clj\" \"g/q.txt\"]] (spit f \"x\")) (fs/create-sym-link \"g/link\" (fs/absolutize \"g/a\")) (fs/create-sym-link \"g/broken.clj\" \"/nonexistent-t249\") (mapv #(sort (mapv str %)) [(fs/glob \"g\" \"**.clj\") (fs/glob \"g\" \"**.clj\" {:hidden true}) (fs/glob \"g\" \"*\") (fs/glob \"g\" \"**\") (fs/glob \"g\" \"**\" {:max-depth 2}) (fs/glob \"g\" \"*.clj\" {:recursive true}) (fs/glob \"g\" \".*\") (fs/match \"g\" \"regex:.*/[a-z]\\\\.clj\" {:recursive true}) (fs/glob \"g\" \"**.clj\" {:follow-links true}) (fs/glob \"g\" \"*\" {:follow-links true}) (fs/glob \"g/q.txt\" \"*\") (fs/glob \"g/a\" \"{x,b}*\") (fs/glob \"g\" \"**/b\") (fs/match \"g\" \"glob:**:x\")])"}]
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"g/a/b/.h\") (fs/create-dirs \"g/.hd/x\") (fs/create-dirs \"g/c\") (doseq [f [\"g/a/x.clj\" \"g/a/b/y.clj\" \"g/a/b/.h/z.clj\" \"g/.hd/x/w.clj\" \"g/.top.clj\" \"g/c/é.clj\" \"g/q.txt\"]] (spit f \"x\")) (fs/create-sym-link \"g/link\" (fs/absolutize \"g/a\")) (fs/create-sym-link \"g/broken.clj\" \"/nonexistent-t249\") (mapv #(sort (mapv str %)) [(fs/glob \"g\" \"**.clj\") (fs/glob \"g\" \"**.clj\" {:hidden true}) (fs/glob \"g\" \"*\") (fs/glob \"g\" \"**\") (fs/glob \"g\" \"**\" {:max-depth 2}) (fs/glob \"g\" \"*.clj\" {:recursive true}) (fs/glob \"g\" \".*\") (fs/match \"g\" \"regex:.*/[a-z]\\\\.clj\" {:recursive true}) (fs/glob \"g\" \"**.clj\" {:follow-links true}) (fs/glob \"g\" \"*\" {:follow-links true}) (fs/glob \"g/q.txt\" \"*\") (fs/glob \"g/a\" \"{x,b}*\") (fs/glob \"g\" \"**/b\") (fs/match \"g\" \"glob:**:x\")])"}
+ {:id :effects-last-index-of-from,
+  :layer :effects,
+  :tags #{:string},
+  :program
+  "[(.lastIndexOf \"\\n\\n\" \"\\n\" (int -1)) (.lastIndexOf \"a\\na\" \"\\n\" 0) (.lastIndexOf \"a\\na\" \"\\n\" 1) (.lastIndexOf \"abc\" \"\" -3) (.lastIndexOf \"abc\" \"\" 10) (.lastIndexOf \"abc\" (int \\a) -1) (.lastIndexOf \"\\n\\n\" \"\\n\" 0) (.lastIndexOf \"x\\n\" \"\\n\" 5) (clojure.string/last-index-of \"abcabc\" \"b\" 3) (clojure.string/last-index-of \"abcabc\" \"b\" 4) (clojure.string/last-index-of \"héllo\" \"l\" 3) (.lastIndexOf \"héllo\" (int \\l) 2) (clojure.string/last-index-of \"abc\" \"a\" -1)]"}
+ {:id :effects-endless-range-is-iterate,
+  :layer :effects,
+  :tags #{:interop},
+  :program
+  "[(type (range)) (type (rest (range))) (type (range 3)) (instance? clojure.lang.IPending (range)) (realized? (range)) (counted? (range)) (instance? clojure.lang.IPending (range 3)) (take 3 (range)) (reduce + (take 5 (range)))]"}
+ {:id :effects-file-space,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(let [f (java.io.File. \"/\") t (.getTotalSpace f) fr (.getFreeSpace f) u (.getUsableSpace f)] [(pos? t) (<= u fr t) (.getTotalSpace (java.io.File. \"/nonexistent-t249\")) (.getUsableSpace (java.io.File. \"/nonexistent-t249\")) (= t (.getTotalSpace (java.io.File. \".\")))])"}
+ {:id :effects-file-streams-on-devices,
+  :layer :effects,
+  :tags #{:io},
+  :program
+  "(require '[clojure.java.io :as io]) [(with-open [i (java.io.FileInputStream. \"/dev/zero\")] [(vec (.readNBytes i 5)) (.read i) (let [a (byte-array 4)] [(.read i a) (vec a)]) (.skip i 3)]) (with-open [o (java.io.FileOutputStream. \"/dev/null\")] (.write o (.getBytes \"x\")) (.write o 65) :wrote) (with-open [r (io/reader (java.io.FileInputStream. \"/dev/zero\"))] (let [a (char-array 10)] [(.read r a) (int (aget a 0))])) (let [i (java.io.FileInputStream. \"/dev/zero\")] (.close i) (try (.read i) (catch java.io.IOException e (ex-message e)))) (with-open [i (java.io.FileInputStream. \"/dev/null\")] [(.read i) (vec (.readAllBytes i))])]"}
+ {:id :effects-future-cancel-interrupts,
+  :layer :effects,
+  :tags #{:concurrency},
+  :program
+  "(let [q (java.util.concurrent.LinkedBlockingQueue. 3) f (future (try (doseq [x (range)] (.put q x)) :done (catch InterruptedException _ :interrupted)))] (Thread/sleep 100) [(.size q) (.remainingCapacity q) (.offer q 99) (future-cancel f) (future-cancelled? f) (realized? f) (future-done? f) (do (Thread/sleep 50) (.size q)) (try @f (catch java.util.concurrent.CancellationException e [:cancelled (ex-message e)])) (future-cancel f) (let [g (future 42)] @g [(future-cancel g) (future-cancelled? g) @g])])"}
+ {:id :effects-thread-interrupt-ends-waits,
+  :layer :effects,
+  :tags #{:concurrency},
+  :program
+  "(let [res (fn [f] (let [p (promise) t (Thread. (fn [] (deliver p (try (f) (catch InterruptedException e [:interrupted (ex-message e) (.isInterrupted (Thread/currentThread))])))))] (.start t) (Thread/sleep 20) (.interrupt t) (deref p 2000 :timeout)))] [(res #(Thread/sleep 5000)) (res #(.take (java.util.concurrent.LinkedBlockingQueue.))) (res #(.await (java.util.concurrent.CountDownLatch. 1))) (res #(.put (doto (java.util.concurrent.ArrayBlockingQueue. 1) (.put 1)) 2)) (let [q (java.util.concurrent.ArrayBlockingQueue. 2)] [(.offer q 1) (.offer q 2) (.offer q 3) (.offer q 4 10 java.util.concurrent.TimeUnit/MILLISECONDS) (.poll q) (.offer q 5) (vec q) (.remainingCapacity q)]) (let [t (Thread/currentThread)] (.interrupt t) [(.isInterrupted t) (Thread/interrupted) (Thread/interrupted) (do (.interrupt t) (try (Thread/sleep 10) :slept (catch InterruptedException _ :interrupted))) (.isInterrupted t)])])"}
+ {:id :effects-ffi-libc-symbols,
+  :layer :effects,
+  :tags #{:ffi},
+  :program
+  "(require '[babashka.ffi :as ffi]) [((ffi/cfn \"strerror\" [:int] :string) 2) (= (str ((ffi/cfn \"getpid\" [] :int))) (str (.getFileName (.toRealPath (.toPath (java.io.File. \"/proc/self\")) (make-array java.nio.file.LinkOption 0))))) ((ffi/cfn \"close\" [:int] :int) 999) ((ffi/cfn \"isatty\" [:int] :int) 999) (let [a (ffi/confined-arena) m (ffi/alloc a 128)] [((ffi/cfn \"sigemptyset\" [:pointer] :int) m) ((ffi/cfn \"sigaddset\" [:pointer :int] :int) m 2) (ffi/read m :long)])]"}
+ {:id :effects-user-dir-fixed,
+  :layer :effects,
+  :tags #{:ffi :fs},
+  :program
+  "(require '[babashka.ffi :as ffi] '[babashka.fs :as fs] '[babashka.classpath :as cp]) (fs/create-dirs \"cpx/zz\") (spit \"cpx/zz/ud.clj\" \"(ns zz.ud) (def f *file*)\") (let [before (System/getProperty \"user.dir\")] ((ffi/cfn \"chdir\" [:string] :int) \"/\") (cp/add-classpath (str before \"/./cpx/../cpx\")) (require 'zz.ud) [(= before (System/getProperty \"user.dir\")) (= (str before \"/x\") (str (fs/absolutize \"x\"))) (= (str before \"/cpx/zz/ud.clj\") @(resolve 'zz.ud/f)) (= (str \"file:\" before \"/cpx/zz/ud.clj\") (str (clojure.java.io/resource \"zz/ud.clj\")))])"}
+ {:id :effects-offset-date-time,
+  :layer :effects,
+  :tags #{:time},
+  :program
+  "[(class (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30+02:00\")) (str (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30+02:00\")) (.toEpochSecond (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30+02:00\")) (str (.getOffset (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30-05:30\"))) (str (.toInstant (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30Z\"))) (class (.toOffsetDateTime (java.time.ZonedDateTime/parse \"2024-03-01T10:15:30+01:00[Europe/Paris]\"))) (str (.atOffset (java.time.LocalDateTime/of 2024 3 1 10 15) java.time.ZoneOffset/UTC)) (instance? java.time.temporal.TemporalAccessor (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30Z\")) (instance? java.time.temporal.TemporalAccessor java.time.ZoneOffset/UTC) (instance? java.time.temporal.Temporal (java.time.LocalDate/of 2020 1 1)) (try (java.time.OffsetDateTime/parse \"nope\") (catch Exception e (class e)))]"}]

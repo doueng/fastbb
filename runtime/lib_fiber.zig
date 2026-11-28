@@ -26,7 +26,7 @@ const E = err.Error;
 
 const Status = enum { free, ready, running, parked, done };
 const Kind = enum { thunk, delay, hook };
-pub const Wake = enum { none, unparked, timeout, fd, deadlock };
+pub const Wake = enum { none, unparked, timeout, fd, deadlock, interrupted };
 
 const Fiber = struct {
     status: Status = .free,
@@ -54,6 +54,10 @@ const Fiber = struct {
     events: i16 = 0,
     revents: i16 = 0,
     woke: Wake = .none,
+    /// Thread.interrupt's flag, and whether the wait it is in is one an
+    /// interrupt ends (parkInterruptibly).
+    interrupted: bool = false,
+    interruptible: bool = false,
 };
 
 /// The table lives in zeroed .bss, not .data: Fiber's defaults are not all
@@ -405,6 +409,48 @@ pub fn park(obj: usize, fd: posix.fd_t, events: i16, ms: i64) E!Wake {
     return f.woke;
 }
 
+/// A wait Thread.interrupt ends, as Java's sleep, Object.wait and the
+/// blocking queues' are: InterruptedException (message msg, or none when
+/// empty), the flag cleared, when this fiber was interrupted before or
+/// while it waits.
+pub fn parkInterruptibly(obj: usize, ms: i64, comptime msg: []const u8) E!Wake {
+    const f = &fibers[cur];
+    if (f.interrupted) return interruptedError(f, msg);
+    f.interruptible = true;
+    const w = park(obj, -1, 0, ms) catch |e| {
+        f.interruptible = false;
+        return e;
+    };
+    f.interruptible = false;
+    if (w == .interrupted or f.interrupted) return interruptedError(f, msg);
+    return w;
+}
+
+fn interruptedError(f: *Fiber, comptime msg: []const u8) E {
+    f.interrupted = false;
+    return err.throwf(.InterruptedException, msg, .{});
+}
+
+/// Sets fiber i's interrupt flag, ending the interruptible wait it is in.
+pub fn interrupt(i: usize) void {
+    const f = &fibers[i];
+    if (f.status == .free or f.status == .done) return;
+    f.interrupted = true;
+    if (f.status == .parked and f.interruptible) {
+        f.status = .ready;
+        f.woke = .interrupted;
+    }
+}
+
+/// The fiber running future d, if one does.
+pub fn fiberOfDelay(d: *value.Delay) ?usize {
+    for (fibers[0..high], 0..) |*f, i| {
+        if (f.kind != .delay or !(f.status == .ready or f.status == .running or f.status == .parked)) continue;
+        if (f.arg.isObj() and f.arg.obj() == @as(*value.Obj, @ptrCast(d))) return i;
+    }
+    return null;
+}
+
 fn pollOwn(f: *Fiber) E!void {
     var fds = [1]posix.pollfd{.{ .fd = f.fd, .events = f.events, .revents = 0 }};
     const now = std.time.milliTimestamp();
@@ -470,10 +516,13 @@ fn spawnF(args: []Value) E!Value {
     return num.makeLong(try spawn(.thunk, args[0], args[1].truthy(), args[2].truthy()));
 }
 
-/// (fiber-park* obj ms) -> :unparked or :timeout; ms -1 waits for ever.
+/// (fiber-park* obj ms interruptible?) -> :unparked or :timeout; ms -1
+/// waits for ever. An interruptible wait throws InterruptedException at
+/// Thread.interrupt.
 fn parkF(args: []Value) E!Value {
-    try arity(args, 2, "fiber-park*");
-    const w = try park(objKey(args[0]), -1, 0, try num.toLong(args[1]));
+    if (args.len != 2 and args.len != 3) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fiber-park*", .{args.len});
+    const ms = try num.toLong(args[1]);
+    const w = if (args.len == 3 and args[2].truthy()) try parkInterruptibly(objKey(args[0]), ms, "") else try park(objKey(args[0]), -1, 0, ms);
     return @import("ns.zig").kw(if (w == .timeout) "timeout" else "unparked");
 }
 
@@ -558,6 +607,23 @@ fn monitorExit(args: []Value) E!Value {
     return .nil;
 }
 
+/// (fiber-interrupt* id): Thread.interrupt on fiber id.
+fn interruptF(args: []Value) E!Value {
+    try arity(args, 1, "fiber-interrupt*");
+    if (slotOf(try num.toLong(args[0]))) |i| interrupt(i);
+    return .nil;
+}
+
+/// (fiber-interrupted?* id clear?) -> fiber id's interrupt flag, cleared
+/// when clear? (Thread/interrupted).
+fn interruptedF(args: []Value) E!Value {
+    try arity(args, 2, "fiber-interrupted?*");
+    const i = slotOf(try num.toLong(args[0])) orelse return Value.bool_(false);
+    const was = fibers[i].interrupted;
+    if (args[1].truthy()) fibers[i].interrupted = false;
+    return Value.bool_(was);
+}
+
 fn yieldF(args: []Value) E!Value {
     try arity(args, 0, "fiber-yield*");
     try yield();
@@ -572,6 +638,8 @@ pub const entries = [_]Entry{
     .{ .name = "fiber-alive?*", .f = aliveF, .internal = true },
     .{ .name = "fiber-join*", .f = joinF, .internal = true },
     .{ .name = "fiber-yield*", .f = yieldF, .internal = true },
+    .{ .name = "fiber-interrupt*", .f = interruptF, .internal = true },
+    .{ .name = "fiber-interrupted?*", .f = interruptedF, .internal = true },
     .{ .name = "monitor-enter*", .f = monitorEnter, .internal = true },
     .{ .name = "monitor-exit*", .f = monitorExit, .internal = true },
 };

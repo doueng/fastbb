@@ -18,6 +18,7 @@ const eval = @import("eval.zig");
 const lib_str = @import("lib_str.zig");
 const limits = @import("limits.zig");
 const fiber = @import("lib_fiber.zig");
+const spawn = @import("ffi_spawn.zig");
 const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
@@ -312,7 +313,7 @@ const libc_names = [_][]const u8{
     "tcgetattr", "tcsetattr", "ioctl", "kill", "signal", "sigemptyset", "sigaddset", "sigprocmask",
     "waitpid", "pipe", "pipe2", "close", "dup", "dup2", "read", "write", "open", "chdir", "getcwd",
     "strerror", "strlen", "getenv", "setenv", "unsetenv", "malloc", "calloc", "free", "memcpy", "memmove", "memset",
-    "posix_spawnp", "posix_spawn", "posix_spawnattr_init", "posix_spawnattr_destroy", "posix_spawnattr_setflags",
+    "posix_spawnattr_init", "posix_spawnattr_destroy", "posix_spawnattr_setflags",
     "posix_spawnattr_setpgroup", "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask",
     "posix_spawn_file_actions_init", "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_adddup2",
     "posix_spawn_file_actions_addclose", "posix_spawn_file_actions_addopen", "posix_spawn_file_actions_addchdir_np",
@@ -321,10 +322,21 @@ const libc_names = [_][]const u8{
 
 const Sym = struct { name: []const u8, addr: *const anyopaque };
 
+/// fbb's own: posix_spawn with glibc's closefrom and tcsetpgrp actions.
+const own_syms = [_]Sym{
+    .{ .name = "posix_spawn", .addr = @ptrCast(&spawn.spawn) },
+    .{ .name = "posix_spawnp", .addr = @ptrCast(&spawn.spawnp) },
+    .{ .name = "posix_spawn_file_actions_addclosefrom_np", .addr = @ptrCast(&spawn.addclosefrom) },
+    .{ .name = "posix_spawn_file_actions_addtcsetpgrp_np", .addr = @ptrCast(&spawn.addtcsetpgrp) },
+};
+
 const symbols = blk: {
     @setEvalBranchQuota(100_000);
-    var t: [sqlite_names.len + libc_names.len]Sym = undefined;
-    for (sqlite_names ++ libc_names, 0..) |n, i| t[i] = .{ .name = n, .addr = @extern(*const anyopaque, .{ .name = n }) };
+    var t: [own_syms.len + sqlite_names.len + libc_names.len]Sym = undefined;
+    for (own_syms, 0..) |s, i| t[i] = s;
+    // Typed as a function: as *const anyopaque, a name std.c also declares
+    // (close, pipe2, strerror...) bound to an unrelated rodata constant.
+    for (sqlite_names ++ libc_names, own_syms.len..) |n, i| t[i] = .{ .name = n, .addr = @ptrCast(@extern(*const fn () callconv(.c) void, .{ .name = n })) };
     break :blk t;
 };
 

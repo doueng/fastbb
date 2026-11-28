@@ -340,7 +340,8 @@ pub fn classOf(v: Value) E!Value {
         .arr_seq => .ArraySeq,
         .vec_seq => .VectorSeq,
         .str_seq => .StringSeq,
-        .range => .LongRange,
+        // An endless (range) is Clojure's (iterate inc' 0).
+        .range => if (v.as(value.Range).count < 0) .Iterate else .LongRange,
         .fn_, .native => if (try isMultiFn(v)) .MultiFn else .Fn,
         .var_ => .SciVar,
         .namespace => .Namespace,
@@ -797,7 +798,13 @@ pub fn requireNs(s: *value.Symbol, reload: bool) E!void {
     while (i < classpath_len) : (i += 1) {
         for (exts) |ext| {
             var path: [1024]u8 = undefined;
-            const p = std.fmt.bufPrint(&path, "{s}/{s}{s}", .{ classpath[i], rel[0..name.len], ext }) catch continue;
+            // A relative entry is under user.dir, and the entry normal, as
+            // bb's classpath is.
+            var fba_buf: [2048]u8 = undefined;
+            var fba = std.heap.FixedBufferAllocator.init(&fba_buf);
+            const dir = @import("lib_fs.zig").userDir() orelse "/";
+            const cp = std.fs.path.resolvePosix(fba.allocator(), &.{ dir, classpath[i] }) catch classpath[i];
+            const p = std.fmt.bufPrint(&path, "{s}/{s}{s}", .{ cp, rel[0..name.len], ext }) catch continue;
             if (readFile(p)) |src| {
                 try loaded.put(s, .true);
                 const saved_ns = currentNs();

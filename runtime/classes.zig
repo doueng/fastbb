@@ -376,7 +376,7 @@ const defs = [_]Def{
     .{ .id = .UUID, .name = "java.util.UUID", .super = .Object },
     .{ .id = .Date, .name = "java.util.Date", .super = .Object },
     .{ .id = .NegativeArraySizeException, .name = "java.lang.NegativeArraySizeException", .super = .RuntimeException },
-    .{ .id = .Iterate, .name = "clojure.lang.Iterate", .super = .Object, .ifaces = &seq_ifaces },
+    .{ .id = .Iterate, .name = "clojure.lang.Iterate", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{ .IPending, .IReduceInit }) },
     .{ .id = .Reader, .name = "java.io.Reader", .super = .Object },
     .{ .id = .StringReader, .name = "java.io.StringReader", .super = .Reader },
     .{ .id = .BufferedReader, .name = "java.io.BufferedReader", .super = .Reader },

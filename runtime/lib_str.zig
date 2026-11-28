@@ -613,7 +613,15 @@ fn lastIndexOf(args: []Value) E!Value {
         const n = str.encodeChar(args[1].char(), &cb);
         break :blk str.bytesOf(try str.fromBytes(cb[0..n]));
     } else try strArg(args[1], "");
-    const i = std.mem.lastIndexOf(u8, s, needle) orelse return .nil;
+    // A match starts at or before from, as Java's lastIndexOf(s, from).
+    var end = s.len;
+    if (args.len == 3) {
+        const f = try num.toLong(args[2]);
+        if (f < 0) return .nil;
+        const b = str.byteOffset(args[0].as(value.Str), @intCast(@min(f, args[0].as(value.Str).units)));
+        end = @min(s.len, b + needle.len);
+    }
+    const i = std.mem.lastIndexOf(u8, s[0..end], needle) orelse return .nil;
     return num.makeLong(unitIndex(s, i));
 }
 fn reverseStr(args: []Value) E!Value {
@@ -1020,7 +1028,7 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
     }
     if (is(method, "lastIndexOf")) {
         const needle = if (num.isLong(args[0])) Value.makeChar(@intCast(num.longOf(args[0]))) else args[0];
-        var a = [_]Value{ target, needle };
+        var a = [_]Value{ target, needle, if (args.len > 1) args[1] else Value.makeFix(std.math.maxInt(i32)) };
         const r = try lastIndexOf(a[0..]);
         return if (r == .nil) Value.makeFix(-1) else r;
     }

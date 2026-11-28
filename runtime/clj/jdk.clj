@@ -53,12 +53,14 @@
 
 (defmacro ^:private deflist
   "A list class over a volatile vector. as is how it prints: :vector,
-  :list, or nil for #object."
+  :list, or nil for #object. vname's metadata may name :fields after the
+  vector and the :new that fills them."
   [vname cname ifaces as & extra]
-  `(defhost ~vname ~cname [~'a]
+  `(defhost ~(with-meta vname nil) ~cname [~'a ~@(:fields (meta vname))]
      ~(merge {:ifaces `[~@ifaces java.util.Collection java.lang.Iterable]
-              :new `(fn ([] (new* ~vname (volatile! [])))
-                      ([x#] (new* ~vname (volatile! (if (number? x#) [] (vec x#))))))}
+              :new (or (:new (meta vname))
+                       `(fn ([] (new* ~vname (volatile! [])))
+                          ([x#] (new* ~vname (volatile! (if (number? x#) [] (vec x#)))))))}
              (case as
                :vector {:as `(fn [this#] (deref (state this#)))}
                :list {:as `(fn [this#] (apply list (deref (state this#))))}
@@ -316,37 +318,116 @@
   (if-let [b @src] @b [])
   (connect [_ out] (vreset! src (fastbb.impl/field* out 0)) nil))
 
-;; Files: an input stream holds the file's bytes from when it opened; an
-;; output stream writes through, as Java's unbuffered one does.
+;; Files: a regular file's input stream holds its bytes from when it
+;; opened, and its output stream writes through, as Java's unbuffered one
+;; does. Anything else, a pipe, a FIFO, a device or /proc/self/fd/N, is
+;; opened once and read or written through that descriptor, as Java does
+;; every file: a stream that never ends reads in part, and the stream
+;; outlives the name it was opened by.
 (defn- path-of-file [f] (if (string? f) f (.getPath f)))
 
-(definput FileInputStream "java.io.FileInputStream" [bs pos path]
-  {:super InputStream
-   :ifaces [java.io.Closeable]
-   :new (fn [f]
-          (let [p (path-of-file f)
-                b (when-not (.isDirectory (java.io.File. p)) (fastbb.impl/file-read-bytes* (fastbb.host/absolute* p)))]
-            (when-not b
-              (throw (java.io.FileNotFoundException. (str p (if (.isDirectory (java.io.File. p)) " (Is a directory)" " (No such file or directory)")))))
-            (new* FileInputStream (vec b) (volatile! 0) p)))}
-  bs)
+(defn- special-file? [abs] (= :other (first (fastbb.impl/file-stat* abs true))))
+
+;; An fd field: the descriptor, -2 once readAllBytes has read it to its end
+;; (and the pump closed it), -1 once closed.
+(defn- fd-read-into [fd arr off len]
+  (cond (zero? len) 0
+        (= -2 @fd) -1
+        (neg? @fd) (throw (java.io.IOException. "Stream Closed"))
+        :else (loop []
+                (let [c (fastbb.impl/fd-read* @fd len)]
+                  (cond (nil? c) -1
+                        (zero? (alength c)) (recur)
+                        :else (do (System/arraycopy c 0 arr off (alength c)) (alength c)))))))
+
+(defn- byte-range [a off len]
+  (let [r (byte-array len)] (System/arraycopy a off r 0 len) r))
+
+(defn- concat-bytes [chunks total]
+  (let [r (byte-array total)]
+    (reduce (fn [off c] (System/arraycopy c 0 r off (alength c)) (+ off (alength c))) 0 chunks)
+    r))
+
+(defn- fd-read-n [fd n]
+  (loop [chunks [] got 0]
+    (if (>= got n)
+      (concat-bytes chunks got)
+      (let [a (byte-array (min 65536 (- n got)))
+            k (fd-read-into fd a 0 (alength a))]
+        (if (neg? k)
+          (concat-bytes chunks got)
+          (recur (conj chunks (byte-range a 0 k)) (+ got k)))))))
+
+(defn- fd-read-all [fd]
+  (cond (= -2 @fd) (byte-array 0)
+        (neg? @fd) (throw (java.io.IOException. "Stream Closed"))
+        :else (let [id (fastbb.impl/pump-capture* @fd)]
+                (vreset! fd -2)
+                (fastbb.impl/pump-take* id))))
+
+(defn- fd-close [fd]
+  (when (>= @fd 0) (fastbb.impl/fd-close* @fd))
+  (vreset! fd -1)
+  nil)
+
+(def ^:private fd-input-bodies
+  {['read 1] `(let [a# (byte-array 1) n# (fd-read-into ~'fd a# 0 1)] (if (pos? n#) (bit-and (aget a# 0) 0xff) -1))
+   ['read 2] `(fd-read-into ~'fd ~'arr 0 (alength ~'arr))
+   ['read 4] `(fd-read-into ~'fd ~'arr ~'off ~'len)
+   ['readAllBytes 1] `(fd-read-all ~'fd)
+   ['readNBytes 2] `(fd-read-n ~'fd ~'n)
+   ['available 1] `(if (neg? @~'fd) 0 (fastbb.impl/fd-available* @~'fd))
+   ['skip 2] `(long (alength (fd-read-n ~'fd ~'n)))
+   ['transferTo 2] `(let [b# (fd-read-all ~'fd)] (.write ~'out b#) (long (alength b#)))
+   ['close 1] `(fd-close ~'fd)})
+
+(defmacro ^:private deffile-input []
+  `(defhost ~'FileInputStream "java.io.FileInputStream" [~'bs ~'pos ~'path ~'fd]
+     {:super InputStream
+      :ifaces [java.io.Closeable]
+      :new (fn [f#] (new-file-input f#))}
+     ~@(for [[nm args body] (input-methods 'bs)]
+         `(~nm ~args (if @~'fd ~(fd-input-bodies [nm (count args)]) ~body)))))
+
+(declare new-file-input)
+
+(deffile-input)
+
+(defn- new-file-input [f]
+  (let [p (path-of-file f)
+        abs (fastbb.host/absolute* p)]
+    (if (special-file? abs)
+      (new* FileInputStream [] (volatile! 0) p (volatile! (fastbb.impl/fd-open* abs 0)))
+      (let [b (when-not (.isDirectory (java.io.File. p)) (fastbb.impl/file-read-bytes* abs))]
+        (when-not b
+          (throw (java.io.FileNotFoundException. (str p (if (.isDirectory (java.io.File. p)) " (Is a directory)" " (No such file or directory)")))))
+        (new* FileInputStream (vec b) (volatile! 0) p (volatile! nil))))))
 
 (declare new-file-output)
 
-(defhost FileOutputStream "java.io.FileOutputStream" [path]
+(defhost FileOutputStream "java.io.FileOutputStream" [path fd]
   {:super OutputStream
    :ifaces [java.io.Closeable]
    :new (fn ([f] (new-file-output f false))
           ([f append] (new-file-output f append)))}
   (write [this b] (if (integer? b) (.write this (byte-array [(signed-byte b)]) 0 1) (.write this b 0 (alength b))) nil)
-  (write [_ b off len] (fastbb.impl/file-write-bytes* path (if (and (zero? off) (= len (alength b))) b (byte-array (take len (drop off (seq b))))) true) nil)
+  (write [_ b off len]
+    (let [bs (if (and (zero? off) (= len (alength b))) b (byte-range b off len))]
+      (if-let [d @fd]
+        (if (neg? d)
+          (throw (java.io.IOException. "Stream Closed"))
+          (when (pos? len) (fastbb.impl/fd-write* d bs)))
+        (fastbb.impl/file-write-bytes* path bs true)))
+    nil)
   (flush [_] nil)
-  (close [_] nil))
+  (close [_] (when @fd (fd-close fd)) nil))
 
 (defn- new-file-output [f append]
   (let [p (fastbb.host/absolute* (path-of-file f))]
-    (fastbb.impl/file-write-bytes* p (byte-array 0) (boolean append))
-    (new* FileOutputStream p)))
+    (if (special-file? p)
+      (new* FileOutputStream p (volatile! (fastbb.impl/fd-open* p (if append 2 1))))
+      (do (fastbb.impl/file-write-bytes* p (byte-array 0) (boolean append))
+          (new* FileOutputStream p (volatile! nil))))))
 
 ;; Buffered and filter streams pass through to the stream they wrap.
 (defmacro ^:private defwrap-in [vname cname]
@@ -516,6 +597,9 @@
 ;; Each started Thread by the id of the fiber running it (lib_fiber.zig).
 (def ^:private by-fiber (volatile! {}))
 
+;; The main fiber's id (slot 0, generation 1: lib_fiber.zig's init).
+(def ^:private main-fiber (fastbb.impl/fiber-current*))
+
 (defn- current [] (or (get @by-fiber (fastbb.impl/fiber-current*)) @main-thread))
 
 (def ^:private default-handler (volatile! nil))
@@ -532,7 +616,9 @@
           ([_group f nm] (new-thread f nm))
           ([_group f nm _stack] (new-thread f nm)))
    :statics {"currentThread" current
-             "interrupted" (fn [] (let [t (current) i (:interrupted @(state t))] (vswap! (state t) assoc :interrupted false) i))
+             "interrupted" (fn [] (let [t (current) i (:interrupted @(state t))]
+                                    (vswap! (state t) assoc :interrupted false)
+                                    (boolean (or (fastbb.impl/fiber-interrupted?* (fastbb.impl/fiber-current*) true) i))))
              "onSpinWait" (fn [] (fastbb.impl/fiber-yield*))
              "yield" (fn [] (fastbb.impl/fiber-yield*))
              "activeCount" (fn [] (inc (count @by-fiber)))
@@ -564,8 +650,16 @@
   (setName [_ n] (vswap! st assoc :name n) nil)
   (isDaemon [_] (:daemon @st))
   (setDaemon [_ b] (vswap! st assoc :daemon b) nil)
-  (interrupt [_] (vswap! st assoc :interrupted true) nil)
-  (isInterrupted [_] (:interrupted @st))
+  ;; A started thread's flag is its fiber's, which its waits see.
+  (interrupt [this]
+    (if-let [id (if (identical? this @main-thread) main-fiber (:fiber @st))]
+      (fastbb.impl/fiber-interrupt* id)
+      (vswap! st assoc :interrupted true))
+    nil)
+  (isInterrupted [this]
+    (if-let [id (if (identical? this @main-thread) main-fiber (:fiber @st))]
+      (fastbb.impl/fiber-interrupted?* id false)
+      (boolean (:interrupted @st))))
   (getId [_] (:id @st))
   (threadId [_] (:id @st))
   (getState [_] (str (clojure.string/upper-case (name (:state @st)))))
@@ -584,15 +678,20 @@
 (declare time-unit-ms)
 
 ;; Waits go through await!, which parks this fiber (lib_fiber.zig) until
-;; ready? holds or ms pass; whatever can make it hold calls wake!.
-(defn- await!
-  [obj ready? ms]
+;; ready? holds or ms pass; whatever can make it hold calls wake!. It throws
+;; InterruptedException at Thread.interrupt, as Java's blocking calls do;
+;; await-u! does not, as a lock's lock and CompletableFuture's join.
+(defn- await-wait
+  [obj ready? ms interruptible]
   (let [deadline (when ms (+ (System/currentTimeMillis) (long ms)))]
     (loop []
       (cond (ready?) true
             (and deadline (>= (System/currentTimeMillis) deadline)) false
-            :else (do (fastbb.impl/fiber-park* obj (if deadline (max 0 (- deadline (System/currentTimeMillis))) -1))
+            :else (do (fastbb.impl/fiber-park* obj (if deadline (max 0 (- deadline (System/currentTimeMillis))) -1) interruptible)
                       (recur))))))
+
+(defn- await! [obj ready? ms] (await-wait obj ready? ms true))
+(defn- await-u! [obj ready? ms] (await-wait obj ready? ms false))
 
 (defn- wake! [obj] (fastbb.impl/fiber-unpark* obj) nil)
 
@@ -687,7 +786,7 @@
   (isShutdown [_] (boolean (:shutdown @st)))
   (isTerminated [_] (boolean (and (:shutdown @st) (zero? (:live @st 0)))))
   (awaitTermination [_ timeout unit] (await! st #(and (:shutdown @st) (zero? (:live @st 0))) (time-unit-ms unit timeout)))
-  (close [_] (vswap! st assoc :shutdown true) (await! st #(zero? (:live @st 0)) nil) nil))
+  (close [_] (vswap! st assoc :shutdown true) (await-u! st #(zero? (:live @st 0)) nil) nil))
 
 (defn- executor [& _] (new* ExecutorService (volatile! {:live 0})))
 
@@ -713,7 +812,7 @@
   (let [step (fn [] (let [r @st] (g (:value r) (or (:error r) (when (:cancelled r) (java.util.concurrent.CancellationException.))))))]
     (if (task-done? st)
       (new* CompletableFuture (volatile! (try {:value (step)} (catch Throwable e {:error e}))))
-      (async-task CompletableFuture (fn [] (await! st #(task-done? st) nil) (step))))))
+      (async-task CompletableFuture (fn [] (await-u! st #(task-done? st) nil) (step))))))
 
 (defn- rethrow-or [f] (fn [v e] (if e (throw e) (f v))))
 
@@ -731,7 +830,7 @@
                                               (fn [] (loop [] (if-let [f (first (filter #(.isDone %) fs))] (.join f) (do (Thread/sleep 1) (recur))))))))}}
   (get [_] (await-get st))
   (get [_ timeout unit] (await-get st timeout unit))
-  (join [_] (await! st #(task-done? st) nil) (let [{:keys [value error]} @st] (if error (throw (java.util.concurrent.CompletionException. error)) value)))
+  (join [_] (await-u! st #(task-done? st) nil) (let [{:keys [value error]} @st] (if error (throw (java.util.concurrent.CompletionException. error)) value)))
   (getNow [_ dflt] (if (task-done? st) (future-get st) dflt))
   (deref [_] (await-get st))
   (isDone [_] (task-done? st))
@@ -813,7 +912,7 @@
 
 (defhost ReentrantLock "java.util.concurrent.locks.ReentrantLock" [st]
   {:new (fn ([] (new* ReentrantLock (volatile! {:holds 0}))) ([_fair] (new* ReentrantLock (volatile! {:holds 0}))))}
-  (lock [_] (await! st #(lock-take! st) nil) nil)
+  (lock [_] (await-u! st #(lock-take! st) nil) nil)
   (lockInterruptibly [_] (await! st #(lock-take! st) nil) nil)
   (tryLock [_] (boolean (lock-take! st)))
   (tryLock [_ timeout unit] (await! st #(lock-take! st) (time-unit-ms unit timeout)))
@@ -824,22 +923,23 @@
   (newCondition [_] (new* Condition st (volatile! 0))))
 
 ;; await gives up the lock, parks until a signal comes after it began (or
-;; spuriously, as Java allows), then takes the lock back.
-(defn- cond-await! [lock gen ms]
+;; spuriously, as Java allows), then takes the lock back, an interrupt too.
+(defn- cond-await! [lock gen ms interruptible]
   (let [holds (:holds @lock) g @gen]
     (vswap! lock assoc :holds 1)
     (lock-release! lock)
-    (let [ok (await! gen #(not= g @gen) ms)]
-      (await! lock #(lock-take! lock) nil)
-      (vswap! lock assoc :holds holds)
-      ok)))
+    (try
+      (await-wait gen #(not= g @gen) ms interruptible)
+      (finally
+        (await-u! lock #(lock-take! lock) nil)
+        (vswap! lock assoc :holds holds)))))
 
 (defhost Condition "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject" [lock gen]
   {}
-  (await [_] (cond-await! lock gen nil) nil)
-  (await [_ t unit] (cond-await! lock gen (time-unit-ms unit t)))
-  (awaitNanos [_ ns] (let [t0 (System/nanoTime)] (cond-await! lock gen (quot ns 1000000)) (- ns (- (System/nanoTime) t0))))
-  (awaitUninterruptibly [_] (cond-await! lock gen nil) nil)
+  (await [_] (cond-await! lock gen nil true) nil)
+  (await [_ t unit] (cond-await! lock gen (time-unit-ms unit t) true))
+  (awaitNanos [_ ns] (let [t0 (System/nanoTime)] (cond-await! lock gen (quot ns 1000000) true) (- ns (- (System/nanoTime) t0))))
+  (awaitUninterruptibly [_] (cond-await! lock gen nil false) nil)
   (signal [_] (vswap! gen inc) (wake! gen) nil)
   (signalAll [_] (vswap! gen inc) (wake! gen) nil))
 
@@ -848,7 +948,7 @@
 
 (defn- park! [ms]
   (let [t (Thread/currentThread)]
-    (await! t #(when (contains? @permits t) (vswap! permits disj t) true) (when (pos? ms) ms))
+    (await-u! t #(when (contains? @permits t) (vswap! permits disj t) true) (when (pos? ms) ms))
     nil))
 
 (defhost LockSupport "java.util.concurrent.locks.LockSupport" []
@@ -920,19 +1020,34 @@
 
 (defn- pop-head! [a] (let [x (first @a)] (vswap! a subvec 1) x))
 
+;; A blocking queue holds at most cap: put waits while it is full, as
+;; offer with a timeout does, and a take or poll wakes the waiters.
+(defn- queue-cap [n]
+  (if (pos? n) (long n) (throw (IllegalArgumentException.))))
+
 (defmacro ^:private defqueue [vname cname]
-  `(deflist ~vname ~cname [java.util.Queue] nil
-     (~'put [~'_ ~'x] (vswap! ~'a conj ~'x) (wake! ~'a) nil)
-     (~'offer [~'_ ~'x] (vswap! ~'a conj ~'x) (wake! ~'a) true)
-     (~'offer [~'_ ~'x ~'_timeout ~'_unit] (vswap! ~'a conj ~'x) (wake! ~'a) true)
-     (~'take [~'_] (await! ~'a #(seq @~'a) nil) (pop-head! ~'a))
-     (~'poll [~'_] (when (seq @~'a) (pop-head! ~'a)))
-     (~'poll [~'_ ~'timeout ~'unit] (when (await! ~'a #(seq @~'a) (time-unit-ms ~'unit ~'timeout)) (pop-head! ~'a)))
-     (~'peek [~'_] (first @~'a))
-     (~'element [~'_] (if (seq @~'a) (first @~'a) (throw (java.util.NoSuchElementException.))))
-     (~'remainingCapacity [~'_] Integer/MAX_VALUE)
-     (~'drainTo [~'_ ~'c] (let [xs# @~'a] (vreset! ~'a []) (doseq [x# xs#] (.add ~'c x#)) (count xs#)))
-     (~'drainTo [~'_ ~'c ~'n] (let [xs# (take ~'n @~'a)] (vswap! ~'a #(vec (drop ~'n %))) (doseq [x# xs#] (.add ~'c x#)) (count xs#)))))
+  (let [ctor `(fn ([] (new* ~vname (volatile! []) Integer/MAX_VALUE))
+                ([x#] (if (number? x#)
+                        (new* ~vname (volatile! []) (queue-cap x#))
+                        (new* ~vname (volatile! (vec x#)) Integer/MAX_VALUE)))
+                ([n# _fair#] (new* ~vname (volatile! []) (queue-cap n#)))
+                ([n# _fair# xs#] (new* ~vname (volatile! (vec xs#)) (queue-cap n#))))]
+    `(deflist ~(with-meta vname {:fields ['cap] :new ctor}) ~cname [java.util.Queue] nil
+       (~'put [~'_ ~'x] (await! ~'a #(< (count @~'a) ~'cap) nil) (vswap! ~'a conj ~'x) (wake! ~'a) nil)
+       (~'offer [~'_ ~'x] (if (< (count @~'a) ~'cap) (do (vswap! ~'a conj ~'x) (wake! ~'a) true) false))
+       (~'offer [~'_ ~'x ~'timeout ~'unit]
+        (if (await! ~'a #(< (count @~'a) ~'cap) (time-unit-ms ~'unit ~'timeout))
+          (do (vswap! ~'a conj ~'x) (wake! ~'a) true)
+          false))
+       (~'take [~'_] (await! ~'a #(seq @~'a) nil) (let [x# (pop-head! ~'a)] (wake! ~'a) x#))
+       (~'poll [~'_] (when (seq @~'a) (let [x# (pop-head! ~'a)] (wake! ~'a) x#)))
+       (~'poll [~'_ ~'timeout ~'unit]
+        (when (await! ~'a #(seq @~'a) (time-unit-ms ~'unit ~'timeout)) (let [x# (pop-head! ~'a)] (wake! ~'a) x#)))
+       (~'peek [~'_] (first @~'a))
+       (~'element [~'_] (if (seq @~'a) (first @~'a) (throw (java.util.NoSuchElementException.))))
+       (~'remainingCapacity [~'_] (- ~'cap (count @~'a)))
+       (~'drainTo [~'_ ~'c] (let [xs# @~'a] (vreset! ~'a []) (wake! ~'a) (doseq [x# xs#] (.add ~'c x#)) (count xs#)))
+       (~'drainTo [~'_ ~'c ~'n] (let [xs# (take ~'n @~'a)] (vswap! ~'a #(vec (drop ~'n %))) (wake! ~'a) (doseq [x# xs#] (.add ~'c x#)) (count xs#))))))
 
 (def ^:private Queue (fastbb.impl/host-class* "java.util.Queue" nil [java.util.Collection] [] {}))
 

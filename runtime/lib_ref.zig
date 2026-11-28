@@ -225,10 +225,13 @@ pub fn forceDelay(d: *value.Delay) E!Value {
     d.fn_ = .nil;
     defer _ = fiber.unpark(@intFromPtr(d));
     const r = eval.call(f, &.{}) catch |e| {
+        // A future cancelled meanwhile keeps its cancel.
+        if (d.done) return e;
         d.err = err.thrown;
         d.done = true;
         return e;
     };
+    if (d.done) return r;
     d.val = r;
     d.done = true;
     return r;
@@ -243,6 +246,34 @@ fn futureCall(args: []Value) E!Value {
     d.h.aux = 1;
     _ = try @import("lib_fiber.zig").spawn(.delay, Value.fromObj(d), true, true);
     return Value.fromObj(d);
+}
+
+/// aux 3: a future cancelled before it ended; its err the
+/// CancellationException a deref throws.
+const cancelled_aux = 3;
+
+/// (future-cancel* f) -> true when future f had not ended: it is done,
+/// cancelled, and the fiber running it interrupted, as bb's
+/// future-cancel interrupts its thread.
+fn futureCancel(args: []Value) E!Value {
+    try arity(args, 1, 1, "future-cancel*");
+    if (!args[0].is(.delay)) return .false;
+    const d = args[0].as(value.Delay);
+    if (d.kind != 1 or d.done) return .false;
+    const fiber = @import("lib_fiber.zig");
+    const runner = fiber.fiberOfDelay(d);
+    d.err = try err.make(.CancellationException, .nil, .nil, .nil);
+    d.done = true;
+    d.h.aux = cancelled_aux;
+    _ = fiber.unpark(@intFromPtr(d));
+    if (runner) |i| fiber.interrupt(i);
+    return .true;
+}
+
+/// (future-cancelled?* f) -> whether future-cancel* cancelled f.
+fn futureCancelled(args: []Value) E!Value {
+    try arity(args, 1, 1, "future-cancelled?*");
+    return Value.bool_(args[0].is(.delay) and args[0].as(value.Delay).kind == 1 and args[0].as(value.Delay).h.aux == cancelled_aux);
 }
 
 /// (pending-future* f): a future whose body runs when it is first
@@ -299,6 +330,7 @@ pub fn derefValue(x: Value, timeout_ms: ?Value, timeout: ?Value) E!Value {
                 if (!d.done) return timeout orelse .nil;
                 if (d.kind == 2) return d.val;
             }
+            if (d.kind == 1 and d.done and d.h.aux == cancelled_aux) return err.throwValue(d.err);
             if (d.kind == 1 and d.done and d.err != .nil) {
                 return err.throwValue(try err.make(.ExecutionException, try causeMessage(d.err), .nil, d.err));
             }
@@ -943,8 +975,7 @@ fn sysProperty(args: []Value) E!Value {
     if (std.mem.eql(u8, k, "os.name")) return str.fromBytes("Linux");
     if (std.mem.eql(u8, k, "user.home")) return if (std.posix.getenv("HOME")) |h| str.fromBytes(h) else .nil;
     if (std.mem.eql(u8, k, "user.dir")) {
-        var buf: [4096]u8 = undefined;
-        const d = std.posix.getcwd(&buf) catch return .nil;
+        const d = @import("lib_fs.zig").userDir() orelse return .nil;
         return str.fromBytes(d);
     }
     if (std.mem.eql(u8, k, "java.io.tmpdir")) return str.fromBytes("/tmp");
@@ -966,8 +997,9 @@ fn sysSleep(args: []Value) E!Value {
     try arity(args, 1, 2, "Thread/sleep");
     // A java.time.Duration (clj/time.clj) sleeps its millis.
     const ms = if (args[0].is(.record)) (if (try rt.objMethod(args[0], "toMillis")) |f| try num.toLong(try rt.callObjMethod(f, args[0], &.{})) else try num.toLong(args[0])) else try num.toLong(args[0]);
-    // A server the script runs answers while it sleeps (lib_proc.zig).
-    if (ms > 0) try @import("lib_proc.zig").idle(ms);
+    // A server the script runs answers while it sleeps (lib_proc.zig);
+    // Thread.interrupt ends the sleep, as Java's.
+    if (ms > 0) _ = try @import("lib_fiber.zig").parkInterruptibly(0, ms, "");
     return .nil;
 }
 /// System/arraycopy between arrays of one kind; overlapping ranges copy
@@ -1371,6 +1403,8 @@ pub const entries = [_]Entry{
     .{ .name = "volatile?", .f = volatileP },
     .{ .name = "delay*", .f = delayStar, .internal = true },
     .{ .name = "future-call", .f = futureCall },
+    .{ .name = "future-cancel*", .f = futureCancel, .internal = true },
+    .{ .name = "future-cancelled?*", .f = futureCancelled, .internal = true },
     .{ .name = "pending-future*", .f = pendingFuture, .internal = true },
     .{ .name = "promise", .f = promiseF },
     .{ .name = "deliver", .f = deliverF },

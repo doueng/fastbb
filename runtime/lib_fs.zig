@@ -183,12 +183,46 @@ fn addClasspathF(args: []Value) E!Value {
     return .nil;
 }
 
+var user_dir_buf: [posix.PATH_MAX]u8 = undefined;
+var user_dir: ?[]const u8 = null;
+
+/// Java's user.dir: the working directory fbb started in (main reads it
+/// first thing), fixed from then on as the JVM's is, so a chdir through
+/// babashka.ffi, or the directory's removal, leaves it be.
+pub fn userDir() ?[]const u8 {
+    if (user_dir == null) user_dir = posix.getcwd(&user_dir_buf) catch null;
+    return user_dir;
+}
+
 /// (file-cwd*) -> the working directory (Java's user.dir).
 fn cwdF(args: []Value) E!Value {
     try arity(args, 0, "file-cwd*");
-    var out: [posix.PATH_MAX]u8 = undefined;
-    const r = posix.getcwd(&out) catch return err.throwf(.IOException, "getcwd failed", .{});
+    const r = userDir() orelse return err.throwf(.IOException, "getcwd failed", .{});
     return str.fromBytes(r);
+}
+
+/// musl's struct statvfs, as far as the block counts; its tail is padding.
+const Statvfs = extern struct {
+    bsize: c_ulong,
+    frsize: c_ulong,
+    blocks: u64,
+    bfree: u64,
+    bavail: u64,
+    rest: [128]u8,
+};
+extern "c" fn statvfs(path: [*:0]const u8, buf: *Statvfs) c_int;
+
+/// (file-space* path) -> [total free usable] bytes of the file system path
+/// is on, Java's File.getTotalSpace, getFreeSpace and getUsableSpace, or
+/// nil when path cannot be stat'ed (Java then answers 0).
+fn spaceF(args: []Value) E!Value {
+    try arity(args, 1, "file-space*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    var st: Statvfs = undefined;
+    if (statvfs(p, &st) != 0) return .nil;
+    const f: u64 = st.frsize;
+    return coll.vectorFrom(&.{ try num.makeLong(@bitCast(st.blocks *% f)), try num.makeLong(@bitCast(st.bfree *% f)), try num.makeLong(@bitCast(st.bavail *% f)) });
 }
 
 /// (file-set-mtime* path ms) -> true when set.
@@ -382,4 +416,5 @@ pub const entries = [_]Entry{
     .{ .name = "add-classpath*", .f = addClasspathF, .internal = true },
     .{ .name = "file-set-mtime*", .f = setMtimeF, .internal = true },
     .{ .name = "file-chmod*", .f = chmodF, .internal = true },
+    .{ .name = "file-space*", .f = spaceF, .internal = true },
 };
