@@ -735,7 +735,10 @@
 ;; No agent threads run here, so there are none to stop.
 (defn shutdown-agents [] nil)
 (defmacro io! [& body] `(do ~@body))
-(defmacro locking [x & body] `(let [lockee# ~x] ~@body))
+(defmacro locking [x & body]
+  `(let [lockee# ~x]
+     (fastbb.impl/monitor-enter* lockee#)
+     (try ~@body (finally (fastbb.impl/monitor-exit* lockee#)))))
 (defmacro memfn [name & args] `(fn [target# ~@args] (. target# (~name ~@args))))
 (defmacro vswap! [vol f & args] `(let [v# ~vol] (vreset! v# (~f (deref v#) ~@args))))
 (defmacro with-open [bindings & body]
@@ -1538,9 +1541,33 @@
 (defn add-tap [f] (swap! taps conj f) nil)
 (defn remove-tap [f] (swap! taps disj f) nil)
 (defn tap> [x] (doseq [f @taps] (try (f x) (catch Throwable _ nil))) true)
+;; Clojure's: futures kept ahead of the consumer by the processor count + 2.
+;; No regex literal: one compiled at load reads pcre2's Unicode tables, 128 KB
+;; of idle private memory.
+(def ^:private ncpu*
+  (delay (let [s (str "\n" (slurp "/proc/cpuinfo"))]
+           (loop [i 0 n 0]
+             (let [j (.indexOf s "\nprocessor" i)]
+               (if (neg? j) (max 1 n) (recur (inc j) (inc n))))))))
 (defn pmap
-  ([f coll] (map f coll))
-  ([f coll & colls] (apply map f coll colls)))
+  ([f coll]
+   (let [n (+ 2 @ncpu*)
+         rets (map #(future (f %)) coll)
+         step (fn step [[x & xs :as vs] fs]
+                (lazy-seq
+                 (if-let [s (seq fs)]
+                   (cons (deref x) (step xs (rest s)))
+                   (map deref vs))))]
+     (step rets (drop n rets))))
+  ([f coll & colls]
+   (let [step (fn step [cs]
+                (lazy-seq
+                 (let [ss (map seq cs)]
+                   (when (every? identity ss)
+                     (cons (map first ss) (step (map rest ss)))))))]
+     (pmap #(apply f %) (step (cons coll colls))))))
+(defn pcalls [& fns] (pmap #(%) fns))
+(defmacro pvalues [& exprs] `(pcalls ~@(map (fn [e] (list 'fn [] e)) exprs)))
 (defn seque ([s] s) ([n-or-q s] s))
 (defn iterator-seq [it]
   (if (fastbb.impl/method* it :hasNext)

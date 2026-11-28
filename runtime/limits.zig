@@ -33,6 +33,15 @@ pub const gc_stack_margin_slots: u32 = 64;
 /// Writable segments of the binary the collector scans as roots.
 pub const gc_segments_max: u32 = 16;
 
+/// Green threads at once (lib_fiber.zig): the main one, futures, Threads
+/// and watched-descriptor handlers.
+pub const fibers_max: usize = 256;
+/// Monitors (locking) held at once.
+pub const monitors_max: usize = 1024;
+/// Native stack reserved per fiber besides the main one; pages are taken
+/// as it grows and given back when it ends.
+pub const fiber_stack_bytes: usize = 256 << 20;
+
 /// Value stack slots for locals of active frames.
 pub const value_stack_slots: u32 = 1 << 20;
 

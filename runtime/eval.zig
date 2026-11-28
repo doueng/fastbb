@@ -151,10 +151,63 @@ var stack: [*]Value = undefined;
 pub var stack_top: u32 = 0;
 var depth: u32 = 0;
 
-const Binding = struct { v: *value.Var, val: Value, frame: u32 };
+pub const Binding = struct { v: *value.Var, val: Value, frame: u32 };
 var bindings: [limits.binding_stack_max]Binding = undefined;
 pub var bindings_len: u32 = 0;
 var binding_frame: u32 = 0;
+
+/// What each fiber (lib_fiber.zig) has of its own here: its value stack,
+/// call depth and dynamic bindings. The running fiber's bindings live in
+/// the one static array, which the hot paths index directly; a switch
+/// copies the live ones out to the fiber's own buffer and back.
+pub const State = struct { stack: [*]Value, top: u32, depth: u32, bindings: [*]Binding, blen: u32, bframe: u32 };
+
+pub fn saveState(buf: [*]Binding) State {
+    @memcpy(buf[0..bindings_len], bindings[0..bindings_len]);
+    return .{ .stack = stack, .top = stack_top, .depth = depth, .bindings = buf, .blen = bindings_len, .bframe = binding_frame };
+}
+
+pub fn loadState(s: State) void {
+    stack = s.stack;
+    stack_top = s.top;
+    depth = s.depth;
+    @memcpy(bindings[0..s.blen], s.bindings[0..s.blen]);
+    bindings_len = s.blen;
+    binding_frame = s.bframe;
+}
+
+/// A new fiber's state over its own stacks, with the current bindings
+/// when convey (a future's, as Clojure's binding conveyance), each var
+/// counted as bound once more.
+pub fn freshState(vstack: [*]Value, bs: [*]Binding, convey: bool) State {
+    var n: u32 = 0;
+    if (convey) {
+        // Innermost binding of each var only, in one frame.
+        var i = bindings_len;
+        while (i > 0) {
+            i -= 1;
+            var seen = false;
+            for (bs[0..n]) |b| if (b.v == bindings[i].v) {
+                seen = true;
+                break;
+            };
+            if (seen) continue;
+            bs[n] = .{ .v = bindings[i].v, .val = bindings[i].val, .frame = 1 };
+            bs[n].v.bound_count += 1;
+            n += 1;
+        }
+    }
+    return .{ .stack = vstack, .top = 0, .depth = 0, .bindings = bs, .blen = n, .bframe = if (n > 0) 1 else 0 };
+}
+
+/// Drops every binding of the current fiber, as it ends.
+pub fn dropBindings() void {
+    while (bindings_len > 0) {
+        bindings_len -= 1;
+        bindings[bindings_len].v.bound_count -= 1;
+    }
+    binding_frame = 0;
+}
 
 pub fn init() !void {
     // Outside the heap, so the core image does not carry it.

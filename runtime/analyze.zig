@@ -502,8 +502,27 @@ fn hostCall(method: []const u8, target: Value, args: []Value, ctx: *FnCtx) E!*No
     return node(.{ .host_call = .{ .method = m, .target = t, .args = a } });
 }
 
+/// Macros running now. A fiber never switches inside one (lib_fiber.zig),
+/// so no fiber is left mid-analysis.
+pub var expanding: u32 = 0;
+
+/// What each fiber has of its own here.
+pub const State = struct { top: u32, line: Value, col: Value };
+
+pub fn saveState() State {
+    return .{ .top = bind_top, .line = cur_line, .col = cur_col };
+}
+
+pub fn loadState(s: State) void {
+    bind_top = s.top;
+    cur_line = s.line;
+    cur_col = s.col;
+}
+
 /// Expand a macro call once: the macro fn gets &form, &env, then the args.
 pub fn macroexpandWith(v: *value.Var, form: Value, items: []Value, ctx: ?*FnCtx) E!Value {
+    expanding += 1;
+    defer expanding -= 1;
     const f = try eval.deref(v);
     var args: [256]Value = undefined;
     if (items.len + 1 > args.len) return err.exInfo("Too many arguments to macro", .{}, .nil);

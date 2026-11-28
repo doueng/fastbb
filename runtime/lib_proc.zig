@@ -143,85 +143,88 @@ fn watching() bool {
     return watched_len > 0 and !in_hook and watch_hook != .nil;
 }
 
-fn runHooks(ready: []const posix.fd_t) E!void {
-    std.debug.assert(!in_hook);
-    in_hook = true;
+/// A watched descriptor's hook, run in a fiber of its own (lib_fiber.zig)
+/// so that it may wait; one at a time, since in_hook keeps the others
+/// unpolled until it ends.
+pub fn runHook(fd: Value) E!void {
     defer in_hook = false;
-    for (ready) |fd| _ = try @import("eval.zig").call(watch_hook, &.{try num.makeLong(fd)});
+    _ = try @import("eval.zig").call(watch_hook, &.{fd});
 }
 
-/// Waits up to MS (negative: no limit) for EXTRA, servicing every live
-/// pump and watched descriptor meanwhile; true when EXTRA is ready, false
-/// on timeout. With no EXTRA and MS 0 it returns after one round of
-/// servicing; with no EXTRA and MS > 0, after MS.
-fn drive(extra: ?posix.pollfd, ms: i32) E!bool {
-    const cap = limits.pumps_max + 1 + limits.watch_fds_max;
+/// Whether a poll has anything to serve: a live pump or a watched
+/// descriptor outside a hook.
+pub fn hasWork() bool {
+    if (watching()) return true;
+    for (&pumps) |*p| if (p.used and p.fd >= 0) return true;
+    return false;
+}
+
+/// One poll for the descriptors in waits (their revents set), every live
+/// pump and, outside a hook, every watched descriptor, for up to MS
+/// (negative: no limit). Ready pumps are serviced; the first ready
+/// watched descriptor gets a fiber running its hook.
+pub fn pollRound(waits: []posix.pollfd, ms: i32) E!void {
+    const cap = limits.fibers_max + limits.pumps_max + limits.watch_fds_max;
     var fds: [cap]posix.pollfd = undefined;
     var owner: [cap]?*Pump = undefined;
-    var ready_w: [limits.watch_fds_max]posix.fd_t = undefined;
-    const deadline: i64 = if (ms < 0) -1 else std.time.milliTimestamp() + ms;
-    var rounds: u64 = 0;
-    while (rounds < std.math.maxInt(u32)) : (rounds += 1) {
-        var n: usize = 0;
-        if (extra) |x| {
-            fds[0] = x;
-            fds[0].revents = 0;
-            owner[0] = null;
-            n = 1;
-        }
-        const first_w = n;
-        const nw: usize = if (watching()) watched_len else 0;
-        for (watched[0..nw]) |w| {
-            fds[n] = .{ .fd = w, .events = posix.POLL.IN, .revents = 0 };
-            owner[n] = null;
-            n += 1;
-        }
-        for (&pumps) |*p| if (p.used and p.fd >= 0) {
-            fds[n] = .{ .fd = p.fd, .events = if (p.feed) posix.POLL.OUT else posix.POLL.IN, .revents = 0 };
-            owner[n] = p;
-            n += 1;
-        };
-        const left: i32 = if (deadline < 0) -1 else @intCast(@max(0, deadline - std.time.milliTimestamp()));
-        if (n == 0) {
-            // Nothing to poll: an idle wait still takes its time.
-            if (extra == null and left > 0) std.Thread.sleep(@as(u64, @intCast(left)) * std.time.ns_per_ms);
-            return false;
-        }
-        const wait: i32 = if (extra == null and ms == 0) 0 else left;
-        const got = posix.poll(fds[0..n], wait) catch return err.throwf(.IOException, "poll failed", .{});
-        if (got == 0) {
-            if (left == 0 or (extra == null and ms == 0)) return false;
-            continue;
-        }
-        var ready = false;
-        var nr: usize = 0;
-        for (fds[0..n], owner[0..n], 0..) |f, o, k| {
-            if (f.revents == 0) continue;
-            if (o) |p| {
-                service(p);
-            } else if (k >= first_w and k < first_w + nw) {
-                ready_w[nr] = f.fd;
-                nr += 1;
-            } else ready = true;
-        }
-        if (nr > 0) try runHooks(ready_w[0..nr]);
-        if (ready) return true;
-        if (extra == null and (ms == 0 or left == 0)) return false;
+    std.debug.assert(waits.len <= limits.fibers_max);
+    var n: usize = 0;
+    for (waits) |w| {
+        fds[n] = .{ .fd = w.fd, .events = w.events, .revents = 0 };
+        owner[n] = null;
+        n += 1;
     }
-    unreachable;
+    const first_w = n;
+    const nw: usize = if (watching()) watched_len else 0;
+    for (watched[0..nw]) |w| {
+        fds[n] = .{ .fd = w, .events = posix.POLL.IN, .revents = 0 };
+        owner[n] = null;
+        n += 1;
+    }
+    for (&pumps) |*p| if (p.used and p.fd >= 0) {
+        fds[n] = .{ .fd = p.fd, .events = if (p.feed) posix.POLL.OUT else posix.POLL.IN, .revents = 0 };
+        owner[n] = p;
+        n += 1;
+    };
+    if (n == 0) {
+        // Nothing to poll: a timed wait still takes its time.
+        if (ms > 0) std.Thread.sleep(@as(u64, @intCast(ms)) * std.time.ns_per_ms);
+        return;
+    }
+    const got = posix.poll(fds[0..n], ms) catch return err.throwf(.IOException, "poll failed", .{});
+    if (got == 0) return;
+    for (waits, 0..) |*w, k| w.revents = fds[k].revents;
+    var hooked = false;
+    for (fds[first_w..n], owner[first_w..n], first_w..) |f, o, k| {
+        if (f.revents == 0) continue;
+        if (o) |p| {
+            service(p);
+        } else if (k < first_w + nw and !hooked) {
+            hooked = true;
+            in_hook = true;
+            _ = @import("lib_fiber.zig").spawn(.hook, try num.makeLong(f.fd), true, false) catch |e| {
+                in_hook = false;
+                return e;
+            };
+        }
+    }
+}
+
+/// Waits up to MS (negative: no limit) for EXTRA, while other fibers run
+/// and every pump and watched descriptor is served; true when EXTRA is
+/// ready, false on timeout. With no EXTRA and MS 0 it returns after one
+/// round; with no EXTRA and MS > 0, after MS.
+fn drive(extra: ?posix.pollfd, ms: i32) E!bool {
+    const x = extra orelse posix.pollfd{ .fd = -1, .events = 0, .revents = 0 };
+    const w = try @import("lib_fiber.zig").park(0, x.fd, x.events, ms);
+    return w == .fd;
 }
 
 /// Waits MS milliseconds (Thread/sleep, a promise's deref), serving the
 /// pumps and the watched descriptors meanwhile.
 pub fn idle(ms: i64) E!void {
     if (ms <= 0) return;
-    const deadline = std.time.milliTimestamp() + ms;
-    var rounds: u64 = 0;
-    while (rounds < std.math.maxInt(u32)) : (rounds += 1) {
-        const left = deadline - std.time.milliTimestamp();
-        if (left <= 0) return;
-        _ = try drive(null, @intCast(@min(left, std.math.maxInt(i32))));
-    }
+    _ = try @import("lib_fiber.zig").park(0, -1, 0, ms);
 }
 
 /// Whether a wait can be served: a watched descriptor, outside a hook.

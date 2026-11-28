@@ -149,6 +149,7 @@ fn scanRoots() void {
     for (segments[0..segments_len]) |s| scanRange(s.lo, s.hi);
     const slots = eval.liveSlots();
     scanRange(@intFromPtr(slots.ptr), @intFromPtr(slots.ptr + slots.len));
+    @import("lib_fiber.zig").scanParked(&scanRange);
     scanWritten(heap.code_base, heap.code_image_end);
     scanRange(heap.code_image_end, heap.code_top);
     scanWritten(heap.heap_base, heap.image_end);

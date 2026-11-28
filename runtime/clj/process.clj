@@ -360,7 +360,9 @@
   []
   (let [hs @hooks]
     (vreset! hooks [])
-    (doseq [h hs] (try (.start h) (catch Throwable _ nil)))))
+    ;; Started together and waited for, as the JVM does.
+    (doseq [h hs] (try (.start h) (catch Throwable _ nil)))
+    (doseq [h hs] (try (.join h) (catch Throwable _ nil)))))
 
 (defhost RuntimeImpl "java.lang.Runtime" []
   {}

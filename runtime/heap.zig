@@ -163,6 +163,7 @@ pub fn mapImage(fd: std.posix.fd_t, off: u64, heap_used: usize, code_off: u64, c
     if (heap_used > end - heap_base or code_used > limits.code_bytes_max) return error.ImageTooBig;
     if (heap_used > 0) _ = try std.posix.mmap(@ptrFromInt(heap_base), heap_used, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .FIXED = true }, fd, off);
     if (code_used > 0) _ = try std.posix.mmap(@ptrFromInt(code_base), code_used, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .FIXED = true }, fd, code_off);
+    if (heap_used > 0) std.posix.madvise(@ptrFromInt(heap_base), heap_used, std.posix.MADV.RANDOM) catch {};
     image_end = heap_base + heap_used;
     frontier = std.mem.alignForward(usize, image_end, block_bytes);
     code_top = code_base + code_used;
@@ -406,6 +407,10 @@ pub fn initCode() !void {
 
 pub fn code(comptime T: type, n: usize) err.Error![]T {
     const size = std.mem.alignForward(usize, @sizeOf(T) * n, 16);
+    // A node that fits in a cache line starts in one it fits: the
+    // evaluator's speed then no longer depends on where the script's code
+    // happens to begin (loop-sum varied by 30% with the image's size).
+    if (size <= 64 and (code_top % 64) + size > 64) code_top = std.mem.alignForward(usize, code_top, 64);
     if (size > code_end - code_top) return err.outOfMemory();
     const p: [*]T = @ptrFromInt(code_top);
     code_top += size;

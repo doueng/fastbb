@@ -200,13 +200,20 @@ fn delayStar(args: []Value) E!Value {
 }
 
 /// Run a delay's body once; a body that throws throws again on each force.
-fn forceDelay(d: *value.Delay) E!Value {
+/// While another fiber runs it (its fn taken, not done), this one waits.
+pub fn forceDelay(d: *value.Delay) E!Value {
+    const fiber = @import("lib_fiber.zig");
+    var rounds: u64 = 0;
+    while (!d.done and d.fn_ == .nil and rounds < std.math.maxInt(u64)) : (rounds += 1) {
+        _ = try fiber.park(@intFromPtr(d), -1, 0, -1);
+    }
     if (d.done) {
         if (d.err != .nil) return err.throwValue(d.err);
         return d.val;
     }
     const f = d.fn_;
     d.fn_ = .nil;
+    defer _ = fiber.unpark(@intFromPtr(d));
     const r = eval.call(f, &.{}) catch |e| {
         d.err = err.thrown;
         d.done = true;
@@ -217,13 +224,14 @@ fn forceDelay(d: *value.Delay) E!Value {
     return r;
 }
 
-/// A future runs at once, in this thread, with the bindings of its
-/// creation (refs.qnt: futureSeesCreationBindings). Stage 2 is single
-/// threaded; deref order is the same as a pool that finishes before it.
+/// A future runs in a daemon fiber of its own, with the bindings of its
+/// creation (refs.qnt: futureSeesCreationBindings).
 fn futureCall(args: []Value) E!Value {
     try arity(args, 1, 1, "future-call");
     const d = try newDelay(1, args[0]);
-    _ = forceDelay(d) catch {};
+    // aux 1: its own fiber runs it, so a deref waits for that.
+    d.h.aux = 1;
+    _ = try @import("lib_fiber.zig").spawn(.delay, Value.fromObj(d), true, true);
     return Value.fromObj(d);
 }
 
@@ -247,6 +255,7 @@ fn deliverF(args: []Value) E!Value {
     if (d.done) return .nil;
     d.val = args[1];
     d.done = true;
+    _ = @import("lib_fiber.zig").unpark(@intFromPtr(d));
     return args[0];
 }
 
@@ -266,21 +275,19 @@ pub fn derefValue(x: Value, timeout_ms: ?Value, timeout: ?Value) E!Value {
         .record => if (try rt.objMethod(x, "deref")) |f| return rt.callObjMethod(f, x, &.{}) else return cantDeref(x),
         .delay => {
             const d = x.as(value.Delay);
-            if (d.kind == 2 and !d.done) {
-                // Only a server the script runs (lib_proc.zig, watched
-                // descriptors) can deliver it now: wait serving it.
-                const lp = @import("lib_proc.zig");
+            // An undelivered promise, or a future another fiber runs: park
+            // until it is done or the timeout passes.
+            if (!d.done and (d.kind == 2 or (d.kind == 1 and (d.h.aux == 1 or d.fn_ == .nil)))) {
                 const limit: i64 = if (timeout_ms) |m| try num.toLong(m) else -1;
                 const deadline: i64 = std.time.milliTimestamp() + limit;
                 var rounds: u64 = 0;
-                while (!d.done and lp.canServe() and rounds < std.math.maxInt(u32)) : (rounds += 1) {
-                    const left: i64 = if (limit < 0) 1000 else @min(1000, deadline - std.time.milliTimestamp());
-                    if (left <= 0) break;
-                    try lp.idle(left);
+                while (!d.done and rounds < std.math.maxInt(u64)) : (rounds += 1) {
+                    const left: i64 = if (limit < 0) -1 else deadline - std.time.milliTimestamp();
+                    if (limit >= 0 and left <= 0) break;
+                    _ = try @import("lib_fiber.zig").park(@intFromPtr(d), -1, 0, left);
                 }
-                if (d.done) return d.val;
-                if (timeout) |t| return t;
-                return err.throwf(.IllegalStateException, "deref of an undelivered promise would block forever (single-threaded)", .{});
+                if (!d.done) return timeout orelse .nil;
+                if (d.kind == 2) return d.val;
             }
             if (d.kind == 1 and d.done and d.err != .nil) {
                 return err.throwValue(try err.make(.ExecutionException, try causeMessage(d.err), .nil, d.err));

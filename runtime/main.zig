@@ -175,14 +175,18 @@ fn reportUncaught() void {
 fn run() void {
     // Frames above this one hold no values: the collector's stack ends here.
     gc.stack_hi = @frameAddress() + 16 * 8;
-    runChecked() catch |e| {
+    @import("lib_fiber.zig").init();
+    if (runChecked()) |_| {
+        // As the JVM, the script ends when its non-daemon Threads have.
+        @import("lib_fiber.zig").awaitNonDaemon();
+    } else |e| {
         if (e == error.Thrown) {
             reportUncaught();
         } else {
             std.debug.print("fbb: {s}\n", .{@errorName(e)});
         }
         exit_code = 1;
-    };
+    }
     rt.runShutdownHooks();
     lib_str.flushStdout();
 }
@@ -324,8 +328,19 @@ fn thpOnlyAdvised() void {
     _ = std.os.linux.prctl(PR_SET_THP_DISABLE, 1, PR_THP_DISABLE_EXCEPT_ADVISED, 0, 0);
 }
 
+/// No fault-around in the binary's read-only segments: a read of one page
+/// would map its 64 KB neighbourhood, and which neighbours depends on how
+/// the linker happened to lay constants out.
+fn noFaultAround() void {
+    const start = @intFromPtr(@extern([*]const u8, .{ .name = "__ehdr_start" }));
+    const etext = @intFromPtr(@extern([*]const u8, .{ .name = "etext" }));
+    const len = std.mem.alignForward(usize, etext - start, std.heap.pageSize());
+    std.posix.madvise(@ptrFromInt(start), len, std.posix.MADV.RANDOM) catch {};
+}
+
 pub fn main() !void {
     thpOnlyAdvised();
+    noFaultAround();
     argv = try std.process.argsAlloc(std.heap.page_allocator);
     const t = try std.Thread.spawn(.{ .stack_size = limits.eval_stack_bytes }, run, .{});
     t.join();
