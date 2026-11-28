@@ -435,7 +435,7 @@
            arities (if (vector? (first decl)) (list decl) decl)
            add-env (fn* [arity] (cons (vec (list* '&form '&env (first arity))) (rest arity)))]
       (list 'do
-            (list 'def (with-meta name (merge-meta* (merge-meta* (meta name) (if doc {:doc doc} nil)) attr)) (cons 'clojure.core/fn (cons name (map add-env arities))))
+            (list 'def (with-meta name (merge-meta* (merge-meta* (assoc (assoc (or (meta name) {}) :macro true) :arglists (list 'quote (map first arities))) (if doc {:doc doc} nil)) attr)) (cons 'clojure.core/fn (cons name (map add-env arities))))
             (list 'fastbb.impl/set-macro* (list 'var name))
             (list 'var name)))))
 (fastbb.impl/set-macro* (var defmacro))
@@ -1239,6 +1239,10 @@
           (and (seq? form) (= 'set! (first form)) (contains? m (second form)))
           `(fastbb.impl/set-field!* ~this ~(m (second form)) ~(w (nth form 2)))
           (symbol? form) (if-let [i (m form)] `(fastbb.impl/field* ~this ~i) form)
+          ;; a macro call is expanded first, so a set! it writes is seen
+          (and (seq? form) (symbol? (first form)) (not (m (first form)))
+               (let [v (resolve (first form))] (and (var? v) (.isMacro ^clojure.lang.Var v))))
+          (let [e (macroexpand-1 form)] (if (identical? e form) form (w e)))
           (seq? form) (with-meta (apply list (map w form)) (meta form))
           (map-entry? form) form
           (vector? form) (with-meta (mapv w form) (meta form))
@@ -1610,7 +1614,15 @@
 (def ^:dynamic *repl* false)
 (def ^:dynamic *reader-resolver* nil)
 (def ^:dynamic *suppress-read* nil)
-(def default-data-readers {})
+(def default-data-readers
+  ;; bb's: the readers of #inst and #uuid, as vars in their namespaces
+  {'inst (intern (create-ns 'clojure.instant) 'read-instant-date
+                 (fn [s] (read-string (str "#inst " (pr-str s)))))
+   'uuid (intern (create-ns 'clojure.uuid) (with-meta 'default-uuid-reader {:private true})
+                 (fn [s]
+                   (if (string? s)
+                     (read-string (str "#uuid " (pr-str s)))
+                     (throw (RuntimeException. "#uuid data reader expected string")))))})
 (defn hash-combine [seed hash] (fastbb.impl/hash-combine* seed hash))
 (defn hash-ordered-coll [coll] (fastbb.impl/hash-ordered* coll))
 (defn hash-unordered-coll [coll] (fastbb.impl/hash-unordered* coll))

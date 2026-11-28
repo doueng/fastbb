@@ -126,6 +126,7 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
         const n = std.fmt.bufPrint(&buf, "rt-{s}", .{member}) catch return null;
         return builtins.nativeByNameOpt(n);
     }
+    if (is(c, "BigInt") and (is(member, "fromBigInteger") or is(member, "valueOf"))) return try builtins.nativeByName("bigint-of*");
     if (is(c, "PersistentQueue") and is(member, "EMPTY")) return coll.empty_list;
     if (is(c, "Var") and is(member, "pushThreadBindings")) return try builtins.nativeByName("push-thread-bindings");
     if (is(c, "Var") and is(member, "popThreadBindings")) return try builtins.nativeByName("pop-thread-bindings");
@@ -237,6 +238,9 @@ pub fn construct(class: Value, args: []Value) E!Value {
             const i = std.fmt.parseInt(i128, s, radix) catch return err.throwf(.NumberFormatException, "For input string: \"{s}\"", .{s});
             return num.makeBig(i);
         }
+        if (c == classes.get(.BigDecimal) and args.len == 1 and (args[0].is(.string) or num.isNumber(args[0]))) {
+            return builtins.callNative("bigdec", args);
+        }
         if (c == classes.get(.MapEntry)) {
             if (args.len != 2) return err.throwf(.IllegalArgumentException, "No matching ctor found for class clojure.lang.MapEntry", .{});
             return builtins.callNative("map-entry-new*", args);
@@ -345,6 +349,12 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
         }
         if (is(method, "shortValue")) return num.makeLong(@as(i16, @truncate(try num.toLong(target))));
         if (is(method, "byteValue")) return num.makeLong(@as(i8, @truncate(try num.toLong(target))));
+        // BigInteger's, on fbb's BigInt that stands for it
+        if (target.is(.bigint) and args.len == 0) if (num.integerOf(target)) |i| {
+            if (is(method, "bitLength")) return num.makeLong(128 - @as(i64, @clz(if (i < 0) ~i else i)));
+            if (is(method, "negate")) return num.makeBig(-i);
+            if (is(method, "signum")) return num.makeLong(@intCast(std.math.sign(i)));
+        };
         if (is(method, "testBit") and args.len == 1) {
             if (target.is(.bigint)) if (num.integerOf(target)) |i| {
                 const b = try num.toLong(args[0]);

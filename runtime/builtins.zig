@@ -510,6 +510,7 @@ fn bigdecF(args: []Value) E!Value {
     try arity(args, 1, 1, "bigdec");
     const x = args[0];
     if (x.is(.bigdec)) return x;
+    if (x.is(.string)) return num.bigDecOfString(str.bytesOf(x));
     if (num.isLong(x)) {
         const o = try heap.alloc(value.BigDec, 0);
         o.v = @floatFromInt(num.longOf(x));

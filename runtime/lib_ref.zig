@@ -1172,6 +1172,31 @@ fn longToHexString(args: []Value) E!Value {
     var buf: [24]u8 = undefined;
     return str.fromBytes(std.fmt.bufPrint(&buf, "{x}", .{@as(u64, @bitCast(try num.toLong(args[0])))}) catch unreachable);
 }
+/// Long/toString and Integer/toString: in a radix of 2 to 36, else 10, with
+/// a leading minus as Java writes it.
+fn radixString(args: []Value, name: []const u8, comptime T: type) E!Value {
+    try arity(args, 1, 2, name);
+    const n: T = @truncate(try num.toLong(args[0]));
+    var radix: u8 = 10;
+    if (args.len == 2) {
+        const r = try num.toLong(args[1]);
+        if (r >= 2 and r <= 36) radix = @intCast(r);
+    }
+    var buf: [72]u8 = undefined;
+    const len = std.fmt.printInt(&buf, n, radix, .lower, .{});
+    return str.fromBytes(buf[0..len]);
+}
+fn longToString(args: []Value) E!Value {
+    return radixString(args, "Long/toString", i64);
+}
+fn intToString(args: []Value) E!Value {
+    return radixString(args, "Integer/toString", i32);
+}
+fn charValueOf(args: []Value) E!Value {
+    try arity(args, 1, 1, "Character/valueOf");
+    if (!args[0].isChar()) return err.throwf(.IllegalArgumentException, "No matching method valueOf found taking 1 args for class java.lang.Character", .{});
+    return args[0];
+}
 fn intToUnsignedLong(args: []Value) E!Value {
     try arity(args, 1, 1, "Integer/toUnsignedLong");
     const n: i32 = @truncate(try num.toLong(args[0]));
@@ -1181,6 +1206,19 @@ fn longToUnsignedString(args: []Value) E!Value {
     try arity(args, 1, 1, "Long/toUnsignedString");
     var buf: [24]u8 = undefined;
     return str.fromBytes(std.fmt.bufPrint(&buf, "{d}", .{@as(u64, @bitCast(try num.toLong(args[0])))}) catch unreachable);
+}
+
+// Numbers/reduceBigInt: an integer as a long when it fits, else a BigInt.
+fn rtReduceBigInt(args: []Value) E!Value {
+    try arity(args, 1, 1, "Numbers/reduceBigInt");
+    const i = num.integerOf(args[0]) orelse return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.BigInt", .{try builtins.showValue(args[0])});
+    return if (std.math.cast(i64, i)) |l| num.makeLong(l) else num.makeBig(i);
+}
+// BigInt/fromBigInteger and BigInt/valueOf: fbb's BigInteger is a BigInt.
+fn bigintOf(args: []Value) E!Value {
+    try arity(args, 1, 1, "BigInt/fromBigInteger");
+    const i = num.integerOf(args[0]) orelse return err.throwf(.ClassCastException, "{s} cannot be cast to java.math.BigInteger", .{try builtins.showValue(args[0])});
+    return num.makeBig(i);
 }
 
 // Long's bit statics, which clojure.test.check.random and generators call.
@@ -1433,9 +1471,14 @@ pub const entries = [_]Entry{
     .{ .name = "infinite?", .f = infiniteP },
     .{ .name = "char-isDigit", .f = charDigit, .internal = true },
     .{ .name = "int-toHexString", .f = intToHexString, .internal = true },
+    .{ .name = "int-toString", .f = intToString, .internal = true },
+    .{ .name = "long-toString", .f = longToString, .internal = true },
+    .{ .name = "char-valueOf", .f = charValueOf, .internal = true },
     .{ .name = "int-toUnsignedLong", .f = intToUnsignedLong, .internal = true },
     .{ .name = "long-toHexString", .f = longToHexString, .internal = true },
     .{ .name = "long-bitCount", .f = longBitCount, .internal = true },
+    .{ .name = "rt-reduceBigInt", .f = rtReduceBigInt, .internal = true },
+    .{ .name = "bigint-of*", .f = bigintOf, .internal = true },
     .{ .name = "long-reverse", .f = longReverse, .internal = true },
     .{ .name = "long-reverseBytes", .f = longReverseBytes, .internal = true },
     .{ .name = "long-numberOfLeadingZeros", .f = longLeadingZeros, .internal = true },

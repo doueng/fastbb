@@ -109,8 +109,11 @@ pub const update_in_depth_max: u32 = 256;
 /// Arguments of one recur (the loop's or fn's bindings).
 pub const recur_args_max: u32 = 64;
 
-/// Arguments of one Java method or constructor call.
-pub const host_args_max: u32 = 16;
+/// Arguments of one Java method or constructor call, as Java's own limit
+/// of 255 parameters. Up to host_args_inline are evaluated in the calling
+/// frame; a longer call (a record of many fields) takes a frame of its own.
+pub const host_args_max: u32 = 255;
+pub const host_args_inline: u32 = 16;
 
 /// Java classes written in Clojure (clj/host.clj, classes.hosts). The
 /// shim has about a hundred; scripts cannot add more.

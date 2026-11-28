@@ -268,12 +268,47 @@ fn taggedLiteralF(args: []Value) E!Value {
     return Value.fromObj(r);
 }
 
+pub var conditional_fields: Value = .nil;
+
+/// (reader-conditional form splicing?): a host record with fields form and
+/// splicing?; it prints as #?form, or #?@form when splicing.
+fn readerConditionalF(args: []Value) E!Value {
+    try arity(args, 2, 2, "reader-conditional");
+    // splicing? is a Boolean that Java unboxes
+    if (args[1] == .nil) return err.throwValue(try err.make(.NullPointerException, .nil, .nil, .nil));
+    const c = classes.get(.ReaderConditional);
+    if (c.kind != kind_host) {
+        if (conditional_fields == .nil) conditional_fields = try coll.vectorFrom(&.{ try ns.sym("form"), try ns.sym("splicing?") });
+        c.kind = kind_host;
+        c.fields = conditional_fields;
+        c.methods = .nil;
+    }
+    const r = try heap.alloc(value.Record, 16);
+    r.class = c;
+    r.ext = .nil;
+    r.meta = .nil;
+    r.len = 2;
+    r.fields()[0] = args[0];
+    r.fields()[1] = Value.bool_(args[1].truthy());
+    return Value.fromObj(r);
+}
+
+fn readerConditionalP(args: []Value) E!Value {
+    try arity(args, 1, 1, "reader-conditional?");
+    return Value.bool_(isHost(args[0], .ReaderConditional));
+}
+
 fn taggedLiteralP(args: []Value) E!Value {
     try arity(args, 1, 1, "tagged-literal?");
     return Value.bool_(isHost(args[0], .TaggedLiteral));
 }
 
 pub fn pr(b: *B, v: Value) E!bool {
+    if (isHost(v, .ReaderConditional)) {
+        try b.append(if (v.as(value.Record).fields()[1].truthy()) "#?@" else "#?");
+        try @import("printer.zig").prStr(b, v.as(value.Record).fields()[0], true);
+        return true;
+    }
     if (isHost(v, .TaggedLiteral)) {
         const printer = @import("printer.zig");
         try b.byte('#');
@@ -395,6 +430,8 @@ pub const entries = [_]Entry{
     .{ .name = "date-ms*", .f = instMs, .internal = true },
     .{ .name = "tagged-literal", .f = taggedLiteralF },
     .{ .name = "tagged-literal?", .f = taggedLiteralP },
+    .{ .name = "reader-conditional", .f = readerConditionalF },
+    .{ .name = "reader-conditional?", .f = readerConditionalP },
     .{ .name = "uuid-from-string*", .f = uuidFromString, .internal = true },
     .{ .name = "new-date*", .f = newDate, .internal = true },
 };

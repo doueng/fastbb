@@ -222,7 +222,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x40782c5d {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0x5fdcc6c6 {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -318,13 +318,28 @@
   "[[1000.0 -0.5 12345678901234567890N \"😀 x\" {\"k\" [[] {}]} false] \"[\\\"\\\\ud83d\\\\ude00\\\",1.0E10,0.3333333333333333,7,{\\\"a\\\":{\\\"b\\\":null}},[1],[2,3],\\\"kw\\\",\\\"sym\\\"]\" \"{\\\"a\\\":[1, 2, {\\\"b\\\":\\\"c\\\"}], \\\"d\\\":\\\"e\\\"}\\n\" {:x 1} {\"a\" 2, \"b\" 2} \"JSON error (end-of-file)\" \"{\\\"a\\\\/b\\\":1,\\\"d\\\":2}\" \"{\\\"a\\\":[null,1,2]}\" \"JSON error: cannot write Double NaN\"]",
   :out "",
   :exit 0},
+ :effects-bundled-edamame
+ {:value
+  "[[(defn f [x] {:a 1, (quote b) #{2}}) (fn* [%1#] (inc %1#)) (clojure.core/deref x) (clojure.core/sequence (clojure.core/seq (clojure.core/concat (clojure.core/list (quote a)) (clojure.core/list b)))) \"s\" 1.5M] ({:l 1, :c 1, :end-row 2, :end-col 4} {:l 2, :c 5, :end-row 2, :end-col 8}) 1 [\"EOF while reading, expected ) to match ( at [1,1]\" {:type :edamame/error, :row 1, :col 3, :edamame/expected-delimiter \")\", :edamame/opened-delimiter \"(\"}] [:user/a :xx/b #:k{:a 1} 31 1/2 -7N \\newline \\é #\"re\" ##Inf] #?(:clj 1) \"Map literal contains duplicate key: :a\" \"Set literal contains duplicate key: 1\" \"2020-01-01\" {:current foo, :meta nil, :requires ({:as c, :require true, :lib a.b} {:require true, :lib d, :refer [e]}), :aliases {c a.b}, :imports ()} [[1 2] (3) true] (fn [x] x) {:source \"(a b)\", :row 1, :col 1, :end-row 1, :end-col 6, :src \"(a b)\"}]",
+  :out "",
+  :exit 0},
  :effects-bundled-hiccup
  {:value
   "[\"<div class=\\\"a b\\\" id=\\\"main\\\" style=\\\"color:red;\\\">x<span></span><script>1&lt;2</script><i><ul><li>0</li><li>1</li></ul></div>\" \"<br /><p data-x=\\\"1\\\">t</p>\" \"<br><input checked>\" \"<p><a><b x=\\\"&quot;\\\">1</b></p>\" \"<br>\" \"ab\" \"/x%20y\"]",
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case5546596177307841917/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case12558729469786881080/lib\"]",
+  :out "",
+  :exit 0},
+ :effects-default-data-readers
+ {:value
+  "[(\"#'clojure.instant/read-instant-date\" \"#'clojure.uuid/default-uuid-reader\") java.util.Date #inst \"2020-01-01T00:00:00.000-00:00\" #uuid \"00000000-0000-0000-0000-000000000001\" \"#uuid data reader expected string\" #inst \"2021-01-01T00:00:00.000-00:00\"]",
+  :out "",
+  :exit 0},
+ :effects-deftype-macro-set-macro-meta
+ {:value
+  "[[[2 \"2\" :k] [3 \"23\" :k]] \"Invalid assignment target\" {:macro true, :arglists ([a] [a b]), :doc \"doc\", :name m} {:private true, :macro true, :arglists ([]), :name p} 22]",
   :out "",
   :exit 0},
  :effects-empty-append-uuid-ctor
@@ -348,7 +363,7 @@
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case9936675743749620315/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case16968533267755660452/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -385,7 +400,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x38e7a80a \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x736870b1 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -658,6 +673,11 @@
   :exit 0},
  :effects-proc-shutdown-hook
  {:value ":ok", :out "main\nhook ran\n", :exit 0},
+ :effects-reader-conditional-numbers-strings
+ {:value
+  "[#?(:clj 1) true (:clj 1) true clojure.lang.ReaderConditional true \"#?@(:a 1)\" :d false 1.5M java.math.BigDecimal 2M 1.5M [java.lang.NumberFormatException \"Character x is neither a decimal digit number, decimal point, nor \\\"e\\\" notation exponential mark.\"] 1.5M 1.50M [java.lang.NumberFormatException \"Character x is neither a decimal digit number, decimal point, nor \\\"e\\\" notation exponential mark.\"] 3.5M true false [1 2] true 255N clojure.lang.BigInt 8 8 0 7 -1 \"ff\" \"-11111111\" \"5\" \"5\" \"-1y2p0ij32e8e8\" \"z\" \\a \"Range [9, 5) out of bounds for length 5\" \"Range [-1, 2) out of bounds for length 5\" \"Range [3, 2) out of bounds for length 5\" \"Range [1, 9) out of bounds for length 5\" \"Range [0, 0 + 4) out of bounds for length 2\" \"Range [3, 2) out of bounds for length 5\" [\\e \"ello\" \"el\" \"he\" 2 3 false [java.lang.StringIndexOutOfBoundsException \"Index 3 out of bounds for length 3\"] [java.lang.StringIndexOutOfBoundsException \"Index 9 out of bounds for length 5\"]]]",
+  :out "",
+  :exit 0},
  :effects-reader-streams-child-lines
  {:value "[\"one\" \"two\" true]", :out "", :exit 0},
  :effects-sequence-inflate
@@ -740,7 +760,7 @@
  :gen-0028 {:value "-5", :out "", :exit 0},
  :gen-0029
  {:value
-  "#object[clojure.core$juxt$fn__5910 0x66f19d4d \"clojure.core$juxt$fn__5910@66f19d4d\"]",
+  "#object[clojure.core$juxt$fn__5910 0x601593b2 \"clojure.core$juxt$fn__5910@601593b2\"]",
   :out "",
   :exit 0},
  :gen-0030 {:value "(-10 -8 2)", :out "", :exit 0},
@@ -2378,7 +2398,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x2205152c \"sci.impl.fns$fun$arity_1__1522@2205152c\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x7c8270b8 \"sci.impl.fns$fun$arity_1__1522@7c8270b8\"]",
   :out "",
   :exit 0},
  :mined-c61f4456
@@ -2433,7 +2453,7 @@
  :mined-ccfe8b1b {:value "true", :out "", :exit 0},
  :mined-cd00f4ce
  {:value
-  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x446d2b81 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@446d2b81\"]",
+  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x46a9fc0 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@46a9fc0\"]",
   :out "",
   :exit 0},
  :mined-cd5b7f74 {:value "{:a 1}", :out "", :exit 0},
@@ -3038,6 +3058,11 @@
   "\"<h4 class=\\\"md\\\">Head</h4><p>- a <code>code</code> and <strong>bold</strong> &lt;x&gt;</p><pre class=\\\"code\\\">(+ 1 2)</pre><p>tail</p>\"",
   :out "",
   :exit 0},
+ :real-bbh-tool-use-shell-commands
+ {:value
+  "({:fn sh, :cmd \"jj st\"} {:fn $, :cmd \"ls ?\"} {:fn job, :cmd \"make\"} {:fn sh, :cmd \"git log\"})",
+  :out "",
+  :exit 0},
  :real-brain-web-item-page
  {:value
   "\"<!doctype html><html lang=\\\"en\\\"><head><meta charset=\\\"utf-8\\\" /><meta content=\\\"width=device-width,initial-scale=1\\\" name=\\\"viewport\\\" /><meta content=\\\"no-referrer\\\" name=\\\"referrer\\\" /><title>A &lt;b&gt; &amp; &quot;q&quot;</title><style>body{font:17px/1.45 Georgia,serif;background:#fff1e5;color:#33302e;max-width:44rem;margin:0 auto;padding:.6rem .9rem 3rem}\\na{color:#0d7680;text-decoration:none}h1{font-size:1.3rem;margin:.3rem 0 .6rem}h1 a{color:inherit}\\nnav,.meta,.chips,label,.pager{font:600 .74rem/1.6 system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase}\\nnav{display:flex;gap:1.1rem;border-bottom:1px solid #ccc1b7;padding-bottom:.45rem;margin-bottom:.7rem}\\nnav a{color:#66605c}nav a.on{color:#990f3d}\\nform.search{display:flex;gap:.4rem;margin:.6rem 0}\\ninput[type=search]{flex:1;font:inherit;padding:.5rem .6rem;border:1px solid #ccc1b7;border-radius:4px;background:#fffaf5;min-width:0}\\nbutton{font:600 .8rem system-ui,sans-serif;padding:0 .9rem;border:0;border-radius:4px;background:#33302e;color:#fff1e5}\\n.chips{display:flex;flex-wrap:wrap;gap:.35rem;margin:.8rem 0 .5rem}\\n.chips a{border:1px solid #b3a9a0;color:#4d4845;border-radius:999px;padding:.1rem .6rem}.tag{background:#f2dfce;color:#4d4845;border-radius:3px;padding:.05rem .45rem;white-space:nowrap;display:inline-block}\\n.chips a.on{background:#990f3d;border-color:#990f3d;color:#fff}\\narticle{border-bottom:1px solid #e6d9ce;padding:.65rem 0}\\narticle h2{font-size:1.02rem;margin:0;font-weight:normal;overflow-wrap:anywhere}article h2 a{color:#33302e}\\n.meta{color:#807973;margin-top:.15rem}.meta a{color:#807973}.meta .tag{margin-left:.3rem;text-transform:none;letter-spacing:0}\\n.meta a.dead{color:#990f3d}\\n.again{background:#f2dfce;border-radius:6px;padding:.5rem .7rem;margin:.6rem 0}.again article{border:0;padding:.2rem 0}.again .tag{background:#fff1e5}\\nform.add{display:flex;flex-direction:column;gap:.4rem}form.add input{font:inherit;padding:.5rem .6rem;border:1px solid #ccc1b7;border-radius:4px;background:#fffaf5}form.add button{padding:.7rem;margin-top:.5rem}\\n.summary{font-size:.92rem;margin:.25rem 0 0;color:#4d4845}\\n.pager{display:flex;justify-content:space-between;margin-top:1rem}\\n.count{color:#807973;font-size:.85rem;margin:.3rem 0}\\n.topics{columns:2;column-gap:1.5rem;padding:0;list-style:none}.topics li{break-inside:avoid;padding:.15rem 0}\\n.topics span{color:#66605c;font-size:.85rem}\\n.body{white-space:pre-wrap;font-size:.95rem}dl{font-size:.9rem}dt{font:600 .72rem system-ui,sans-serif;text-transform:uppercase;color:#807973;margin-top:.6rem}dd{margin:0;overflow-wrap:anywhere}</style></head><body><h1><a href=\\\"/\\\">Second brain</a></h1><nav><a href=\\\"/\\\">Recent</a><a href=\\\"/topics\\\">Topics</a><a href=\\\"/add\\\">Add</a></nav><article><h2><a href=\\\"/item/7\\\">A &lt;b&gt; &amp; &quot;q&quot;</a></h2><div class=\\\"meta\\\"><a href=\\\"https://x.org/a?b=1&amp;c=2\\\" rel=\\\"noreferrer\\\">x.org</a> · 2023-11-14 · pocket, chrome<a class=\\\"tag\\\" href=\\\"/?tag=clj\\\">clj</a><a class=\\\"tag\\\" href=\\\"/?tag=web\\\">web</a></div></article><dl><dt>Link</dt><dd><a href=\\\"https://x.org/a?b=1&amp;c=2\\\" rel=\\\"noreferrer\\\">https://x.org/a?b=1&amp;c=2</a></dd><dt>Saved</dt><dd>2023-11-14 · pocket · f</dd></dl><div class=\\\"body\\\">text</div></body></html>\"",
@@ -3064,6 +3089,8 @@
  {:value "(\"cmp-table\" \"prehide-list\" \"prehide-selectors\")",
   :out "",
   :exit 0},
+ :real-pbt-cover-instrument
+ {:value "[30 {:hit 0, :total 30}]", :out "", :exit 0},
  :real-rexg-load-model {:value "75", :out "", :exit 0},
  :real-rexg-replies
  {:value "[{[:osc \"11\"] [0]} \"kz\"]", :out "", :exit 0}}

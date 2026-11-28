@@ -261,7 +261,7 @@ fn subsF(args: []Value) E!Value {
     const s = args[0].as(value.Str);
     const start = try num.toLong(args[1]);
     const end = if (args.len == 3) try num.toLong(args[2]) else s.units;
-    if (start < 0 or end > s.units or start > end) return err.throwf(.StringIndexOutOfBoundsException, "begin {d}, end {d}, length {d}", .{ start, end, s.units });
+    if (start < 0 or end > s.units or start > end) return err.throwf(.StringIndexOutOfBoundsException, "Range [{d}, {d}) out of bounds for length {d}", .{ start, end, s.units });
     const a = str.byteOffset(s, @intCast(start));
     const z = str.byteOffset(s, @intCast(end));
     return str.fromBytes(s.bytes()[a..z]);
@@ -968,12 +968,27 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
             try writeTo(target, sv.bytes()[str.byteOffset(sv, @intCast(off))..str.byteOffset(sv, @intCast(off + len))]);
             return if (is(method, "append")) target else .nil;
         }
+        if (is(method, "deleteCharAt") and args.len == 1) {
+            const whole = try str.fromBytes(sbString(target));
+            const wv = whole.as(value.Str);
+            const i = try num.toLong(args[0]);
+            if (i < 0 or i >= wv.units) return err.throwf(.StringIndexOutOfBoundsException, "Index {d} out of bounds for length {d}", .{ i, wv.units });
+            const a = str.byteOffset(wv, @intCast(i));
+            const b2 = str.byteOffset(wv, @intCast(i + 1));
+            sb.len = 0;
+            try sbAppend(sb, wv.bytes()[0..a]);
+            try sbAppend(sb, wv.bytes()[b2..]);
+            return target;
+        }
         if (is(method, "reverse")) {
             const r = try reverseStr(@constCast(&[_]Value{try str.fromBytes(sbString(target))}));
             sb.len = 0;
             try sbAppend(sb, str.bytesOf(r));
             return target;
         }
+        // CharSequence's reads and StringBuilder's own, on its text
+        const reads = [_][]const u8{ "charAt", "substring", "subSequence", "indexOf", "lastIndexOf", "isEmpty", "codePointAt", "getChars", "chars" };
+        for (reads) |r| if (is(method, r)) return stringMethod(try str.fromBytes(sbString(target)), method, args);
         return null;
     }
     const sv = target.as(value.Str);
@@ -983,7 +998,7 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
     if (is(method, "isBlank")) return try blankP(@constCast(&[_]Value{target}));
     if (is(method, "charAt") and args.len == 1) {
         const i = try num.toLong(args[0]);
-        if (i < 0 or i >= sv.units) return err.throwf(.StringIndexOutOfBoundsException, "index {d}, length {d}", .{ i, sv.units });
+        if (i < 0 or i >= sv.units) return err.throwf(.StringIndexOutOfBoundsException, "Index {d} out of bounds for length {d}", .{ i, sv.units });
         return Value.makeChar(str.charAt(sv, @intCast(i)));
     }
     if (is(method, "substring")) {
@@ -1038,7 +1053,8 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
         const at = try num.toLong(args[3]);
         if (!args[2].is(.array)) return err.throwf(.IllegalArgumentException, "getChars takes a char[]", .{});
         const dst = args[2].as(value.Array).items();
-        if (from < 0 or to > sv.units or from > to or at < 0 or at + (to - from) > dst.len) return err.throwf(.StringIndexOutOfBoundsException, "begin {d}, end {d}, length {d}", .{ from, to, sv.units });
+        if (from < 0 or to > sv.units or from > to) return err.throwf(.StringIndexOutOfBoundsException, "Range [{d}, {d}) out of bounds for length {d}", .{ from, to, sv.units });
+        if (at < 0 or at + (to - from) > dst.len) return err.throwf(.StringIndexOutOfBoundsException, "Range [{d}, {d} + {d}) out of bounds for length {d}", .{ at, at, to - from, dst.len });
         var k: i64 = from;
         while (k < to) : (k += 1) dst[@intCast(at + k - from)] = Value.makeChar(str.charAt(sv, @intCast(k)));
         return .nil;

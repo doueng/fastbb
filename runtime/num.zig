@@ -291,6 +291,20 @@ pub fn arith(op: Op, a: Value, b: Value, promote: bool) E!Value {
     }
 }
 
+/// new BigDecimal(String) and (bigdec s): the text as Java accepts it, held
+/// as the reader holds an M literal (its double and its text).
+pub fn bigDecOfString(s: []const u8) E!Value {
+    for (s, 0..) |c, i| {
+        const ok = std.ascii.isDigit(c) or c == '.' or c == 'e' or c == 'E' or ((c == '-' or c == '+') and (i == 0 or s[i - 1] == 'e' or s[i - 1] == 'E'));
+        if (!ok) return err.throwf(.NumberFormatException, "Character {c} is neither a decimal digit number, decimal point, nor \"e\" notation exponential mark.", .{c});
+    }
+    const d = std.fmt.parseFloat(f64, s) catch return err.throwf(.NumberFormatException, "No digits found.", .{});
+    const o = try heap.alloc(value.BigDec, 0);
+    o.v = d;
+    o.text = try str.fromBytes(if (s.len > 0 and s[0] == '+') s[1..] else s);
+    return Value.fromObj(o);
+}
+
 pub fn makeBigDec(d: f64) E!Value {
     const o = try heap.alloc(value.BigDec, 0);
     o.v = d;

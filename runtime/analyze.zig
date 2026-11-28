@@ -645,6 +645,7 @@ fn analyzeSpecial(s: *value.Symbol, items: []Value, form: Value, ctx: *FnCtx) E!
     if (s == syms.try_) return analyzeTry(items, ctx);
     if (s == syms.set) {
         if (items.len != 3) return err.exInfo("Malformed assignment, expecting (set! target val)", .{}, .nil);
+        if (!items[1].is(.symbol)) return err.exInfo("Invalid assignment target", .{}, .nil);
         const g = try resolveGlobal(items[1], true);
         if (!g.is(.var_)) return err.exInfo("Invalid assignment target", .{}, .nil);
         return node(.{ .set_var = .{ .v = g.as(value.Var), .val = try analyzeNoRecur(items[2], ctx) } });

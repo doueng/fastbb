@@ -260,4 +260,15 @@
   :layer :real,
   :cp "/home/engstrand/guix/desktop/build/chrome/cookie-autoaccept/src",
   :program
-  "(require 'cookie-autoaccept.data) (sort (map str (keys (ns-publics 'cookie-autoaccept.data))))"}]
+  "(require 'cookie-autoaccept.data) (sort (map str (keys (ns-publics 'cookie-autoaccept.data))))"}
+ {:id :real-pbt-cover-instrument,
+ :layer :real,
+ :cp "/home/engstrand/guix/desktop/build/pbt/src",
+ :program
+ "(require '[pbt.cover :as c]) (c/reset-counts!) (let [n (c/instrument! 'pbt.guard)] [n (select-keys (c/snapshot {'pbt.guard :all}) [:hit :total])])"}
+ {:id :real-bbh-tool-use-shell-commands,
+ :layer :real,
+ :cp
+ "/home/engstrand/guix/desktop/build/bbh/eval:/home/engstrand/guix/desktop/build/bbh/src",
+ :program
+ "(require '[bbh.tool-use :as t]) (t/shell-commands \"(sh \\\"jj\\\" \\\"st\\\") ($ (str \\\"ls \\\" dir)) #?(:clj (job \\\"make\\\" {:x 1})) (defn f [] (sh \\\"git log\\\")) ::kw #(inc %)\")"}]

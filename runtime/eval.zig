@@ -636,6 +636,14 @@ noinline fn evVector(items: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
 }
 
 noinline fn evHostCall(method: []const u8, target_node: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    if (args.len > limits.host_args_inline) return evHostCallLong(method, target_node, args, fr, cl);
+    const target = try ev(target_node, fr, cl);
+    var tmp: [limits.host_args_inline]Value = undefined;
+    for (args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
+    return interop.callMethod(target, method, tmp[0..args.len]);
+}
+
+noinline fn evHostCallLong(method: []const u8, target_node: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     const target = try ev(target_node, fr, cl);
     var tmp: [limits.host_args_max]Value = undefined;
     std.debug.assert(args.len <= tmp.len);
@@ -644,6 +652,13 @@ noinline fn evHostCall(method: []const u8, target_node: *Node, args: []*Node, fr
 }
 
 noinline fn evNew(class: Value, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    if (args.len > limits.host_args_inline) return evNewLong(class, args, fr, cl);
+    var tmp: [limits.host_args_inline]Value = undefined;
+    for (args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
+    return interop.construct(class, tmp[0..args.len]);
+}
+
+noinline fn evNewLong(class: Value, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     var tmp: [limits.host_args_max]Value = undefined;
     std.debug.assert(args.len <= tmp.len);
     for (args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
