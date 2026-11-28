@@ -38,7 +38,7 @@ pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     return Value.fromObj(n);
 }
 
-const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_fiber.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_net.zig").entries, &@import("lib_proc.zig").entries, &@import("lib_zip.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries, &@import("lib_crypto.zig").entries };
+const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_fiber.zig").entries, &@import("lib_ffi.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_net.zig").entries, &@import("lib_proc.zig").entries, &@import("lib_zip.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries, &@import("lib_crypto.zig").entries };
 
 fn findEntry(name: []const u8) ?*const Entry {
     inline for (all_tables) |t| {

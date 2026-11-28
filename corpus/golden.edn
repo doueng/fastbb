@@ -309,12 +309,26 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case14690773846617714666/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case2930340117857251749/lib\"]",
+  :out "",
+  :exit 0},
+ :effects-ffi-errors
+ {:value
+  "[\"babashka.ffi: the pointer at address 4096 has size 0; give it a size with reinterpret\" \"Already closed\" \"babashka.ffi: expected a pointer (a MemorySegment), got 5. Wrap a raw address with (ffi/segment addr)\" \"babashka.ffi: abs expects 1 args, got 2\" \"babashka.ffi: alloc takes an integer alignment, got :x\" \"babashka.ffi: :void is not an argument type: [:void]\"]",
+  :out "",
+  :exit 0},
+ :effects-ffi-libc
+ {:value
+  "[6 5 9 \"42-x-3.14\" -7 4294967289 1.5 [104 105 0] \"hi\" 64 4 8 true true false]",
+  :out "",
+  :exit 0},
+ :effects-ffi-sqlite-callback
+ {:value "[0 [[\"1\" \"x\"] [\"2\" \"yé\"]] [100 3 \"x,yé\"]]",
   :out "",
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case1824127741240415194/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case14566615525226701412/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -351,7 +365,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x8e7e13f \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x703f3533 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable

@@ -295,6 +295,21 @@ fn pollParked() E!void {
 /// When the running fiber's slice began (its last switch in).
 var slice_start: i64 = 0;
 
+/// A slice that does not end until releaseSlice: lib_ffi holds one over a C
+/// call, so a callback from C into Clojure is never preempted and another
+/// fiber cannot enter the same library meanwhile. preempt's own test does
+/// it; a separate check there costs loop-sum 12% (it stops preempt being
+/// inlined into the evaluator).
+pub fn holdSlice() i64 {
+    const s = slice_start;
+    slice_start = std.math.maxInt(i64);
+    return s;
+}
+
+pub fn releaseSlice(s: i64) void {
+    slice_start = s;
+}
+
 /// The evaluator calls this now and then (eval.tick). Once the running
 /// fiber has had limits.fiber_slice_ms, a poll that does not wait wakes the
 /// fibers whose descriptor or deadline is done, and the ready ones run

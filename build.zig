@@ -5,7 +5,11 @@ const std = @import("std");
 // which keeps assertions on; without --release it is a Debug build, 7x slower.
 //
 // Regex is PCRE2 with its JIT (docs/design.html), compiled from source into
-// the binary so fbb stays one static file. -Dpcre2=DIR names the unpacked
+// the binary so fbb stays one static file. So is SQLite, which babashka.ffi
+// finds in the binary (runtime/lib_ffi.zig), since a static fbb cannot
+// dlopen libsqlite3; -Dsqlite=DIR names the unpacked sqlite-autoconf
+// source (`guix build --source sqlite`), by default
+// ~/.cache/fastbb/src/sqlite-autoconf-3530400. -Dpcre2=DIR names the unpacked
 // pcre2 source; the default is where `guix build --source pcre2` was
 // unpacked for development, ~/.cache/fastbb/src/pcre2-10.47.
 pub fn build(b: *std.Build) void {
@@ -14,6 +18,8 @@ pub fn build(b: *std.Build) void {
     const home = b.graph.env_map.get("HOME") orelse "/";
     const pcre2_dir = b.option([]const u8, "pcre2", "unpacked pcre2 source directory") orelse
         b.pathJoin(&.{ home, ".cache/fastbb/src/pcre2-10.47" });
+    const sqlite_dir = b.option([]const u8, "sqlite", "unpacked sqlite-autoconf source directory") orelse
+        b.pathJoin(&.{ home, ".cache/fastbb/src/sqlite-autoconf-3530400" });
 
     const mod = b.createModule(.{
         .root_source_file = b.path("runtime/main.zig"),
@@ -28,6 +34,7 @@ pub fn build(b: *std.Build) void {
         .strip = b.option(bool, "strip", "strip debug info (default false)"),
     });
     addPcre2(b, mod, pcre2_dir);
+    addSqlite(b, mod, sqlite_dir);
     const exe = b.addExecutable(.{ .name = "fbb", .root_module = mod, .linkage = .static });
     // build/fbb is the runtime with its core image appended (runtime/image.zig):
     // the raw binary boots from core.clj and saves the image, which then
@@ -62,6 +69,26 @@ const pcre2_sources = [_][]const u8{
     "pcre2_substring.c",     "pcre2_tables.c",       "pcre2_ucd.c",         "pcre2_valid_utf.c",
     "pcre2_xclass.c",        "pcre2_error.c",
 };
+
+/// SQLite's amalgamation, with the options Guix's libsqlite3 has that change
+/// what SQL does (DQS=0, SECURE_DELETE, FTS, R-Tree, math functions), single
+/// threaded (fibers share the one OS thread, and a mutex held by a parked
+/// fiber would deadlock the next) and without extension loading.
+fn addSqlite(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
+    mod.addIncludePath(.{ .cwd_relative = dir });
+    const flags = [_][]const u8{
+        "-DSQLITE_THREADSAFE=0",              "-DSQLITE_OMIT_LOAD_EXTENSION",
+        "-DSQLITE_DEFAULT_MEMSTATUS=0",       "-DSQLITE_DQS=0",
+        "-DSQLITE_SECURE_DELETE",             "-DSQLITE_ENABLE_FTS3",
+        "-DSQLITE_ENABLE_FTS3_PARENTHESIS",   "-DSQLITE_ENABLE_FTS4",
+        "-DSQLITE_ENABLE_FTS5",               "-DSQLITE_ENABLE_RTREE",
+        "-DSQLITE_ENABLE_MATH_FUNCTIONS",     "-DSQLITE_ENABLE_COLUMN_METADATA",
+        "-DSQLITE_ENABLE_DBSTAT_VTAB",        "-DSQLITE_ENABLE_PERCENTILE",
+        "-DSQLITE_ENABLE_UNLOCK_NOTIFY",      "-DSQLITE_TEMP_STORE=1",
+        "-fno-sanitize=undefined",
+    };
+    mod.addCSourceFile(.{ .file = .{ .cwd_relative = b.pathJoin(&.{ dir, "sqlite3.c" }) }, .flags = &flags });
+}
 
 fn addPcre2(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
     const src = b.pathJoin(&.{ dir, "src" });

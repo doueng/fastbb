@@ -52,6 +52,7 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.main", .src = @embedFile("clj/main.clj") },
     .{ .name = "babashka.classes", .src = @embedFile("clj/babashka_classes.clj") },
     .{ .name = "babashka.wait", .src = @embedFile("clj/babashka_wait.clj") },
+    .{ .name = "babashka.ffi", .src = @embedFile("clj/ffi.clj") },
     .{ .name = "babashka.fs", .src = @embedFile("clj/babashka_fs.clj") },
     .{ .name = "babashka.process", .src = @embedFile("clj/babashka_process.clj") },
     .{ .name = "clojure.java.shell", .src = @embedFile("clj/java_shell.clj") },
