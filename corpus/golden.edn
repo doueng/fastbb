@@ -309,12 +309,12 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case3081027825558500317/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case14690773846617714666/lib\"]",
   :out "",
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case259977998325749803/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case1824127741240415194/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -351,7 +351,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x27274aee \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x8e7e13f \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -647,6 +647,8 @@
  :effects-threads-semaphore {:value "1", :out "", :exit 0},
  :effects-threads-socket-self {:value "\"echo hi\"", :out "", :exit 0},
  :effects-threads-swap-contended {:value "160000", :out "", :exit 0},
+ :effects-unix-server-channel
+ {:value "[\"got hi\" true :closed]", :out "", :exit 0},
  :effects-unix-socket-channel
  {:value "[\"echo:hi\" nil true :refused]", :out "", :exit 0},
  :gen-0000 {:value "#{15 -15}", :out "", :exit 0},

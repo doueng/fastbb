@@ -747,7 +747,9 @@
     (vswap! (fastbb.impl/field* sel 0) update :keys conj k)
     k))
 
-(declare SocketChannelImpl)
+(declare SocketChannelImpl UnixDomainSocketAddress)
+
+(defenum StandardProtocolFamily "java.net.StandardProtocolFamily" ["INET" "INET6" "UNIX"])
 
 (defhost ServerSocketChannelImpl "sun.nio.ch.ServerSocketChannelImpl" [st]
   {:ifaces [java.io.Closeable]}
@@ -755,8 +757,14 @@
   (isBlocking [_] (:blocking @st true))
   (setOption [this _ _] this)
   (bind [this addr] (.bind this addr 50))
-  (bind [this addr backlog] (let [[h p] (if addr (endpoint addr) [nil 0])] (listen! st h p backlog)) this)
-  (getLocalAddress [_] (InetSocketAddress. "0.0.0.0" (fastbb.impl/sock-port* (fd! st) true)))
+  (bind [this addr backlog]
+    (if (instance? UnixDomainSocketAddress addr)
+      (vswap! st assoc :fd (fastbb.impl/sock-listen-unix* (str (.getPath addr)) (or backlog 50)) :unix addr)
+      (let [[h p] (if addr (endpoint addr) [nil 0])] (listen! st h p backlog)))
+    this)
+  (getLocalAddress [_]
+    (when (:closed @st) (throw (java.nio.channels.ClosedChannelException.)))
+    (or (:unix @st) (InetSocketAddress. "0.0.0.0" (fastbb.impl/sock-port* (fd! st) true))))
   (register [this sel ops] (register! this sel ops nil))
   (register [this sel ops att] (register! this sel ops att))
   (accept [_]
@@ -813,10 +821,14 @@
                                       "newOutputStream" (fn [ch] (new* SocketOutputStream (fastbb.impl/field* ch 0)))})
 
 (def ServerSocketChannel (fastbb.host/interface* "java.nio.channels.ServerSocketChannel"))
-(fastbb.impl/host-statics!* ServerSocketChannel {"open" (fn [] (new* ServerSocketChannelImpl (volatile! {:blocking true})))})
+;; open takes a protocol family too (UNIX for a Unix domain socket).
+(fastbb.impl/host-statics!* ServerSocketChannel {"open" (fn ([] (new* ServerSocketChannelImpl (volatile! {:blocking true})))
+                                                           ([_family] (new* ServerSocketChannelImpl (volatile! {:blocking true}))))})
 (def SocketChannel (fastbb.host/interface* "java.nio.channels.SocketChannel"))
 (fastbb.impl/host-statics!* SocketChannel {"open" (fn ([] (new* SocketChannelImpl (volatile! {:blocking true})))
-                                                     ([addr] (doto (new* SocketChannelImpl (volatile! {:blocking true})) (.connect addr))))})
+                                                     ([x] (if (instance? StandardProtocolFamily x)
+                                                            (new* SocketChannelImpl (volatile! {:blocking true}))
+                                                            (doto (new* SocketChannelImpl (volatile! {:blocking true})) (.connect x)))))})
 
 ;; ---------------------------------------------------------------- javax.net.ssl
 ;; An SSLSocket's handshake is a TLS connection of its own (tls-handshake*),

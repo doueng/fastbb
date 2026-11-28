@@ -757,4 +757,9 @@
   :layer :effects,
   :tags #{:threads},
   :program
-  "(require '[babashka.process :as p]) (let [f (future (dotimes [_ 5] (p/sh \"true\")) :child-done) n (loop [i 0] (if (future-done? f) i (recur (inc i))))] [@f (pos? n)])"}]
+  "(require '[babashka.process :as p]) (let [f (future (dotimes [_ 5] (p/sh \"true\")) :child-done) n (loop [i 0] (if (future-done? f) i (recur (inc i))))] [@f (pos? n)])"}
+ {:id :effects-unix-server-channel,
+  :layer :effects,
+  :tags #{:net :threads},
+  :program
+  "(require '[clojure.string :as str]) (import '[java.net StandardProtocolFamily UnixDomainSocketAddress] '[java.nio.channels ServerSocketChannel SocketChannel Channels]) (let [p (str \"/tmp/t249-\" (System/nanoTime) \".sock\") ss (doto (ServerSocketChannel/open StandardProtocolFamily/UNIX) (.bind (UnixDomainSocketAddress/of p))) t (future (with-open [c (.accept ss)] (let [in (java.io.BufferedReader. (java.io.InputStreamReader. (Channels/newInputStream c))) out (Channels/newOutputStream c)] (.write out (.getBytes (str \"got \" (.readLine in) \"\\n\"))) (.flush out)))) ch (doto (SocketChannel/open StandardProtocolFamily/UNIX) (.connect (UnixDomainSocketAddress/of p))) out (Channels/newOutputStream ch) in (java.io.BufferedReader. (java.io.InputStreamReader. (Channels/newInputStream ch)))] (.write out (.getBytes \"hi\\n\")) (.flush out) (let [l (.readLine in) a (str (.getLocalAddress ss))] @t (.close ch) (.close ss) (java.nio.file.Files/delete (java.nio.file.Paths/get p (into-array String []))) [l (str/ends-with? a \".sock\") (try (.getLocalAddress ss) (catch java.nio.channels.ClosedChannelException _ :closed))]))"}]

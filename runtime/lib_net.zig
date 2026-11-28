@@ -450,6 +450,24 @@ fn sockConnectUnix(args: []Value) E!Value {
     return num.makeLong(fd);
 }
 
+/// (sock-listen-unix* path backlog) -> a descriptor listening on a Unix
+/// domain socket made at path; BindException when path exists, as Java's.
+fn sockListenUnix(args: []Value) E!Value {
+    try arity(args, 2, "sock-listen-unix*");
+    const path = try strArg(args[0], "path");
+    const addr = std.net.Address.initUnix(path) catch return err.throwf(.SocketException, "Unix domain path too long", .{});
+    const fd = posix.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch
+        return err.throwf(.SocketException, "socket failed", .{});
+    errdefer posix.close(fd);
+    posix.bind(fd, &addr.any, addr.getOsSockLen()) catch |e| switch (e) {
+        error.AddressInUse => return err.throwf(.BindException, "Address already in use", .{}),
+        else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
+    };
+    const backlog: u31 = @intCast(@max(1, @min(try num.toLong(args[1]), 4096)));
+    posix.listen(fd, backlog) catch return err.throwf(.SocketException, "listen failed", .{});
+    return num.makeLong(fd);
+}
+
 /// (sock-listen* host port backlog) -> a listening descriptor, with
 /// SO_REUSEADDR as Java's ServerSocket sets it.
 fn sockListen(args: []Value) E!Value {
@@ -550,6 +568,7 @@ pub const entries = [_]Entry{
     .{ .name = "sock-write*", .f = sockWrite, .internal = true },
     .{ .name = "sock-close*", .f = sockClose, .internal = true },
     .{ .name = "sock-listen*", .f = sockListen, .internal = true },
+    .{ .name = "sock-listen-unix*", .f = sockListenUnix, .internal = true },
     .{ .name = "sock-connect-unix*", .f = sockConnectUnix, .internal = true },
     .{ .name = "sock-port*", .f = sockPort, .internal = true },
     .{ .name = "sock-accept*", .f = sockAccept, .internal = true },
