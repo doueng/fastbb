@@ -12,6 +12,9 @@
             [fastbb.bench :as bench]))
 
 (def timeout-ms 10000)
+;; A case that names a URL may wait on the network: badssl.com's TLS alone
+;; takes 2 s a request on some days.
+(def network-timeout-ms 30000)
 (def parallelism 4)
 (def out-max-chars 20000)
 
@@ -37,10 +40,11 @@
     (try
       (spit prog program)
       (spit wrap (wrapper prog out))
-      (let [t0 (System/nanoTime)
+      (let [limit (if (re-find #"https?://" program) network-timeout-ms timeout-ms)
+            t0 (System/nanoTime)
             proc (apply p/process {:dir (str dir) :out :string :err :string :in ""}
                         (concat (:cmd runtime) (when cp ["-cp" cp]) [wrap]))
-            done (deref proc timeout-ms ::timeout)
+            done (deref proc limit ::timeout)
             ms (/ (- (System/nanoTime) t0) 1e6)]
         (if (= ::timeout done)
           (do (p/destroy-tree proc) {:crash :timeout :ms ms})
