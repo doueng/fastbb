@@ -266,13 +266,59 @@
 
 (defn- file-bytes [path] (or (fastbb.impl/file-read-bytes* path) (byte-array 0)))
 
-(defhost FileChannelImpl "sun.nio.ch.FileChannelImpl" [path writable pos]
-  {}
+;; File locks are POSIX record locks on a descriptor the channel opens for
+;; its first lock (fastbb.impl/fd-lock*, fcntl as the JVM's), so they exclude
+;; bb's as well as other fastbb processes. As in one JVM, a second lock on a
+;; file this process has locked throws OverlappingFileLockException, and
+;; closing the channel releases its lock.
+(defonce ^:private held-locks (atom #{}))
+
+(defhost FileLockImpl "sun.nio.ch.FileLockImpl" [ch path lk valid shared]
+  {:ifaces [java.io.Closeable]}
+  (isValid [_] (boolean @valid))
+  (isShared [_] shared)
+  (channel [_] ch)
+  (acquiredBy [_] ch)
+  (position [_] 0)
+  (size [_] Long/MAX_VALUE)
+  (release [_]
+    (when @valid
+      (vreset! valid false)
+      (swap! held-locks disj path)
+      (when-let [fd (:fd @lk)] (fastbb.impl/fd-lock* fd 2 false)))
+    nil)
+  (close [this] (.release this))
+  (toString [_] (str "sun.nio.ch.FileLockImpl[0:" Long/MAX_VALUE " " (if shared "shared" "exclusive") " " (if @valid "valid" "invalid") "]")))
+
+(defn- channel-lock [ch path writable lk shared wait]
+  (when (and (not shared) (not writable)) (throw (java.nio.channels.NonWritableChannelException.)))
+  (when (@held-locks path) (throw (java.nio.channels.OverlappingFileLockException.)))
+  (let [fd (or (:fd @lk)
+               (:fd (vreset! lk {:fd (fastbb.impl/fd-open* path (if shared 0 2))})))]
+    (when (fastbb.impl/fd-lock* fd (if shared 0 1) wait)
+      (swap! held-locks conj path)
+      (let [valid (volatile! true)]
+        (vswap! lk assoc :valid valid)
+        (new* FileLockImpl ch path lk valid shared)))))
+
+(defhost FileChannelImpl "sun.nio.ch.FileChannelImpl" [path writable pos lk]
+  {:ifaces [java.io.Closeable]}
   (size [_] (alength (file-bytes path)))
   (position [_] @pos)
   (position [this n] (vreset! pos n) this)
-  (isOpen [_] true)
-  (close [_] nil)
+  (isOpen [_] (not (:closed @lk)))
+  (lock [this] (channel-lock this path writable lk false true))
+  (lock [this _p _n shared] (channel-lock this path writable lk (boolean shared) true))
+  (tryLock [this] (channel-lock this path writable lk false false))
+  (tryLock [this _p _n shared] (channel-lock this path writable lk (boolean shared) false))
+  (close [_]
+    (let [{:keys [fd valid]} @lk]
+      (when (and valid @valid)
+        (vreset! valid false)
+        (swap! held-locks disj path))
+      (when fd (fastbb.impl/fd-close* fd))
+      (vreset! lk {:closed true})
+      nil))
   (map [_ mode p n]
     (let [whole (file-bytes path)
           rw (= (str mode) "READ_WRITE")
@@ -296,7 +342,7 @@
                 (fastbb.impl/file-write-bytes* path (byte-array 0) false)
                 (throw (java.io.FileNotFoundException. (str path " (No such file or directory)")))))
             (new* RandomAccessFile path writable (volatile! 0))))}
-  (getChannel [_] (new* FileChannelImpl path writable pos))
+  (getChannel [_] (new* FileChannelImpl path writable pos (volatile! nil)))
   (length [_] (alength (file-bytes path)))
   (getFilePointer [_] @pos)
   (seek [_ n] (vreset! pos n) nil)
@@ -304,6 +350,8 @@
     (let [a (file-bytes path) p @pos]
       (if (< p (alength a)) (do (vswap! pos inc) (bit-and (aget a p) 0xff)) -1)))
   (read [this dst] (.read this dst 0 (alength dst)))
+  (readFully [this dst] (fastbb.jdk/read-fully this dst))
+  (readFully [this dst o n] (fastbb.jdk/read-fully this dst o n))
   (read [_ dst o n]
     (let [a (file-bytes path) p @pos k (max 0 (min n (- (alength a) p)))]
       (if (and (zero? k) (pos? n))

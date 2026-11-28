@@ -78,8 +78,17 @@ const Pump = struct {
 
 var pumps: [limits.pumps_max]Pump = [_]Pump{.{}} ** limits.pumps_max;
 
+/// A free pump. With none, waits for another fiber's pump to be taken, as
+/// bb has no such limit (lint.bb runs every check's processes at once);
+/// gives up after limits.pump_wait_ms, or at once with no other fiber.
 fn pumpSlot() E!usize {
-    for (&pumps, 0..) |*p, i| if (!p.used) return i;
+    const fiber = @import("lib_fiber.zig");
+    const deadline = std.time.milliTimestamp() + limits.pump_wait_ms;
+    while (true) {
+        for (&pumps, 0..) |*p, i| if (!p.used) return i;
+        if (!fiber.others() or std.time.milliTimestamp() > deadline) break;
+        _ = try fiber.park(0, -1, 0, 5);
+    }
     return err.throwf(.IOException, "too many process streams pumped at once (limits.pumps_max {d})", .{limits.pumps_max});
 }
 
@@ -176,6 +185,8 @@ pub fn hasWork() bool {
 /// (negative: no limit). Ready pumps are serviced; the first ready
 /// watched descriptor gets a fiber running its hook.
 pub fn pollRound(waits: []posix.pollfd, ms: i32) E!void {
+    sweepChildren();
+    defer sweepChildren();
     const cap = limits.fibers_max + limits.pumps_max + limits.watch_fds_max;
     var fds: [cap]posix.pollfd = undefined;
     var owner: [cap]?*Pump = undefined;
@@ -465,6 +476,35 @@ fn fdOpen(args: []Value) E!Value {
     return num.makeLong(fd);
 }
 
+/// (fd-lock* fd kind wait?) -> a POSIX record lock on all of fd's file, as
+/// the JVM's FileChannel.lock and tryLock take one (fcntl), so a bb and a
+/// fastbb process exclude each other: kind 0 shared, 1 exclusive, 2
+/// unlocks. True once held; false when another process holds a conflicting
+/// lock and wait? is false. With wait? it blocks, as Java's lock does.
+fn fdLock(args: []Value) E!Value {
+    try arity(args, 3, "fd-lock*");
+    const fd = try fdArg(args[0]);
+    const kind = try num.toLong(args[1]);
+    // <fcntl.h> on Linux: F_SETLK 6, F_SETLKW 7; F_RDLCK 0, F_WRLCK 1, F_UNLCK 2.
+    var fl = std.mem.zeroes(linux.Flock);
+    fl.type = switch (kind) {
+        0 => 0,
+        1 => 1,
+        else => 2,
+    };
+    fl.whence = 0;
+    const cmd: i32 = if (args[2].truthy() and kind != 2) 7 else 6;
+    while (true) {
+        const rc = linux.fcntl(fd, cmd, @intFromPtr(&fl));
+        switch (linux.E.init(rc)) {
+            .SUCCESS => return .true,
+            .AGAIN, .ACCES => return .false,
+            .INTR => continue,
+            else => |e| return err.throwf(.IOException, "{s}", .{strerror(@intCast(@intFromEnum(e)))}),
+        }
+    }
+}
+
 // ---------------------------------------------------------------- processes
 
 var live_children: u32 = 0;
@@ -580,6 +620,8 @@ fn procSpawn(args: []Value) E!Value {
         return execFailed(prog, args[2], code);
     }
     live_children += 1;
+    // A recycled pid: an old child's code is not this one's.
+    if (reapedEntry(pid)) |r| r.* = .{};
     const pidfd_rc = linux.pidfd_open(pid, 0);
     const pidfd: i64 = if (linux.E.init(pidfd_rc) == .SUCCESS) @intCast(pidfd_rc) else -1;
     if (pidfd >= 0) _ = posix.fcntl(@intCast(pidfd), posix.F.SETFD, posix.FD_CLOEXEC) catch {};
@@ -617,10 +659,55 @@ fn exitCode(status: u32) i64 {
     return 0x80;
 }
 
-fn reaped(pid: posix.pid_t, status: u32) E!Value {
-    _ = pid;
-    if (live_children > 0) live_children -= 1;
-    return num.makeLong(exitCode(status));
+/// Children reaped lately and their exit codes: two fibers can wait on one
+/// child (a future and the main fiber), and the one that reaps it second
+/// gets ECHILD, which std's posix.waitpid takes for unreachable.
+const Reaped = struct { pid: posix.pid_t = 0, code: i64 = 0, closed: bool = false };
+var reaped_tab: [256]Reaped = [_]Reaped{.{}} ** 256;
+
+fn reapedEntry(pid: posix.pid_t) ?*Reaped {
+    for (&reaped_tab) |*r| if (r.pid == pid) return r;
+    return null;
+}
+
+/// Reaps every child that has exited, as the JVM's reaper thread does, so
+/// one nobody waits for (killed with its tree, or run and forgotten) does
+/// not stay a zombie; a later wait finds its code in reaped_tab. Each poll
+/// round runs it while children live.
+pub fn sweepChildren() void {
+    while (live_children > 0) {
+        var status: u32 = 0;
+        const rc = linux.waitpid(-1, &status, posix.W.NOHANG);
+        if (linux.E.init(rc) != .SUCCESS or rc == 0) return;
+        live_children -= 1;
+        reaped_tab[reaped_next] = .{ .pid = @intCast(rc), .code = exitCode(status) };
+        reaped_next = (reaped_next + 1) % reaped_tab.len;
+    }
+}
+var reaped_next: usize = 0;
+
+/// The child's exit code once it has exited, reaping it, or null while it
+/// runs (only with W.NOHANG).
+fn reap(pid: posix.pid_t, flags: u32) ?i64 {
+    while (true) {
+        var status: u32 = 0;
+        const rc = linux.waitpid(pid, &status, flags);
+        switch (linux.E.init(rc)) {
+            .SUCCESS => {
+                if (rc == 0) return null;
+                const code = exitCode(status);
+                if (live_children > 0) live_children -= 1;
+                reaped_tab[reaped_next] = .{ .pid = pid, .code = code };
+                reaped_next = (reaped_next + 1) % reaped_tab.len;
+                return code;
+            },
+            .INTR => continue,
+            else => {
+                for (reaped_tab) |r| if (r.pid == pid) return r.code;
+                return 0x80;
+            },
+        }
+    }
 }
 
 /// (proc-wait* pid pidfd ms) -> the exit code once the child has exited
@@ -633,17 +720,23 @@ fn procWait(args: []Value) E!Value {
     const ms = try intArg(args[2]);
     if (pidfd >= 0) {
         const fd: posix.fd_t = @intCast(pidfd);
-        if (!(try drive(.{ .fd = fd, .events = posix.POLL.IN, .revents = 0 }, ms))) return .nil;
-        const r = posix.waitpid(pid, 0);
-        posix.close(fd);
-        return reaped(pid, r.status);
+        if (reapedEntry(pid) == null) {
+            if (!(try drive(.{ .fd = fd, .events = posix.POLL.IN, .revents = 0 }, ms))) return .nil;
+            if (reapedEntry(pid) == null) _ = reap(pid, 0);
+        }
+        // The first waiter to see the code closes the pidfd, once.
+        const r = reapedEntry(pid) orelse return num.makeLong(0x80);
+        if (!r.closed) {
+            r.closed = true;
+            posix.close(fd);
+        }
+        return num.makeLong(r.code);
     }
     // No pidfd (an old kernel): poll for the exit every millisecond.
     const deadline: i64 = if (ms < 0) -1 else std.time.milliTimestamp() + ms;
     var rounds: u64 = 0;
     while (rounds < std.math.maxInt(u32)) : (rounds += 1) {
-        const r = posix.waitpid(pid, posix.W.NOHANG);
-        if (r.pid == pid) return reaped(pid, r.status);
+        if (reap(pid, posix.W.NOHANG)) |code| return num.makeLong(code);
         if (deadline >= 0 and std.time.milliTimestamp() >= deadline) return .nil;
         _ = try drive(null, 0);
         std.Thread.sleep(std.time.ns_per_ms);
@@ -656,11 +749,16 @@ fn procWait(args: []Value) E!Value {
 fn procPoll(args: []Value) E!Value {
     try arity(args, 2, "proc-poll*");
     const pid = try intArg(args[0]);
-    const r = posix.waitpid(pid, posix.W.NOHANG);
-    if (r.pid != pid) return .nil;
+    if (reapedEntry(pid) == null) {
+        if (reap(pid, posix.W.NOHANG) == null) return .nil;
+    }
+    const r = reapedEntry(pid) orelse return num.makeLong(0x80);
     const pidfd = try num.toLong(args[1]);
-    if (pidfd >= 0) posix.close(@intCast(pidfd));
-    return reaped(pid, r.status);
+    if (!r.closed) {
+        r.closed = true;
+        if (pidfd >= 0) posix.close(@intCast(pidfd));
+    }
+    return num.makeLong(r.code);
 }
 
 /// (proc-kill* pid signal) -> true when the signal was sent.
@@ -716,4 +814,5 @@ pub const entries = [_]Entry{
     .{ .name = "fd-close*", .f = fdClose, .internal = true },
     .{ .name = "fd-writer*", .f = fdWriter, .internal = true },
     .{ .name = "fd-open*", .f = fdOpen, .internal = true },
+    .{ .name = "fd-lock*", .f = fdLock, .internal = true },
 };

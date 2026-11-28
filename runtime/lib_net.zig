@@ -99,6 +99,8 @@ const Exchange = struct {
     user_agent: std.http.Client.Request.Headers.Value,
     content_type: std.http.Client.Request.Headers.Value,
     authorization: std.http.Client.Request.Headers.Value,
+    /// A Host the script set (http-kit's client allows it; HttpClient does not).
+    host_header: std.http.Client.Request.Headers.Value = .default,
     hdrs: []std.http.Header,
     body: ?[]const u8,
     // The response, in the arena.
@@ -127,6 +129,7 @@ fn exchangeOr(j: *Exchange) !void {
             .accept_encoding = .omit,
             .content_type = j.content_type,
             .authorization = j.authorization,
+            .host = j.host_header,
         },
         .extra_headers = j.hdrs,
     });
@@ -210,6 +213,8 @@ fn httpSend(args: []Value) E!Value {
                 j.content_type = .{ .override = v };
             } else if (std.ascii.eqlIgnoreCase(n, "authorization")) {
                 j.authorization = .{ .override = v };
+            } else if (std.ascii.eqlIgnoreCase(n, "host")) {
+                j.host_header = .{ .override = v };
             } else {
                 if (nh == hdrs.len) return err.throwf(.IllegalArgumentException, "too many headers (limits.http_headers_max)", .{});
                 hdrs[nh] = .{ .name = n, .value = v };
@@ -511,12 +516,30 @@ fn sockAccept(args: []Value) E!Value {
     try arity(args, 2, "sock-accept*");
     const fd = try fdArg(args[0]);
     const ms = try msArg(args[1]);
-    if (!(try waitFd(fd, posix.POLL.IN, ms))) return .nil;
-    const c = posix.accept(fd, null, null, posix.SOCK.CLOEXEC) catch |e| switch (e) {
-        error.WouldBlock => return .nil,
-        else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
-    };
-    return num.makeLong(c);
+    const linux = std.os.linux;
+    // The listening socket does not block: two fibers can wait on it (a
+    // watch and an accept loop) and wake for one connection, and the one
+    // that comes second must wait again, not block every fiber in accept.
+    if (posix.fcntl(fd, posix.F.GETFL, 0)) |fl| {
+        _ = posix.fcntl(fd, posix.F.SETFL, fl | @as(usize, 1 << @bitOffsetOf(posix.O, "NONBLOCK"))) catch {};
+    } else |_| {}
+    const deadline: i64 = if (ms < 0) -1 else std.time.milliTimestamp() + ms;
+    while (true) {
+        const left: i32 = if (deadline < 0) -1 else @intCast(@max(1, deadline - std.time.milliTimestamp()));
+        if (!(try waitFd(fd, posix.POLL.IN, left))) return .nil;
+        // Raw accept4: std's posix.accept treats EBADF and EINVAL as
+        // unreachable, and they are what a ServerSocket closed while waiting
+        // gives, which Java reports as a SocketException.
+        const rc = linux.accept4(fd, null, null, posix.SOCK.CLOEXEC);
+        switch (linux.E.init(rc)) {
+            .SUCCESS => return num.makeLong(@as(i64, @intCast(rc))),
+            .AGAIN, .INTR, .CONNABORTED, .PROTO => {
+                if (deadline >= 0 and std.time.milliTimestamp() >= deadline) return .nil;
+            },
+            .BADF, .INVAL, .NOTSOCK => return err.throwf(.SocketException, "Socket closed", .{}),
+            else => |e| return err.throwf(.SocketException, "accept failed: {s}", .{@tagName(e)}),
+        }
+    }
 }
 
 /// (sock-ready* fd read? timeout-ms) -> whether fd is ready, for Selector.

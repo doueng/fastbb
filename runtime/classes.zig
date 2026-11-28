@@ -89,6 +89,9 @@ pub const Id = enum(u16) {
     DateTimeParseException,
     ZoneRulesException,
     UnsupportedTemporalTypeException,
+    OverlappingFileLockException,
+    CharacterCodingException,
+    MalformedInputException,
     // value classes
     Number,
     Long,
@@ -231,8 +234,11 @@ const coll_ifaces = [_]Id{ .IPersistentCollection, .Seqable, .Counted, .IObj, .I
 const seq_ifaces = [_]Id{ .ISeq, .Sequential, .IPersistentCollection, .Seqable, .IObj, .IMeta, .IHashEq, .Collection, .List, .Iterable };
 const lazy_ifaces = [_]Id{ .ISeq, .Sequential, .IPersistentCollection, .Seqable, .IObj, .IMeta, .IHashEq, .IPending, .Collection, .List, .Iterable };
 const vec_ifaces = [_]Id{ .IPersistentVector, .Associative, .Sequential, .IPersistentCollection, .Seqable, .Counted, .Indexed, .ILookup, .IFn, .IObj, .IMeta, .IHashEq, .Reversible, .Comparable, .List, .RandomAccess, .Collection, .Iterable, .IEditableCollection, .IReduceInit, .IKVReduce };
-const map_ifaces = [_]Id{ .IPersistentMap, .Associative, .IPersistentCollection, .Seqable, .Counted, .ILookup, .IFn, .IObj, .IMeta, .IHashEq, .Map, .Iterable, .IEditableCollection, .IKVReduce };
-const set_ifaces = [_]Id{ .IPersistentSet, .IPersistentCollection, .Seqable, .Counted, .IFn, .IObj, .IMeta, .IHashEq, .Set, .Collection, .Iterable, .IEditableCollection };
+// Sorted maps and sets have no transients, as in Clojure.
+const sorted_map_ifaces = [_]Id{ .IPersistentMap, .Associative, .IPersistentCollection, .Seqable, .Counted, .ILookup, .IFn, .IObj, .IMeta, .IHashEq, .Map, .Iterable, .IKVReduce };
+const sorted_set_ifaces = [_]Id{ .IPersistentSet, .IPersistentCollection, .Seqable, .Counted, .IFn, .IObj, .IMeta, .IHashEq, .Set, .Collection, .Iterable };
+const map_ifaces = sorted_map_ifaces ++ [_]Id{.IEditableCollection};
+const set_ifaces = sorted_set_ifaces ++ [_]Id{.IEditableCollection};
 const throw_ifaces = [_]Id{};
 
 const defs = [_]Def{
@@ -316,6 +322,9 @@ const defs = [_]Def{
     .{ .id = .DateTimeParseException, .name = "java.time.format.DateTimeParseException", .super = .DateTimeException },
     .{ .id = .ZoneRulesException, .name = "java.time.zone.ZoneRulesException", .super = .DateTimeException },
     .{ .id = .UnsupportedTemporalTypeException, .name = "java.time.temporal.UnsupportedTemporalTypeException", .super = .DateTimeException },
+    .{ .id = .OverlappingFileLockException, .name = "java.nio.channels.OverlappingFileLockException", .super = .IllegalStateException },
+    .{ .id = .CharacterCodingException, .name = "java.nio.charset.CharacterCodingException", .super = .IOException },
+    .{ .id = .MalformedInputException, .name = "java.nio.charset.MalformedInputException", .super = .CharacterCodingException },
     .{ .id = .Number, .name = "java.lang.Number", .super = .Object },
     .{ .id = .Long, .name = "java.lang.Long", .super = .Number, .ifaces = &.{.Comparable} },
     .{ .id = .Integer, .name = "java.lang.Integer", .super = .Number, .ifaces = &.{.Comparable} },
@@ -343,8 +352,8 @@ const defs = [_]Def{
     .{ .id = .PersistentArrayMap, .name = "clojure.lang.PersistentArrayMap", .super = .Object, .ifaces = &map_ifaces },
     .{ .id = .PersistentHashMap, .name = "clojure.lang.PersistentHashMap", .super = .Object, .ifaces = &map_ifaces },
     .{ .id = .PersistentHashSet, .name = "clojure.lang.PersistentHashSet", .super = .Object, .ifaces = &set_ifaces },
-    .{ .id = .PersistentTreeMap, .name = "clojure.lang.PersistentTreeMap", .super = .Object, .ifaces = &(map_ifaces ++ [_]Id{ .Sorted, .Reversible }) },
-    .{ .id = .PersistentTreeSet, .name = "clojure.lang.PersistentTreeSet", .super = .Object, .ifaces = &(set_ifaces ++ [_]Id{ .Sorted, .Reversible }) },
+    .{ .id = .PersistentTreeMap, .name = "clojure.lang.PersistentTreeMap", .super = .Object, .ifaces = &(sorted_map_ifaces ++ [_]Id{ .Sorted, .Reversible }) },
+    .{ .id = .PersistentTreeSet, .name = "clojure.lang.PersistentTreeSet", .super = .Object, .ifaces = &(sorted_set_ifaces ++ [_]Id{ .Sorted, .Reversible }) },
     .{ .id = .ArraySeq, .name = "clojure.lang.ArraySeq", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{ .Counted, .IReduceInit }) },
     .{ .id = .VectorSeq, .name = "clojure.lang.PersistentVector$ChunkedSeq", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{.Counted}) },
     .{ .id = .StringSeq, .name = "clojure.lang.StringSeq", .super = .Object, .ifaces = &(seq_ifaces ++ [_]Id{.Counted}) },

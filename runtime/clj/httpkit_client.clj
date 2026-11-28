@@ -23,7 +23,8 @@
                  :as opts}]
   (let [opts (assoc opts :method method)]
     (try
-      (let [r (http/request (cond-> {:method method :uri url :throw false :as :bytes
+      (let [r (binding [fastbb.net/*allow-restricted* true]
+                (http/request (cond-> {:method method :uri url :throw false :as :bytes
                                      :client (http/client (assoc http/default-client-opts
                                                                  :follow-redirects (if follow-redirects :normal :never)))}
                               headers (assoc :headers headers)
@@ -31,7 +32,7 @@
                               form-params (assoc :form-params form-params)
                               body (assoc :body body)
                               basic-auth (assoc :basic-auth basic-auth)
-                              (and timeout (pos? timeout)) (assoc :timeout timeout)))
+                              (and timeout (pos? timeout)) (assoc :timeout timeout))))
             hs (:headers r)]
         {:opts opts
          :status (:status r)

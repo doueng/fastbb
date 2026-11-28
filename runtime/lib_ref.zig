@@ -896,7 +896,9 @@ fn slurpF(args: []Value) E!Value {
         return builtins.callNative("reader-rest*", &.{try @import("lib_io.zig").wrap(.InputStreamReader, args[0])});
     const path = try @import("interop.zig").pathArg(args[0]);
     const src = rt.readFile(path) orelse return openError(path);
-    return str.fromBytes(src);
+    // As Java's UTF-8 decoder: a malformed sequence becomes U+FFFD.
+    if (std.unicode.utf8ValidateSlice(src)) return str.fromBytes(src);
+    return @import("lib_str.zig").decode(src, .utf8);
 }
 
 /// FileNotFoundException as java.io's FileInputStream and FileOutputStream

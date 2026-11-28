@@ -714,4 +714,19 @@
   :layer :core,
   :tags #{:sci},
   :program
-  "(require '[sci.core :as sci]) (let [c (sci/init {}) r (fn [s] (try (sci/eval-string* c s) (catch Exception e [(class e) (ex-message e)])))] (mapv r [\"(read-string \\\"#=(+ 1 2)\\\")\" \"(.length \\\"abc\\\")\" \"(defrecord R [a])\"]))"}]
+  "(require '[sci.core :as sci]) (let [c (sci/init {}) r (fn [s] (try (sci/eval-string* c s) (catch Exception e [(class e) (ex-message e)])))] (mapv r [\"(read-string \\\"#=(+ 1 2)\\\")\" \"(.length \\\"abc\\\")\" \"(defrecord R [a])\"]))"}
+{:id :core-string-starts-with-offset,
+ :layer :core,
+ :program
+ "(let [s \"héllo wörld\"] [(.startsWith s \"llo\" 2) (.startsWith s \"w\" 6) (.startsWith s \"x\" 0) (.startsWith s \"\" 11) (.startsWith s \"\" 12) (.startsWith s \"h\" -1)])",
+ :tags #{:strings :interop}}
+{:id :core-update-vals-nil-sorted,
+ :layer :core,
+ :program
+ "[(update-vals nil inc) (update-keys nil inc) (meta (update-vals (with-meta {:a 1} {:m 1}) inc)) (update-vals (sorted-map :b 1 :a 2) inc) (type (update-vals (sorted-map :b 1) inc)) (mapv #(instance? clojure.lang.IEditableCollection %) [(sorted-map) {} [] '() (sorted-set) #{}])]",
+ :tags #{:collections}}
+{:id :builtins-biginteger-wide,
+ :layer :builtins,
+ :program
+ "[(format \"%064x\" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance \"SHA-256\") (.getBytes \"abc\")))) (str (BigInteger. 1 (byte-array [1 2]))) (.toString (BigInteger. 1 (byte-array (repeat 20 -1))) 16) (str (BigInteger. 1 (byte-array (repeat 20 -1)))) (.testBit (BigInteger. 1 (byte-array (cons 1 (repeat 19 0)))) 152) (.bitLength (BigInteger. 1 (byte-array (cons 1 (repeat 19 0))))) (format \"%x %X %d\" (BigInteger. -1 (byte-array [1 0])) (biginteger 255) (BigInteger. 1 (byte-array (repeat 17 1)))) (format \"%2$s-%1$s-%s\" 1 2) (try (BigInteger. 2 (byte-array [1])) (catch NumberFormatException e (ex-message e)))]",
+ :tags #{:numbers :interop}}]

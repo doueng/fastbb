@@ -68,6 +68,9 @@ const fibers: *[limits.fibers_max]Fiber = @ptrCast(&fiber_bytes);
 /// One past the highest slot ever used: loops look no further, so the
 /// table's pages past it are never read.
 var high: usize = 1;
+/// Fibers spawned and not yet done, the main one aside: with none, nothing
+/// can see a lazy seq half realised (seq.realize).
+pub var live: usize = 0;
 var cur: usize = 0;
 var started = false;
 /// Non-daemon fibers that have not ended, besides the main one.
@@ -172,6 +175,7 @@ fn fiberMain(i: usize) callconv(.c) noreturn {
     err.thrown = .nil;
     eval.dropBindings();
     f.status = .done;
+    live -= 1;
     f.arg = .nil;
     if (!f.daemon) {
         nondaemon -= 1;
@@ -229,6 +233,7 @@ pub fn spawn(kind: Kind, arg: Value, daemon: bool, convey: bool) E!i64 {
     regs[11] = @intFromPtr(&fbb_fiber_start);
     f.sp = frame;
     if (!daemon) nondaemon += 1;
+    live += 1;
     return idOf(i);
 }
 

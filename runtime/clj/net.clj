@@ -340,8 +340,13 @@
 
 (def ^:private restricted #{"connection" "content-length" "expect" "host" "upgrade"})
 
+(def ^:dynamic *allow-restricted*
+  "True for org.httpkit.client, which sends any header (its Host included),
+  as Java's jdk.httpclient.allowRestrictedHeaders does."
+  false)
+
 (defn- check-header [n v]
-  (when (contains? restricted (clojure.string/lower-case (str n)))
+  (when (and (not *allow-restricted*) (contains? restricted (clojure.string/lower-case (str n))))
     (throw (IllegalArgumentException. (str "restricted header name: \"" n "\""))))
   (when-not (re-matches #"[!#$%&'*+\-.^_`|~0-9a-zA-Z]+" (str n))
     (throw (IllegalArgumentException. (str "invalid header name: \"" n "\""))))

@@ -453,7 +453,52 @@
      (~'close [~'_] (.close ~'in))))
 
 (defwrap-in BufferedInputStream "java.io.BufferedInputStream")
-(defwrap-in DataInputStream "java.io.DataInputStream")
+
+(defn read-fully
+  "DataInput.readFully: reads until arr[off, off+len) is full, or throws
+  EOFException."
+  ([in arr] (read-fully in arr 0 (alength arr)))
+  ([in arr off len]
+   (loop [got 0]
+     (when (< got len)
+       (let [n (.read in arr (+ off got) (- len got))]
+         (when (neg? n) (throw (java.io.EOFException.)))
+         (recur (+ got n)))))
+   nil))
+
+(defn- read-be
+  "n bytes of in, big-endian, as a long."
+  [in n]
+  (loop [i 0 v 0]
+    (if (< i n)
+      (let [b (.read in)]
+        (when (neg? b) (throw (java.io.EOFException.)))
+        (recur (inc i) (bit-or (bit-shift-left v 8) b)))
+      v)))
+
+(defhost DataInputStream "java.io.DataInputStream" [in]
+  {:super InputStream
+   :ifaces [java.io.Closeable]
+   :new (fn [in] (new* DataInputStream in))}
+  (read [_] (.read in))
+  (read [_ arr] (.read in arr))
+  (read [_ arr off len] (.read in arr off len))
+  (readAllBytes [_] (.readAllBytes in))
+  (readNBytes [_ n] (.readNBytes in n))
+  (available [_] (.available in))
+  (skip [_ n] (.skip in n))
+  (transferTo [_ out] (.transferTo in out))
+  (readFully [this arr] (read-fully this arr))
+  (readFully [this arr off len] (read-fully this arr off len))
+  (readByte [this] (unchecked-byte (read-be this 1)))
+  (readUnsignedByte [this] (read-be this 1))
+  (readBoolean [this] (not (zero? (read-be this 1))))
+  (readShort [this] (unchecked-short (read-be this 2)))
+  (readUnsignedShort [this] (read-be this 2))
+  (readChar [this] (char (read-be this 2)))
+  (readInt [this] (unchecked-int (read-be this 4)))
+  (readLong [this] (read-be this 8))
+  (close [_] (.close in)))
 
 (defmacro ^:private defwrap-out [vname cname]
   `(defhost ~vname ~cname [~'out]
@@ -464,6 +509,37 @@
      (~'write [~'_ ~'b ~'off ~'len] (.write ~'out ~'b ~'off ~'len) nil)
      (~'flush [~'_] (.flush ~'out) nil)
      (~'close [~'_] (.close ~'out) nil)))
+
+;; Writers over a byte stream and over another writer. Both pass every write
+;; through at once: flush and close reach what they wrap.
+(defn- chars-of [x off len]
+  (if (string? x) (subs x off (+ off len)) (String. ^chars x (int off) (int len))))
+
+(defn- text-of [x]
+  (cond (integer? x) (str (char x)) (string? x) x (char? x) (str x) :else (String. ^chars x)))
+
+(defhost OutputStreamWriter "java.io.OutputStreamWriter" [out enc]
+  {:super java.io.Writer
+   :ifaces [java.io.Closeable]
+   :new (fn ([out] (new* OutputStreamWriter out "UTF-8"))
+          ([out enc] (new* OutputStreamWriter out (str enc))))}
+  (write [_ x] (.write out (.getBytes ^String (text-of x) ^String enc)) nil)
+  (write [_ x off len] (.write out (.getBytes ^String (chars-of x off len) ^String enc)) nil)
+  (append [this x] (.write out (.getBytes (str x) ^String enc)) this)
+  (getEncoding [_] (clojure.string/replace (clojure.string/upper-case enc) "-" ""))
+  (flush [_] (.flush out) nil)
+  (close [_] (.flush out) (.close out) nil))
+
+(defhost BufferedWriter "java.io.BufferedWriter" [w]
+  {:super java.io.Writer
+   :ifaces [java.io.Closeable]
+   :new (fn ([w] (new* BufferedWriter w)) ([w _size] (new* BufferedWriter w)))}
+  (write [_ x] (.write w ^String (text-of x)) nil)
+  (write [_ x off len] (.write w ^String (chars-of x off len)) nil)
+  (newLine [_] (.write w "\n") nil)
+  (append [this x] (.write w (str x)) this)
+  (flush [_] (.flush w) nil)
+  (close [_] (.flush w) (.close w) nil))
 
 (defwrap-out BufferedOutputStream "java.io.BufferedOutputStream")
 (defwrap-out DataOutputStream "java.io.DataOutputStream")
@@ -511,6 +587,18 @@
 
 (defzip-out GZIPOutputStream "java.util.zip.GZIPOutputStream" :gzip)
 (defzip-out DeflaterOutputStream "java.util.zip.DeflaterOutputStream" :zlib)
+
+;; java.util.zip.CRC32 (PNG chunks): the value goes on from update to update.
+(defhost CRC32 "java.util.zip.CRC32" [v]
+  {:new (fn [] (new* CRC32 (volatile! 0)))}
+  (update [_ b]
+    (vreset! v (if (integer? b)
+                 (fastbb.impl/zip-crc32* @v (byte-array [(unchecked-byte b)]) 0 1)
+                 (fastbb.impl/zip-crc32* @v b 0 (alength b))))
+    nil)
+  (update [_ b off len] (vreset! v (fastbb.impl/zip-crc32* @v b off len)) nil)
+  (getValue [_] @v)
+  (reset [_] (vreset! v 0) nil))
 
 ;; Pushback over any InputStream: unread bytes come back first.
 (defhost PushbackInputStream "java.io.PushbackInputStream" [in back size]
@@ -755,6 +843,22 @@
   (vswap! st update :live (fnil inc 0))
   (async-task FutureTask f (fn [] (vswap! st update :live dec) (wake! st))))
 
+(defn- delayed
+  "schedule: task after delay, in a fiber of its own; a cancel meanwhile
+  means it never runs, as Java's."
+  [st task delay unit]
+  (let [ft (volatile! {:task ::delayed})]
+    (vswap! st update :live (fnil inc 0))
+    (fastbb.impl/fiber-spawn*
+     (fn []
+       (try (Thread/sleep (long (max 0 (time-unit-ms unit delay))))
+            (when-not (or (task-done? ft) (:shutdown @st))
+              (vreset! ft {:task task})
+              (run-task! ft))
+            (finally (vswap! st update :live dec) (wake! st))))
+     true false)
+    (new* FutureTask ft)))
+
 (defn- periodic [st task delay period unit]
   (let [ft (volatile! {:task ::periodic})]
     (vswap! st update :live (fnil inc 0))
@@ -771,8 +875,14 @@
      true false)
     (new* FutureTask ft)))
 
-(defhost ExecutorService "java.util.concurrent.ThreadPoolExecutor" [st]
-  {:ifaces [Executor ExecutorServiceIface java.io.Closeable]}
+(defmacro ^:private defexecutor
+  "A pool class: every task a fiber (pool-task), so sizes and policies are
+  accepted and do nothing."
+  [vname cname]
+  `(defhost ~vname ~cname [~'st]
+     {:ifaces [Executor ExecutorServiceIface java.io.Closeable]
+      :new (fn [& _#] (new* ~vname (volatile! {:live 0})))}
+     ~@'[
   (submit [_ task] (pool-task st task))
   (submit [_ task v] (pool-task st (fn [] (run-task task) v)))
   (execute [_ task] (pool-task st (fn [] (try (run-task task) (catch Throwable e (uncaught (current) e))))) nil)
@@ -782,7 +892,7 @@
                              done (fn [] (some #(when (and (.isDone %) (not (:error @(state %)))) %) fs))]
                          (await! (state (first fs)) #(or (done) (every? (fn [f] (.isDone f)) fs)) nil)
                          (if-let [f (done)] (.get f) (.get (first fs)))))
-  (schedule [_ task delay unit] (pool-task st (fn [] (Thread/sleep (long (time-unit-ms unit delay))) (run-task task))))
+  (schedule [_ task delay unit] (delayed st task delay unit))
   (scheduleAtFixedRate [_ task delay period unit] (periodic st task delay period unit))
   (scheduleWithFixedDelay [_ task delay period unit] (periodic st task delay period unit))
   (shutdown [_] (vswap! st assoc :shutdown true) (wake! st) nil)
@@ -790,7 +900,17 @@
   (isShutdown [_] (boolean (:shutdown @st)))
   (isTerminated [_] (boolean (and (:shutdown @st) (zero? (:live @st 0)))))
   (awaitTermination [_ timeout unit] (await! st #(and (:shutdown @st) (zero? (:live @st 0))) (time-unit-ms unit timeout)))
-  (close [_] (vswap! st assoc :shutdown true) (await-u! st #(zero? (:live @st 0)) nil) nil))
+  (close [_] (vswap! st assoc :shutdown true) (await-u! st #(zero? (:live @st 0)) nil) nil)
+  (setRemoveOnCancelPolicy [_ _] nil)
+  (setExecuteExistingDelayedTasksAfterShutdownPolicy [_ _] nil)
+  (setContinueExistingPeriodicTasksAfterShutdownPolicy [_ _] nil)
+  (setMaximumPoolSize [_ _] nil)
+  (setCorePoolSize [_ _] nil)
+  (allowCoreThreadTimeOut [_ _] nil)
+  (getActiveCount [_] (:live @st 0))]))
+
+(defexecutor ExecutorService "java.util.concurrent.ThreadPoolExecutor")
+(defexecutor ScheduledThreadPoolExecutor "java.util.concurrent.ScheduledThreadPoolExecutor")
 
 (defn- executor [& _] (new* ExecutorService (volatile! {:live 0})))
 
@@ -984,6 +1104,124 @@
   (nextDouble [_ lo hi] (+ lo (rand (- hi lo))))
   (nextBoolean [_] (< (rand) 0.5)))
 
+;; java.util.Random as Java's: the 48-bit linear congruential generator, so a
+;; seeded Random gives the same sequence as on the JVM (tests that seed one
+;; expect Java's numbers).
+(def ^:private rnd-mult 0x5DEECE66D)
+(def ^:private rnd-mask (dec (bit-shift-left 1 48)))
+
+(defn- rnd-scramble [s] (bit-and (bit-xor (long s) rnd-mult) rnd-mask))
+
+(defn- rnd-next
+  "Java's Random.next(bits): an int of bits random bits."
+  [seed bits]
+  (let [s (vswap! seed (fn [s] (bit-and (unchecked-add (unchecked-multiply s rnd-mult) 0xB) rnd-mask)))]
+    (unchecked-int (unsigned-bit-shift-right s (- 48 bits)))))
+
+(defn- rnd-next-int [seed bound]
+  (when-not (pos? bound) (throw (IllegalArgumentException. "bound must be positive")))
+  (let [m (dec bound)]
+    (if (zero? (bit-and bound m))
+      (unchecked-int (bit-shift-right (* bound (long (rnd-next seed 31))) 31))
+      (loop [u (rnd-next seed 31)]
+        (let [r (rem u bound)]
+          (if (> (+ (- u r) m) Integer/MAX_VALUE)
+            (recur (rnd-next seed 31))
+            r))))))
+
+(defn- rnd-next-long [seed]
+  (unchecked-add (bit-shift-left (long (rnd-next seed 32)) 32) (long (rnd-next seed 32))))
+
+(defhost JRandom "java.util.Random" [seed gauss]
+  {:new (fn ([] (new* JRandom (volatile! (rnd-scramble (unchecked-add (System/nanoTime) 8682522807148012))) (volatile! nil)))
+          ([s] (new* JRandom (volatile! (rnd-scramble s)) (volatile! nil))))}
+  (setSeed [_ s] (vreset! seed (rnd-scramble s)) (vreset! gauss nil) nil)
+  (nextInt [_] (rnd-next seed 32))
+  (nextInt [_ bound] (rnd-next-int seed bound))
+  (nextInt [_ lo hi]
+    (when-not (< lo hi) (throw (IllegalArgumentException. "bound must be greater than origin")))
+    (+ lo (rnd-next-int seed (- hi lo))))
+  (nextLong [_] (rnd-next-long seed))
+  (nextBoolean [_] (not (zero? (rnd-next seed 1))))
+  (nextFloat [_] (float (/ (rnd-next seed 24) (double (bit-shift-left 1 24)))))
+  (nextDouble [_]
+    (* (+ (bit-shift-left (long (rnd-next seed 26)) 27) (long (rnd-next seed 27)))
+       (/ 1.0 (double (bit-shift-left 1 53)))))
+  (nextGaussian [this]
+    (if-let [g @gauss]
+      (do (vreset! gauss nil) g)
+      (loop []
+        (let [v1 (- (* 2 (.nextDouble this)) 1)
+              v2 (- (* 2 (.nextDouble this)) 1)
+              s (+ (* v1 v1) (* v2 v2))]
+          (if (or (>= s 1) (zero? s))
+            (recur)
+            (let [mul (Math/sqrt (/ (* -2 (Math/log s)) s))]
+              (vreset! gauss (* v2 mul))
+              (* v1 mul)))))))
+  (nextBytes [_ bs]
+    (loop [i 0]
+      (when (< i (alength bs))
+        (let [n (min (- (alength bs) i) 4)]
+          (loop [k 0 r (rnd-next seed 32)]
+            (when (< k n)
+              (aset-byte bs (+ i k) (unchecked-byte r))
+              (recur (inc k) (bit-shift-right r 8))))
+          (recur (+ i 4)))))
+    nil))
+
+;; java.math.BigInteger past fbb's BigInt (127 bits), as BigInteger(signum,
+;; byte[]) makes them from a digest: a magnitude of bytes, big-endian, and a
+;; sign. Printing and toString(radix), format's %x %d %s, testBit, bitLength,
+;; signum, toByteArray, equals; no arithmetic (no use needs it).
+(defn- mag-trim [mag] (vec (drop-while zero? mag)))
+
+(defn- mag-divmod
+  "mag (bytes 0..255, big-endian) divided by d: [quotient remainder]."
+  [mag d]
+  (loop [i 0 r 0 q (transient [])]
+    (if (< i (count mag))
+      (let [cur (+ (* r 256) (mag i))]
+        (recur (inc i) (rem cur d) (conj! q (quot cur d))))
+      [(mag-trim (persistent! q)) r])))
+
+(defn- mag-string [mag radix]
+  (if (empty? mag)
+    "0"
+    (loop [m mag ds ()]
+      (if (empty? m)
+        (apply str ds)
+        (let [[q r] (mag-divmod m radix)]
+          (recur q (cons (nth "0123456789abcdefghijklmnopqrstuvwxyz" r) ds)))))))
+
+;; Its own class name: the built-in java.math.BigInteger is fbb's BigInt.
+(defhost WideBigInteger "java.math.BigInteger$Wide" [sign mag]
+  {:pr (fn [this w] (.write w (.toString this)))}
+  (toString [this] (.toString this 10))
+  (toString [_ radix] (str (when (neg? sign) "-") (mag-string mag radix)))
+  (signum [_] sign)
+  (bitLength [_]
+    ;; of the magnitude; a negative's is one less at a power of two, which
+    ;; a digest never is.
+    (if (empty? mag) 0 (+ (* 8 (dec (count mag))) (loop [b (mag 0) n 0] (if (zero? b) n (recur (bit-shift-right b 1) (inc n)))))))
+  (testBit [_ n]
+    (let [i (- (count mag) 1 (quot n 8))]
+      (and (>= i 0) (bit-test (mag i) (rem n 8)))))
+  (toByteArray [_] (byte-array (map unchecked-byte (if (and (seq mag) (>= (mag 0) 128)) (cons 0 mag) mag))))
+  (hashCode [_] (hash [sign mag]))
+  (equals [_ o] (and (instance? WideBigInteger o) (= sign (.signum o)) (= mag (fastbb.impl/field* o 1)))))
+
+(defn big-integer-of-bytes
+  "new BigInteger(signum, magnitude): a BigInt while it fits, else wide."
+  [signum bs]
+  (when-not (#{-1 0 1} signum) (throw (NumberFormatException. "Invalid signum value")))
+  (let [mag (mag-trim (mapv #(bit-and % 0xff) bs))]
+    (when (and (zero? signum) (seq mag)) (throw (NumberFormatException. "signum-magnitude mismatch")))
+    (if (<= (count mag) 15)
+      (let [v (reduce (fn [v b] (+' (*' v 256) b)) 0 mag)]
+        (biginteger (if (neg? signum) (-' v) v)))
+      (new* WideBigInteger signum mag))))
+
 ;; ---------------------------------------------------------------- atomics
 
 (defmacro ^:private defatomic [vname cname wrap]
@@ -1088,7 +1326,11 @@
   "synchronizedCollection" identity
   "sort" (fn ([l] (refill! l (sort (vec l)))) ([l c] (refill! l (sort (cmp-of c) (vec l)))))
   "reverse" (fn [l] (refill! l (reverse (vec l))))
-  "shuffle" (fn [l & _] (refill! l (shuffle (vec l))))
+  "shuffle" (fn ([l] (refill! l (shuffle (vec l))))
+               ;; With a Random, Java's swaps, so a seed gives Java's order.
+               ([l rnd] (refill! l (reduce (fn [v i] (let [j (.nextInt rnd i) x (v (dec i))]
+                                                         (assoc v (dec i) (v j) j x)))
+                                           (vec l) (range (count l) 1 -1)))))
   "max" (fn ([c] (reduce #(if (neg? (compare %1 %2)) %2 %1) c)) ([c cmp] (let [f (cmp-of cmp)] (reduce #(if (neg? (f %1 %2)) %2 %1) c))))
   "min" (fn ([c] (reduce #(if (pos? (compare %1 %2)) %2 %1) c)) ([c cmp] (let [f (cmp-of cmp)] (reduce #(if (pos? (f %1 %2)) %2 %1) c))))
   "frequency" (fn [c x] (count (filter #(= x %) c)))
@@ -1194,8 +1436,52 @@
    "US-ASCII" "US-ASCII" "ASCII" "US-ASCII" "US_ASCII" "US-ASCII"
    "UTF-16" "UTF-16" "UTF16" "UTF-16" "UTF-16BE" "UTF-16BE" "UTF-16LE" "UTF-16LE"})
 
+;; A CharsetDecoder decodes a ByteBuffer whole, as decode(ByteBuffer) does:
+;; with the default REPORT action, bytes the charset cannot decode throw
+;; MalformedInputException (a CharacterCodingException); with REPLACE they
+;; become U+FFFD. The result is the text's CharBuffer.
+(defhost CodingErrorAction "java.nio.charset.CodingErrorAction" [nm]
+  {}
+  (toString [_] nm))
+
+(fastbb.impl/host-statics!*
+ CodingErrorAction
+ {"REPORT" (new* CodingErrorAction "REPORT")
+  "REPLACE" (new* CodingErrorAction "REPLACE")
+  "IGNORE" (new* CodingErrorAction "IGNORE")})
+
+(defhost DecodedChars "java.nio.HeapCharBuffer" [^String s]
+  {:ifaces [CharSequence]}
+  (toString [_] s)
+  (length [_] (count s))
+  (remaining [_] (count s))
+  (charAt [_ i] (.charAt s i))
+  (subSequence [_ a b] (subs s a b)))
+
+(defn- decodable? [cs ^bytes bs ^String s]
+  (case cs
+    "UTF-8" (= (vec bs) (vec (.getBytes s "UTF-8")))
+    "US-ASCII" (every? #(>= % 0) bs)
+    true))
+
+(defhost CharsetDecoder "sun.nio.cs.UTF_8$Decoder" [cs action]
+  {}
+  (charset [_] cs)
+  (onMalformedInput [this a] (vreset! action (str a)) this)
+  (onUnmappableCharacter [this _a] this)
+  (malformedInputAction [_] (new* CodingErrorAction @action))
+  (decode [_ buf]
+    (let [bs (byte-array (.remaining buf))
+          _ (.get buf bs)
+          s (String. bs (.name cs))]
+      (when (and (= "REPORT" @action) (not (decodable? (.name cs) bs s)))
+        (throw (java.nio.charset.MalformedInputException. "Input length = 1")))
+      (new* DecodedChars (if (= "IGNORE" @action) (clojure.string/replace s "\uFFFD" "") s)))))
+
 (defhost Charset "java.nio.charset.Charset" [nm]
   {:ifaces [Comparable]}
+  (newDecoder [this] (new* CharsetDecoder this (volatile! "REPORT")))
+  (decode [this buf] (.decode (.onMalformedInput (.newDecoder this) "REPLACE") buf))
   (name [_] nm)
   (displayName [_] nm)
   (toString [_] nm)
@@ -1589,17 +1875,30 @@
   (checkError [_] false)
   (close [_] nil))
 
-(defhost StdinStream "java.io.FileInputStream$Stdin" []
+;; fd 0's bytes, as Java's System.in: not *in*, which decodes them, so a
+;; binary or binding'd *in* does not change what it reads.
+(defn- stdin-read-all [fd]
+  (loop [chunks [] total 0]
+    (let [a (byte-array 65536) k (fd-read-into fd a 0 65536)]
+      (if (neg? k)
+        (concat-bytes chunks total)
+        (recur (conj chunks (byte-range a 0 k)) (+ total k))))))
+
+(defhost StdinStream "java.io.FileInputStream$Stdin" [fd]
   {:super InputStream}
-  (available [_] 0)
-  (read [_] (.read (.getRawRoot #'*in*)))
-  (readAllBytes [_] (.getBytes (slurp (.getRawRoot #'*in*))))
+  (available [_] (fastbb.impl/fd-available* 0))
+  (read [_] (let [a (byte-array 1) n (fd-read-into fd a 0 1)] (if (pos? n) (bit-and (aget a 0) 0xff) -1)))
+  (read [_ arr] (fd-read-into fd arr 0 (alength arr)))
+  (read [_ arr off len] (fd-read-into fd arr off len))
+  (readNBytes [_ n] (fd-read-n fd n))
+  (readAllBytes [_] (stdin-read-all fd))
+  (transferTo [_ out] (let [b (stdin-read-all fd)] (.write out b) (long (alength b))))
   (close [_] nil))
 
 (intern 'fastbb.impl 'system-out (new* PrintStream #(.getRawRoot #'*out*)))
 (intern 'fastbb.impl 'system-err (new* PrintStream #(.getRawRoot #'*err*)))
 ;; Java's System/in is a BufferedInputStream over fd 0.
-(intern 'fastbb.impl 'system-in (new* BufferedInputStream (new* StdinStream)))
+(intern 'fastbb.impl 'system-in (new* BufferedInputStream (new* StdinStream (volatile! 0))))
 
 ;; ---------------------------------------------------------------- security
 ;; MessageDigest, Mac, SecretKeyFactory (PBKDF2) on lib_crypto.zig. A

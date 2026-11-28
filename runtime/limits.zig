@@ -67,7 +67,10 @@ pub const reader_depth_max: u32 = 1024;
 /// Child processes running at once (effects.qnt: Procs, TooManyProcs).
 pub const procs_max: u32 = 256;
 /// Process streams pumped at once: :in fed, :out and :err collected.
-pub const pumps_max: usize = 64;
+/// Three per child, so procs_max children can each have all three.
+pub const pumps_max: usize = 3 * procs_max;
+/// How long a pump waits for a free one before it fails (lib_proc.pumpSlot).
+pub const pump_wait_ms: i64 = 60_000;
 /// Sockets a server in the script watches at once (lib_proc.zig): its
 /// listening sockets and open connections.
 pub const watch_fds_max: usize = 256;

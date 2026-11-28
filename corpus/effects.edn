@@ -885,4 +885,114 @@
   :layer :effects,
   :tags #{:time},
   :program
-  "[(class (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30+02:00\")) (str (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30+02:00\")) (.toEpochSecond (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30+02:00\")) (str (.getOffset (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30-05:30\"))) (str (.toInstant (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30Z\"))) (class (.toOffsetDateTime (java.time.ZonedDateTime/parse \"2024-03-01T10:15:30+01:00[Europe/Paris]\"))) (str (.atOffset (java.time.LocalDateTime/of 2024 3 1 10 15) java.time.ZoneOffset/UTC)) (instance? java.time.temporal.TemporalAccessor (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30Z\")) (instance? java.time.temporal.TemporalAccessor java.time.ZoneOffset/UTC) (instance? java.time.temporal.Temporal (java.time.LocalDate/of 2020 1 1)) (try (java.time.OffsetDateTime/parse \"nope\") (catch Exception e (class e)))]"}]
+  "[(class (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30+02:00\")) (str (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30+02:00\")) (.toEpochSecond (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30+02:00\")) (str (.getOffset (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30-05:30\"))) (str (.toInstant (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30Z\"))) (class (.toOffsetDateTime (java.time.ZonedDateTime/parse \"2024-03-01T10:15:30+01:00[Europe/Paris]\"))) (str (.atOffset (java.time.LocalDateTime/of 2024 3 1 10 15) java.time.ZoneOffset/UTC)) (instance? java.time.temporal.TemporalAccessor (java.time.OffsetDateTime/parse \"2024-03-01T10:15:30Z\")) (instance? java.time.temporal.TemporalAccessor java.time.ZoneOffset/UTC) (instance? java.time.temporal.Temporal (java.time.LocalDate/of 2020 1 1)) (try (java.time.OffsetDateTime/parse \"nope\") (catch Exception e (class e)))]"}
+{:id :effects-cli-tasks,
+ :layer :effects,
+ :program
+ "(require '[babashka.process :as p] '[babashka.fs :as fs]) (let [self (str (fs/read-link \"/proc/self/exe\")) d (str (fs/create-temp-dir))] (spit (str d \"/bb.edn\") (pr-str '{:tasks {:requires ([clojure.string :as str]) :init (def x 41) a {:doc \"task a\\nsecond line\" :task (do (println \"a\" (inc x)) :a-val)} b {:doc \"b\" :depends [a] :task (println \"b got\" a (:name (current-task)) *command-line-args*)} -hidden (println \"hidden\") c (shell \"sh -c 'exit 3'\") d (do (run 'a) (println (str/upper-case \"d\"))) e {:task (shell {:dir \"..\"} \"true\")} g {:private true :task 1} h {:depends [a b] :task (println :h)}}})) (fs/create-dirs (str d \"/src\")) (let [r (fn [& args] (let [{:keys [out exit]} (apply p/sh {:dir d :continue true} self args)] [out exit]))] (try [(r \"tasks\") (r \"b\" \"x\" \"y\") (r \"c\") (r \"d\") (r \"e\") (r \"run\" \"a\") (r \"h\") (r \"nosuch\") (r \"run\" \"nosuch\") (r \"--version\") (r \"-Xmx32m\" \"-e\" \"(+ 1 2)\") (r \"-e\" \"(throw (ex-info \\\"hi\\\" {:babashka/exit 4}))\") (r \"-e\" \"(throw (ex-info nil {:babashka/exit 0}))\")] (finally (fs/delete-tree d)))))",
+ :tags #{:cli :processes}}
+{:id :effects-cli-tasks-exec,
+ :layer :effects,
+ :program
+ "(require '[babashka.process :as p] '[babashka.fs :as fs]) (let [self (str (fs/read-link \"/proc/self/exe\")) d (str (fs/create-temp-dir))] (fs/create-dirs (str d \"/src/t\")) (spit (str d \"/src/t/m.clj\") \"(ns t.m) (defn main [m] (prn (into (sorted-map) m)))\") (spit (str d \"/bb.edn\") (pr-str '{:paths [\"src\"] :tasks {m {:exec-args {:a 1} :task (exec 't.m/main)}}})) (try (:out (p/sh {:dir d} self \"m\" \"--b\" \"2\" \"--c\")) (finally (fs/delete-tree d))))",
+ :tags #{:cli :processes}}
+{:id :effects-java-util-random,
+ :layer :effects,
+ :program
+ "(let [r (java.util.Random. 42) l (java.util.ArrayList. (range 10))] (java.util.Collections/shuffle l (java.util.Random. 7)) [(.nextInt r) (.nextInt r 100) (.nextInt r 64) (.nextInt r 5 9) (.nextLong r) (.nextBoolean r) (.nextDouble r) (.nextGaussian r) (.nextGaussian r) (vec l) (let [b (byte-array 6)] (.nextBytes r b) (vec b)) (do (.setSeed r 1) (.nextInt r)) (try (.nextInt r 0) (catch Exception e (class e)))])",
+ :tags #{:interop}}
+{:id :effects-data-input-stream,
+ :layer :effects,
+ :program
+ "(let [in (java.io.DataInputStream. (java.io.ByteArrayInputStream. (byte-array [0 0 1 2 -1 -2 9 8 7 0 0 0 0 0 0 0 5 1]))) b (byte-array 3)] [(.readInt in) (.readShort in) (do (.readFully in b) (vec b)) (.readLong in) (.readUnsignedByte in) (try (.readInt in) (catch java.io.EOFException e :eof))])",
+ :tags #{:streams}}
+{:id :effects-random-access-read-fully,
+ :layer :effects,
+ :program
+ "(let [f (java.io.File/createTempFile \"raf\" \".bin\")] (spit f \"0123456789\") (try (with-open [raf (java.io.RandomAccessFile. f \"r\")] (let [b (byte-array 4)] (.seek raf 3) (.readFully raf b) [(String. b) (try (.readFully raf (byte-array 9)) (catch java.io.EOFException _ :eof))])) (finally (.delete f))))",
+ :tags #{:files}}
+{:id :effects-slurp-malformed-utf8,
+ :layer :effects,
+ :program
+ "(let [f (java.io.File/createTempFile \"bad\" \".txt\")] (with-open [o (java.io.FileOutputStream. f)] (.write o (byte-array [104 -1 105 -61 10]))) (try (let [s (slurp f)] [(count s) (mapv int s) (re-find #\"i.\" s) (count (line-seq (clojure.java.io/reader f)))]) (finally (.delete f))))",
+ :tags #{:strings :files}}
+{:id :effects-lazy-seq-shared-by-futures,
+ :layer :effects,
+ :program
+ "(def xs (filter (fn [i] (loop [k 0] (if (< k 20000) (recur (inc k)) true))) (range 3000))) (let [fs (doall (for [_ (range 4)] (future (count xs))))] (mapv deref fs))",
+ :tags #{:threads :lazy}}
+{:id :effects-scheduled-executor,
+ :layer :effects,
+ :program
+ "(import '[java.util.concurrent ScheduledThreadPoolExecutor TimeUnit]) (let [s (doto (ScheduledThreadPoolExecutor. 1) (.setRemoveOnCancelPolicy true)) a (atom []) f1 (.schedule s ^Runnable (fn [] (swap! a conj :cancelled-ran)) 50 TimeUnit/MILLISECONDS) _ (.cancel f1 false) f2 (.schedule s ^Runnable (fn [] (swap! a conj :ran)) 20 TimeUnit/MILLISECONDS) p (.scheduleAtFixedRate s ^Runnable (fn [] (swap! a conj :tick)) 0 30 TimeUnit/MILLISECONDS)] (Thread/sleep 100) (.cancel p false) (Thread/sleep 100) (.shutdown s) [(.isCancelled f1) (.isDone f2) (count (filter #{:ran} @a)) (count (filter #{:cancelled-ran} @a)) (<= 3 (count (filter #{:tick} @a)) 5)])",
+ :tags #{:threads}}
+{:id :effects-buffered-writers,
+ :layer :effects,
+ :program
+ "(let [sw (java.io.StringWriter.) bw (java.io.BufferedWriter. sw) pw (java.io.PrintWriter. bw)] (.write bw \"ab\") (.newLine bw) (.flush bw) (.print pw \"c\") (.println pw 1) (.flush pw) (let [o (java.io.ByteArrayOutputStream.) w (java.io.BufferedWriter. (java.io.OutputStreamWriter. o \"UTF-8\"))] (.write w \"é\\n\") (.append w \\x) (.write w \"xyz\" 1 2) (.flush w) (binding [*out* w] (print :k)) (.flush w) [(str sw) (vec (.toByteArray o)) (instance? java.io.Writer w) (let [o2 (java.io.ByteArrayOutputStream.)] (with-open [w2 (clojure.java.io/writer o2)] (.write w2 \"ok\")) (str o2))]))",
+ :tags #{:streams}}
+{:id :effects-httpkit-client-host-header,
+ :layer :effects,
+ :program
+ "(require '[org.httpkit.server :as s] '[org.httpkit.client :as c]) (let [stop (s/run-server (fn [r] {:status 200 :body (get-in r [:headers \"host\"])}) {:port 0 :legacy-return-value? false}) port (s/server-port stop)] (try (let [r @(c/get (str \"http://127.0.0.1:\" port \"/\") {:headers {\"Host\" \"evil.example:1\"} :as :text})] [(:status r) (:body r)]) (finally (s/server-stop! stop))))",
+ :tags #{:net}}
+{:id :effects-system-in-bytes,
+ :layer :effects,
+ :program
+ "(require '[babashka.process :as p] '[babashka.fs :as fs]) (let [self (str (fs/read-link \"/proc/self/exe\"))] (:out (p/sh {:in (java.io.ByteArrayInputStream. (byte-array [102 105 114 -1 0 7]))} self \"-e\" \"(let [b (.readNBytes System/in (int 3)) c (.readAllBytes System/in)] [(String. b) (vec c)])\")))",
+ :tags #{:streams :processes}}
+{:id :effects-many-processes-at-once,
+ :layer :effects,
+ :program
+ "(require '[babashka.process :as p]) (let [rs (doall (pmap (fn [i] (:out (p/shell {:in (str \"line \" i \"\\n\") :out :string :err :string} \"cat\"))) (range 120)))] [(count rs) (= rs (map #(str \"line \" % \"\\n\") (range 120)))])",
+ :tags #{:threads :processes}}
+ {:id :effects-httpkit-websocket,
+  :layer :effects,
+  :tags #{:net :processes},
+  :program
+  "(require '[org.httpkit.server :as s] '[babashka.process :as p])\n(def log (atom []))\n(def closed (promise))\n(def srv (s/run-server (fn [req]\n                         (if (:websocket? req)\n                           (s/as-channel req {:on-open (fn [ch] (swap! log conj :open) (s/send! ch \"hello\"))\n                                              :on-receive (fn [ch m]\n                                                            (swap! log conj (if (string? m) [:text (count m)] [:bytes (vec m)]))\n                                                            (s/send! ch (if (string? m) (str \"len \" (count m)) (byte-array [1 2 3]))))\n                                              :on-close (fn [_ st] (deliver closed st))})\n                           {:status 403 :body \"no\"}))\n                       {:ip \"127.0.0.1\" :port 0 :legacy-return-value? false}))\n(def port (s/server-port srv))\n(def js (str \"const ws = new WebSocket('ws://127.0.0.1:\" port \"/x'); ws.binaryType = 'arraybuffer'; const out = []; \"\n             \"ws.onmessage = (e) => { out.push(typeof e.data === 'string' ? e.data : 'bin:' + [...new Uint8Array(e.data)].join(',')); \"\n             \"if (out.length === 1) { ws.send('hi'); ws.send('x'.repeat(70000)); ws.send('y'.repeat(300)); ws.send(new Uint8Array([9, 8])); } \"\n             \"if (out.length === 5) { console.log(JSON.stringify(out)); ws.close(1000); } }; ws.onclose = () => process.exit(0);\"))\n(def r (:out (p/shell {:out :string} \"node\" \"-e\" js)))\n(def plain (:out (p/shell {:out :string} \"curl\" \"-s\" \"-w\" \" %{http_code}\" (str \"http://127.0.0.1:\" port \"/x\"))))\n[r (deref closed 5000 :timeout) @log plain (do @(s/server-stop! srv) :stopped)]"}
+ {:id :effects-file-channel-lock,
+  :layer :effects,
+  :tags #{:files :processes},
+  :program
+  "(require '[clojure.string :as str])\n(require '[babashka.process :as p] '[babashka.fs :as fs])\n(let [self (str (fs/read-link \"/proc/self/exe\"))\n      f (str (fs/create-temp-file))\n      path (java.nio.file.Paths/get f (into-array String []))\n      open #(java.nio.channels.FileChannel/open path (into-array java.nio.file.OpenOption [java.nio.file.StandardOpenOption/CREATE java.nio.file.StandardOpenOption/WRITE]))\n      other #(str/trim (:out (p/sh self \"-e\" (str \"(prn (some? (.tryLock (java.nio.channels.FileChannel/open (java.nio.file.Paths/get \" (pr-str f) \" (into-array String [])) (into-array java.nio.file.OpenOption [java.nio.file.StandardOpenOption/WRITE])))))\"))))\n      c1 (open)\n      l1 (some? (.tryLock c1))\n      again (try (.tryLock (open)) (catch Exception e (.getName (class e))))\n      held-elsewhere (other)\n      _ (.close c1)\n      free-now (other)\n      c2 (open)\n      l2 (some? (.lock c2))]\n  (.close c2)\n  (fs/delete f)\n  [l1 again held-elsewhere free-now l2 (.isOpen c2)])"}
+ {:id :effects-cli-system-property,
+  :layer :effects,
+  :tags #{:processes},
+  :program
+  "(require '[babashka.process :as p] '[babashka.fs :as fs]) (let [self (str (fs/read-link \"/proc/self/exe\"))] (:out (p/sh self \"-Dfbb.case=yes=1\" \"-Djava.io.tmpdir=/tmp\" \"-e\" \"[(System/getProperty \\\"fbb.case\\\") (System/getProperty \\\"java.io.tmpdir\\\")]\")))"}
+ {:id :effects-zip-crc32,
+  :layer :effects,
+  :tags #{:streams},
+  :program
+  "(let [c (java.util.zip.CRC32.)] (.update c (.getBytes \"IHDR\" \"ISO-8859-1\")) (.update c (byte-array [0 0 0 1 -1 7])) (.update c 200) (.update c (.getBytes \"hello world\") 2 5) (let [a (.getValue c)] (.reset c) (.update c (.getBytes \"123456789\")) [a (.getValue c) (format \"%08x\" (.getValue c))]))"}
+ {:id :effects-server-socket-closed-while-accepting,
+  :layer :effects,
+  :tags #{:net :threads},
+  :program
+  "(let [ss (java.net.ServerSocket. 0 50 (java.net.InetAddress/getByName \"127.0.0.1\")) f (future (try (.accept ss) :accepted (catch java.net.SocketException e [:socket-exception (ex-message e)])))] (Thread/sleep 200) (.close ss) [(deref f 3000 :timeout) (.isClosed ss)])"}
+ {:id :effects-process-two-waiters,
+  :layer :effects,
+  :tags #{:processes :threads},
+  :program
+  "(let [p (.start (ProcessBuilder. [\"sh\" \"-c\" \"sleep 0.3; exit 3\"])) f1 (future (.waitFor p)) f2 (future (.waitFor p))] [(.waitFor p) @f1 @f2 (.exitValue p) (.isAlive p)])"}
+ {:id :effects-charset-decoder,
+  :layer :effects,
+  :tags #{:streams},
+  :program
+  "(let [d #(.newDecoder java.nio.charset.StandardCharsets/UTF_8) ok (str (.decode (d) (java.nio.ByteBuffer/wrap (.getBytes \"a\\u00e9b\" \"UTF-8\")))) bad (try (str (.decode (d) (java.nio.ByteBuffer/wrap (byte-array [97 -1 98])))) (catch java.nio.charset.CharacterCodingException e [:bad (.getName (class e)) (instance? java.io.IOException e) (ex-message e)])) rep (str (.decode (.onMalformedInput (d) java.nio.charset.CodingErrorAction/REPLACE) (java.nio.ByteBuffer/wrap (byte-array [97 -1 98])))) cs (str (.decode java.nio.charset.StandardCharsets/UTF_8 (java.nio.ByteBuffer/wrap (byte-array [104 -61 -87]))))] [ok bad rep cs])"}
+ {:id :effects-two-fibers-accept-one-socket,
+  :layer :effects,
+  :tags #{:net :threads},
+  :program
+  "(let [ss (java.net.ServerSocket. 0 50 (java.net.InetAddress/getByName \"127.0.0.1\")) port (.getLocalPort ss) a (future (with-open [s (.accept ss)] (.read (.getInputStream s)))) b (future (with-open [s (.accept ss)] (.read (.getInputStream s))))] (Thread/sleep 100) (with-open [c (java.net.Socket. \"127.0.0.1\" port)] (.write (.getOutputStream c) 7) (.flush (.getOutputStream c)) (Thread/sleep 200) (with-open [d (java.net.Socket. \"127.0.0.1\" port)] (.write (.getOutputStream d) 9) (.flush (.getOutputStream d)) (let [r (sort [(deref a 3000 :timeout) (deref b 3000 :timeout)])] (.close ss) r))))"}
+ {:id :effects-line-numbering-reader-positions,
+  :layer :effects,
+  :tags #{:streams},
+  :program
+  "(let [code \"(def a 1)\\n\\n;; c\\n(defn f [] a)\" rdr (clojure.lang.LineNumberingPushbackReader. (java.io.StringReader. code)) r (fn [] [(.getLineNumber rdr) (.getColumnNumber rdr) (read {:eof ::eof :read-cond :allow} rdr)])] [(r) (r) (r)])"}
+ {:id :effects-killed-child-is-reaped,
+  :layer :effects,
+  :tags #{:processes},
+  :program
+  "(let [p (.start (ProcessBuilder. [\"sh\" \"-c\" \"sleep 30\"])) pid (.pid p)] (.destroyForcibly (.toHandle p)) (Thread/sleep 300) [(.exists (java.io.File. (str \"/proc/\" pid))) (.waitFor p) (.exitValue p)])"}]

@@ -335,7 +335,8 @@ fn gensymF(args: []Value) E!Value {
 // ---------------------------------------------------------------- format
 
 /// java.util.Formatter for the conversions scripts use: s d f x o c b e n
-/// and %%, with flags - 0 + , and width and precision.
+/// and %%, with an argument index (%2$s, which leaves the ordinary index
+/// where it was, as Java's does), flags - 0 + , and width and precision.
 pub fn format(b: *B, fmt: []const u8, args: []Value) E!void {
     var i: usize = 0;
     var argi: usize = 0;
@@ -348,6 +349,16 @@ pub fn format(b: *B, fmt: []const u8, args: []Value) E!void {
         }
         i += 1;
         if (i >= fmt.len) return err.throwf(.IllegalArgumentException, "UnknownFormatConversionException: Conversion = '%'", .{});
+        var explicit: ?usize = null;
+        {
+            var j = i;
+            var n: usize = 0;
+            while (j < fmt.len and std.ascii.isDigit(fmt[j])) : (j += 1) n = n * 10 + (fmt[j] - '0');
+            if (j > i and j < fmt.len and fmt[j] == '$' and n > 0) {
+                explicit = n - 1;
+                i = j + 1;
+            }
+        }
         var left = false;
         var zero = false;
         var plus = false;
@@ -381,11 +392,28 @@ pub fn format(b: *B, fmt: []const u8, args: []Value) E!void {
             try b.byte('\n');
             continue;
         }
-        if (argi >= args.len) return err.throwf(.IllegalArgumentException, "MissingFormatArgumentException: Format specifier '%{c}'", .{conv});
-        const a = args[argi];
-        argi += 1;
+        const ai = explicit orelse argi;
+        if (ai >= args.len) return err.throwf(.IllegalArgumentException, "MissingFormatArgumentException: Format specifier '%{c}'", .{conv});
+        const a = args[ai];
+        if (explicit == null) argi += 1;
         var tmp = B{};
-        switch (conv) {
+        // A BigInteger past 127 bits (clj/jdk.clj): its toString(radix).
+        const wide = switch (conv) {
+            'x', 'X', 'o', 'd' => std.mem.eql(u8, try className(a), "java.math.BigInteger$Wide"),
+            else => false,
+        };
+        if (wide) {
+            var radix = [_]Value{Value.makeFix(switch (conv) {
+                'x', 'X' => 16,
+                'o' => 8,
+                else => 10,
+            })};
+            const s = str.bytesOf(try @import("interop.zig").callMethod(a, "toString", radix[0..]));
+            if (plus and s[0] != '-') try tmp.byte('+');
+            if (conv == 'X') {
+                for (s) |ch| try tmp.byte(std.ascii.toUpper(ch));
+            } else try tmp.append(s);
+        } else switch (conv) {
             's', 'S' => {
                 try printer.strOf(&tmp, a);
                 if (a == .nil) try tmp.append("null");
@@ -407,7 +435,17 @@ pub fn format(b: *B, fmt: []const u8, args: []Value) E!void {
                     }
                 } else try tmp.print("{d}", .{v});
             },
-            'x', 'X', 'o' => {
+            'x', 'X', 'o' => if (a.is(.bigint)) {
+                // A BigInteger is signed in any radix, as Java's.
+                const v = a.as(value.BigInt).get();
+                if (v < 0) try tmp.byte('-') else if (plus) try tmp.byte('+');
+                const u: u128 = @abs(v);
+                switch (conv) {
+                    'x' => try tmp.print("{x}", .{u}),
+                    'X' => try tmp.print("{X}", .{u}),
+                    else => try tmp.print("{o}", .{u}),
+                }
+            } else {
                 // A negative Byte or Short is its two's complement at its
                 // own width, as Java's Formatter writes it.
                 const v: u64 = @bitCast(try num.toLong(a));
@@ -1019,6 +1057,12 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
     if (is(method, "toLowerCase")) return try mapCase(s, false);
     if (is(method, "trim") or is(method, "strip")) return try str.fromBytes(std.mem.trim(u8, s, " \t\n\r\x0b\x0c"));
     if (is(method, "startsWith") and args.len == 1) return Value.bool_(std.mem.startsWith(u8, s, try strArg(args[0], "")));
+    if (is(method, "startsWith") and args.len == 2) {
+        // startsWith(prefix, toffset): toffset in UTF-16 units; false outside.
+        const off = try num.toLong(args[1]);
+        if (off < 0 or off > sv.units) return .false;
+        return Value.bool_(std.mem.startsWith(u8, s[str.byteOffset(sv, @intCast(off))..], try strArg(args[0], "")));
+    }
     if (is(method, "endsWith") and args.len == 1) return Value.bool_(std.mem.endsWith(u8, s, try strArg(args[0], "")));
     if (is(method, "contains") and args.len == 1) return Value.bool_(std.mem.indexOf(u8, s, try strArg(args[0], "")) != null);
     if (is(method, "indexOf")) {

@@ -61,6 +61,7 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "clojure.main", .src = lib("clj/main.clj") },
     .{ .name = "babashka.classes", .src = lib("clj/babashka_classes.clj") },
     .{ .name = "babashka.wait", .src = lib("clj/babashka_wait.clj") },
+    .{ .name = "babashka.tasks", .src = lib("clj/tasks.clj") },
     .{ .name = "babashka.ffi", .src = lib("clj/ffi.clj") },
     .{ .name = "clojure.test.check.random", .src = lib("clj/test_check_random.clj") },
     .{ .name = "clojure.test.check.rose-tree", .src = lib("clj/test_check_rose_tree.clj") },
@@ -204,26 +205,46 @@ pub fn embeddedSource(name: []const u8) ?[]const u8 {
     return null;
 }
 
-fn reportUncaught() void {
+/// An uncaught exception's report on stderr, and the exit code: 1, or
+/// the :babashka/exit of an ex-info's data, whose message alone is printed
+/// (none when nil), as bb does.
+fn reportUncaught() u8 {
     const ex = err.thrown;
     var b = str.Builder{};
-    b.append("----- Error --------------------------------------------------------------------\n") catch return;
     if (ex.is(.exception)) {
         const e = ex.as(value.Exception);
-        b.append("Type:     ") catch return;
-        b.append(e.class.name.as(value.Str).bytes()) catch return;
-        b.append("\nMessage:  ") catch return;
-        if (e.msg != .nil) b.append(e.msg.as(value.Str).bytes()) catch return;
+        if (e.data != .nil and coll.isMap(e.data)) {
+            const k = ns.kw("babashka/exit") catch return 1;
+            const code = coll.mapGet(e.data, k, .nil) catch .nil;
+            if (code.isFix()) {
+                if (e.msg != .nil) {
+                    b.append(e.msg.as(value.Str).bytes()) catch return 1;
+                    b.byte('\n') catch return 1;
+                }
+                lib_str.flushStdout();
+                _ = std.posix.write(2, b.slice()) catch {};
+                return @truncate(@as(u64, @bitCast(code.fix())));
+            }
+        }
+    }
+    b.append("----- Error --------------------------------------------------------------------\n") catch return 1;
+    if (ex.is(.exception)) {
+        const e = ex.as(value.Exception);
+        b.append("Type:     ") catch return 1;
+        b.append(e.class.name.as(value.Str).bytes()) catch return 1;
+        b.append("\nMessage:  ") catch return 1;
+        if (e.msg != .nil) b.append(e.msg.as(value.Str).bytes()) catch return 1;
         if (e.data != .nil and coll.isMap(e.data) and coll.mapCount(e.data) > 0) {
-            b.append("\nData:     ") catch return;
+            b.append("\nData:     ") catch return 1;
             printer.prStr(&b, e.data, true) catch {};
         }
     } else {
         printer.prStr(&b, ex, true) catch {};
     }
-    b.byte('\n') catch return;
+    b.byte('\n') catch return 1;
     lib_str.flushStdout();
     _ = std.posix.write(2, b.slice()) catch {};
+    return 1;
 }
 
 fn run() void {
@@ -235,14 +256,20 @@ fn run() void {
         @import("lib_fiber.zig").awaitNonDaemon();
     } else |e| {
         if (e == error.Thrown) {
-            reportUncaught();
+            exit_code = reportUncaught();
         } else {
             std.debug.print("fbb: {s}\n", .{@errorName(e)});
+            exit_code = 1;
         }
-        exit_code = 1;
     }
     rt.runShutdownHooks();
     lib_str.flushStdout();
+}
+
+/// bb --version: the bb version fastbb follows (babashka.version).
+fn version() void {
+    lib_str.flushStdout();
+    _ = std.posix.write(1, "babashka v1.13.229\n") catch {};
 }
 
 fn usage() noreturn {
@@ -331,6 +358,22 @@ fn runChecked() !void {
             return @import("image.zig").save(argv[i + 1]);
         } else if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
             usage();
+        } else if (std.mem.eql(u8, a, "--version") or std.mem.eql(u8, a, "version")) {
+            return version();
+        } else if (std.mem.startsWith(u8, a, "-X") or std.mem.startsWith(u8, a, "-J")) {
+            // bb's native-image options (-Xmx32m): fastbb's heap is its own
+            // (FBB_HEAP_MB), so they are accepted and do nothing.
+        } else if (std.mem.startsWith(u8, a, "-D") and a.len > 2) {
+            // -Dkey=value, as bb's: a system property (-Djava.io.tmpdir=DIR).
+            const kv = a[2..];
+            const eq = std.mem.indexOfScalar(u8, kv, '=') orelse kv.len;
+            const v = if (eq < kv.len) kv[eq + 1 ..] else "";
+            _ = try cli("property!", &.{ try str.fromBytes(kv[0..eq]), try str.fromBytes(v) });
+        } else if ((std.mem.eql(u8, a, "-f") or std.mem.eql(u8, a, "--file")) and i + 1 < argv.len) {
+            i += 1;
+            file = argv[i];
+            i += 1;
+            break;
         } else {
             file = a;
             i += 1;
@@ -372,6 +415,11 @@ fn runChecked() !void {
         return;
     }
     if (file) |f| {
+        // bb's NAME that is no file: a task, `tasks` or `run TASK`.
+        const is_file = if (std.fs.cwd().statFile(f)) |st| st.kind != .directory else |_| false;
+        if (!is_file) {
+            if (try cli("task!", &.{ try str.fromBytes(f), try @import("seq.zig").seq(rest) }) == .true) return;
+        }
         lr.script_file = absolute(&file_buf, f);
         _ = try rt.loadFile(f);
         return;

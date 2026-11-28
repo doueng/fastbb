@@ -98,7 +98,22 @@ fn deflate(args: []Value) E!Value {
     return lib_str.byteArray(out.items);
 }
 
+/// (zip-crc32* crc bytes off len) -> crc, a CRC-32 value as
+/// java.util.zip.CRC32's getValue, continued over len bytes of bytes from off.
+fn crc32(args: []Value) E!Value {
+    try arity(args, 4, "zip-crc32*");
+    const seed = try @import("num.zig").toLong(args[0]);
+    const bs = try lib_str.bytesArg(args[1]);
+    const off = try @import("num.zig").toLong(args[2]);
+    const len = try @import("num.zig").toLong(args[3]);
+    if (off < 0 or len < 0 or off + len > bs.len) return err.throwf(.IndexOutOfBoundsException, "off {d} len {d} of {d}", .{ off, len, bs.len });
+    var c = std.hash.Crc32{ .crc = ~@as(u32, @truncate(@as(u64, @bitCast(seed)))) };
+    c.update(bs[@intCast(off)..@intCast(off + len)]);
+    return @import("num.zig").makeLong(c.final());
+}
+
 pub const entries = [_]Entry{
     .{ .name = "zip-inflate*", .f = inflate, .internal = true },
     .{ .name = "zip-deflate*", .f = deflate, .internal = true },
+    .{ .name = "zip-crc32*", .f = crc32, .internal = true },
 };

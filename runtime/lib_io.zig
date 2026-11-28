@@ -264,6 +264,24 @@ pub fn method(target: Value, name: []const u8, args: []Value) E!?Value {
         return .nil;
     }
     if (eqs(u8, name, "close") and args.len == 0) return .nil;
+    const lnpr = target.as(value.Record).class == classes.get(.LineNumberingPushbackReader);
+    if (lnpr and eqs(u8, name, "getLineNumber") and args.len == 0) {
+        // Clojure's reader counts from 1: the line the next char is on.
+        const r = try src(target);
+        const p = pos(r);
+        return Value.makeFix(@as(i64, @intCast(std.mem.count(u8, text(r)[0..p], "\n") + 1)) + r.fields()[3].fix());
+    }
+    if (lnpr and eqs(u8, name, "getColumnNumber") and args.len == 0) {
+        // The column of the next char, from 1, in chars (UTF-8 lead bytes).
+        const r = try src(target);
+        const t = text(r)[0..pos(r)];
+        const start = if (std.mem.lastIndexOfScalar(u8, t, '\n')) |i| i + 1 else 0;
+        var n: i64 = 1;
+        for (t[start..]) |b| {
+            if (b & 0xC0 != 0x80) n += 1;
+        }
+        return Value.makeFix(n);
+    }
     if (eqs(u8, name, "getLineNumber") and args.len == 0) {
         // Lines read so far: the newlines before the shared position.
         const r = try src(target);

@@ -87,6 +87,8 @@
           (string? x) (fastbb.impl/file-writer* x append)
           ;; A child's stdin (clj/process.clj): a writer straight to its pipe.
           (instance? fastbb.process/PipeOutputStream x) (fastbb.impl/fd-writer* (fastbb.process/take-fd! x))
+          (instance? java.io.OutputStream x) (java.io.OutputStreamWriter. x (or (:encoding (apply hash-map opts)) "UTF-8"))
+          (fastbb.impl/method* x :write) x
           :else (throw (IllegalArgumentException. (str "Cannot open <" (pr-str x) "> as a Writer."))))))
 
 (defn input-stream

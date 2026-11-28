@@ -67,8 +67,16 @@ pub fn rangeOf(start: i64, step: i64, count: i64) E!Value {
 /// that throws leaves an empty seq behind, as bb does (corpus case
 /// core-lazy-throw-twice; corpus/divergences.edn).
 pub fn realize(ls: *value.LazySeq) E!Value {
-    if (ls.realized) return ls.sv;
+    if (ls.realized) {
+        if (ls.realizing) return awaitRealized(ls);
+        return ls.sv;
+    }
+    if (@import("lib_fiber.zig").live > 0) return realizeShared(ls);
     ls.realized = true;
+    return realizeBody(ls);
+}
+
+fn realizeBody(ls: *value.LazySeq) E!Value {
     var r: Value = .nil;
     if (ls.step) |p| {
         ls.step = null;
@@ -86,6 +94,37 @@ pub fn realize(ls: *value.LazySeq) E!Value {
         r = try realize(r.as(value.LazySeq));
     }
     ls.sv = try seq(r);
+    return ls.sv;
+}
+
+/// realize while other fibers run: one that needs ls meanwhile waits for
+/// it, as Clojure's LazySeq.sval is synchronized. Out of line, so a script
+/// of one fiber realises as before (bench :lazy, whose memory a larger
+/// frame of realize raised by a quarter: the stack is scanned conservatively).
+noinline fn realizeShared(ls: *value.LazySeq) E!Value {
+    const fiber = @import("lib_fiber.zig");
+    ls.realized = true;
+    ls.realizing = true;
+    ls.owner = @intCast(fiber.current());
+    defer {
+        ls.realizing = false;
+        if (ls.waited) {
+            ls.waited = false;
+            _ = fiber.unpark(@intFromPtr(ls));
+        }
+    }
+    return realizeBody(ls);
+}
+
+/// A lazy seq another fiber is realising: wait for it. The fiber realising
+/// it, re-entering, sees it empty, as before.
+fn awaitRealized(ls: *value.LazySeq) E!Value {
+    const fiber = @import("lib_fiber.zig");
+    if (ls.owner == fiber.current()) return ls.sv;
+    while (ls.realizing) {
+        ls.waited = true;
+        _ = try fiber.park(@intFromPtr(ls), -1, 0, -1);
+    }
     return ls.sv;
 }
 

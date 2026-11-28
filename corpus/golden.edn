@@ -1,5 +1,10 @@
 ;; bb's Outcome for every case, by bb golden. A case with :skip is not counted.
-{:core-arith-nil
+{:builtins-biginteger-wide
+ {:value
+  "[\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\" \"258\" \"ffffffffffffffffffffffffffffffffffffffff\" \"1461501637330902918203684832716283019655932542975\" true 153 \"-100 FF 341616807575530379006368233343265341697\" \"2-1-1\" \"Invalid signum value\"]",
+  :out "",
+  :exit 0},
+ :core-arith-nil
  {:value
   "[[\"class java.lang.NullPointerException\" nil] [\"class java.lang.NullPointerException\" nil] [\"class java.lang.NullPointerException\" nil] [\"class java.lang.NullPointerException\" nil] [\"class java.lang.ClassCastException\" \"java.lang.String cannot be cast to java.lang.Number\"]]",
   :out "",
@@ -308,6 +313,13 @@
   "[[\"a\" \"b\" \"\" \"c\"] \"1-2\" \"a_b_\" \"x\" true true \"el\"]",
   :out "",
   :exit 0},
+ :core-string-starts-with-offset
+ {:value "[true true false true false false]", :out "", :exit 0},
+ :core-update-vals-nil-sorted
+ {:value
+  "[{} {} {:m 1} {:a 3, :b 2} clojure.lang.PersistentArrayMap [false true true false false true]]",
+  :out "",
+  :exit 0},
  :core-vars-alter-root {:value "11", :out "", :exit 0},
  :core-vars-declare-unbound
  {:value "\"Unbound: #'user/z\"", :out "", :exit 0},
@@ -324,6 +336,11 @@
  :effects-bencode-roundtrip
  {:value
   "[\"d4:code7:(+ 1 2)2:idi7e2:ksl1:a1:b1:ce2:op4:evale\" {\"code\" \"(+ 1 2)\", \"id\" 7, \"ks\" [\"a\" \"b\" \"c\"], \"op\" \"eval\"}]",
+  :out "",
+  :exit 0},
+ :effects-buffered-writers
+ {:value
+  "[\"ab\\nc1\\n\" [-61 -87 10 120 121 122 58 107] true \"ok\"]",
   :out "",
   :exit 0},
  :effects-bundled-data-csv
@@ -350,6 +367,15 @@
  {:value "[42 \"/tmp/fastbb-case9927590692860496134/lib\"]",
   :out "",
   :exit 0},
+ :effects-cli-tasks
+ {:value
+  "[[\"The following tasks are available:\\n\\na  task a\\ne\\nc\\nh\\nb  b\\nd\\n\" 0] [\"a 42\\nb got :a-val b (x y)\\n\" 0] [\"\" 3] [\"a 42\\nD\\n\" 0] [\"\" 0] [\"a 42\\n\" 0] [\"a 42\\nb got :a-val b nil\\n:h\\n\" 0] [\"\" 1] [\"\" 1] [\"babashka v1.13.229\\n\" 0] [\"3\\n\" 0] [\"\" 4] [\"\" 0]]",
+  :out "",
+  :exit 0},
+ :effects-cli-tasks-exec
+ {:value "\"{:a 1, :b 2, :c true}\\n\"", :out "", :exit 0},
+ :effects-data-input-stream
+ {:value "[258 -2 [9 8 7] 5 1 :eof]", :out "", :exit 0},
  :effects-default-data-readers
  {:value
   "[(\"#'clojure.instant/read-instant-date\" \"#'clojure.uuid/default-uuid-reader\") java.util.Date #inst \"2020-01-01T00:00:00.000-00:00\" #uuid \"00000000-0000-0000-0000-000000000001\" \"#uuid data reader expected string\" #inst \"2021-01-01T00:00:00.000-00:00\"]",
@@ -576,12 +602,47 @@
   "[200 \"hello\\n\" \"text/plain\" :get java.net.ConnectException [:cb 404] \"hello\\n\"]",
   :out "",
   :exit 0},
+ :effects-httpkit-client-host-header
+ {:value "[200 \"evil.example:1\"]", :out "", :exit 0},
  :effects-httpkit-legacy-stop
  {:value "[true true nil]", :out "", :exit 0},
  :effects-httpkit-serve
  {:value "[:stopped \"hi :post xyz\" \"X-M: 1\" \"later 201\"]",
   :out "",
   :exit 0},
+ :effects-httpkit-websocket
+ {:value
+  "[\"[\\\"hello\\\",\\\"len 2\\\",\\\"len 70000\\\",\\\"len 300\\\",\\\"bin:1,2,3\\\"]\\n\" :normal [:open [:text 2] [:text 70000] [:text 300] [:bytes [9 8]]] \"no 403\" :stopped]",
+  :out "",
+  :exit 0},
+ :effects-file-channel-lock
+ {:value
+  "[true \"java.nio.channels.OverlappingFileLockException\" \"false\" \"true\" true false]",
+  :out "",
+  :exit 0},
+ :effects-cli-system-property
+ {:value "\"[\\\"yes=1\\\" \\\"/tmp\\\"]\\n\"", :out "", :exit 0},
+ :effects-zip-crc32
+ {:value "[394252414 3421780262 \"cbf43926\"]", :out "", :exit 0},
+ :effects-server-socket-closed-while-accepting
+ {:value "[[:socket-exception \"Socket closed\"] true]",
+  :out "",
+  :exit 0},
+ :effects-process-two-waiters
+ {:value "[3 3 3 3 false]", :out "", :exit 0},
+ :effects-charset-decoder
+ {:value
+  "[\"aéb\" [:bad \"java.nio.charset.MalformedInputException\" true \"Input length = 1\"] \"a�b\" \"hé\"]",
+  :out "",
+  :exit 0},
+ :effects-two-fibers-accept-one-socket
+ {:value "(7 9)", :out "", :exit 0},
+ :effects-line-numbering-reader-positions
+ {:value "[[1 1 (def a 1)] [1 10 (defn f [] a)] [4 14 :user/eof]]",
+  :out "",
+  :exit 0},
+ :effects-killed-child-is-reaped
+ {:value "[false 137 137]", :out "", :exit 0},
  :effects-io-copy {:value "[\"copied\" \"copied\"]", :out "", :exit 0},
  :effects-io-delete-file
  {:value
@@ -608,13 +669,22 @@
   :out "",
   :exit 0},
  :effects-io-with-open-writer {:value "\"ab\\nc\"", :out "", :exit 0},
+ :effects-java-util-random
+ {:value
+  "[-1170105035 63 43 5 5694868678511409995 false 0.7077105889551186 -0.8761154839986063 -0.10449443722947346 [0 1 9 3 7 4 8 5 2 6] [-120 92 -77 97 -8 108] -1155869325 java.lang.IllegalArgumentException]",
+  :out "",
+  :exit 0},
  :effects-last-index-of-from
  {:value "[-1 -1 1 -1 3 -1 0 1 1 4 3 2 nil]", :out "", :exit 0},
+ :effects-lazy-seq-shared-by-futures
+ {:value "[3000 3000 3000 3000]", :out "", :exit 0},
  :effects-long-bit-statics
  {:value
   "[64 2 -9223372036854775808 72057594037927936 63 3 64 64 -9223372036854775808 4 2 -9223372036854775808 12.0 0.0 3 -1023 1024 -1023]",
   :out "",
   :exit 0},
+ :effects-many-processes-at-once
+ {:value "[120 true]", :out "", :exit 0},
  :effects-mix-exists-after-shell {:value "[true 0]", :out "", :exit 0},
  :effects-mix-git {:value "[\"A  f\\n\" 0]", :out "", :exit 0},
  :effects-mix-script
@@ -723,6 +793,8 @@
   :exit 0},
  :effects-proc-shutdown-hook
  {:value ":ok", :out "main\nhook ran\n", :exit 0},
+ :effects-random-access-read-fully
+ {:value "[\"3456\" :eof]", :out "", :exit 0},
  :effects-reader-conditional-numbers-strings
  {:value
   "[#?(:clj 1) true (:clj 1) true clojure.lang.ReaderConditional true \"#?@(:a 1)\" :d false 1.5M java.math.BigDecimal 2M 1.5M [java.lang.NumberFormatException \"Character x is neither a decimal digit number, decimal point, nor \\\"e\\\" notation exponential mark.\"] 1.5M 1.50M [java.lang.NumberFormatException \"Character x is neither a decimal digit number, decimal point, nor \\\"e\\\" notation exponential mark.\"] 3.5M true false [1 2] true 255N clojure.lang.BigInt 8 8 0 7 -1 \"ff\" \"-11111111\" \"5\" \"5\" \"-1y2p0ij32e8e8\" \"z\" \\a \"Range [9, 5) out of bounds for length 5\" \"Range [-1, 2) out of bounds for length 5\" \"Range [3, 2) out of bounds for length 5\" \"Range [1, 9) out of bounds for length 5\" \"Range [0, 0 + 4) out of bounds for length 2\" \"Range [3, 2) out of bounds for length 5\" [\\e \"ello\" \"el\" \"he\" 2 3 false [java.lang.StringIndexOutOfBoundsException \"Index 3 out of bounds for length 3\"] [java.lang.StringIndexOutOfBoundsException \"Index 9 out of bounds for length 5\"]]]",
@@ -730,6 +802,8 @@
   :exit 0},
  :effects-reader-streams-child-lines
  {:value "[\"one\" \"two\" true]", :out "", :exit 0},
+ :effects-scheduled-executor
+ {:value "[true true 1 0 true]", :out "", :exit 0},
  :effects-sequence-inflate
  {:value "[\"hello hello hello\" :zip]", :out "", :exit 0},
  :effects-signal-external-kill
@@ -739,6 +813,10 @@
   :out
   "\"SIG_DFL\"\n[[\"USR1\" 10 \"SIGUSR1\"]]\n\"Unknown signal: NOPE\"\ntrue\n\"Unhandled signal: SIGUSR2\"\n\"SIG_IGN\"\n",
   :exit 0},
+ :effects-slurp-malformed-utf8
+ {:value "[5 [104 65533 105 65533 10] \"i�\" 1]", :out "", :exit 0},
+ :effects-system-in-bytes
+ {:value "\"[\\\"fir\\\" [-1 0 7]]\\n\"", :out "", :exit 0},
  :effects-test-check-seeded
  {:value
   "[-4767286540954276203 [[] [-2 7 7 -6 2 6 1 1 9 9] [9 -9 -8 4 5 4] [-2 4 5 -3 5 9]] {:?R \"l\", :.M \"z7NcHL18\", :_-L \"NIA70u1\", :k \"0m90y4\", :C4*X \"d9\", :T2 \"8TSoOcsZu\", :_z \"\", :+- \"7l44zy0l0\", :i \"yOKtxHu62Z\"} () [-0.466796875 -4/3 #uuid \"0ef274a3-f517-4563-b81d-d0fdf0d220d5\" \\ÿ -41] {:result true, :pass? true, :num-tests 100, :seed 1} {:shrunk {:total-nodes-visited 38, :depth 5, :pass? false, :result false, :result-data nil, :smallest [[0 0 0 0 0]]}, :num-tests 8, :seed 3, :fail [[-2 -3 -1 1 4]], :result false, :result-data nil, :failing-size 7, :pass? false}]",

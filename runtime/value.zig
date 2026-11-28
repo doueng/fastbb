@@ -265,7 +265,11 @@ pub const LazySeq = extern struct {
     b: Value = .nil,
     c: Value = .nil,
     realized: bool = false,
+    /// Its thunk is running, in fiber owner; another fiber that needs it
+    /// waits (waited), as Clojure's LazySeq.sval is synchronized.
     realizing: bool = false,
+    waited: bool = false,
+    owner: u16 = 0,
 };
 
 /// An ArrayChunk: values off..end of a shared backing array, so dropping

@@ -4,7 +4,10 @@
 ;; which bb's server does on its own threads. Responses close their
 ;; connection (Connection: close). An async channel (as-channel) stays open:
 ;; send! with close? false streams its body chunked, as http-kit's does, and
-;; the client hanging up calls on-close. No WebSockets.
+;; the client hanging up calls on-close. A WebSocket upgrade (RFC 6455) is
+;; an async channel too: send! writes a text or binary frame, on-receive
+;; gets each whole message (fragments joined), pings are answered, and a
+;; close frame or the client hanging up calls on-close.
 (ns org.httpkit.server
   (:require [clojure.string :as str]
             [fastbb.watch :as watch]))
@@ -54,6 +57,43 @@
 
 (defn- channel-open? [ch] (:open @(:state ch)))
 
+(defn- ws? [ch] (boolean (:ws @(:state ch))))
+
+(defn- u8 [^bytes bs i] (bit-and (aget bs i) 0xff))
+
+(defn- ws-frame
+  "An unmasked, final server frame of opcode op carrying payload."
+  ^bytes [op ^bytes payload]
+  (let [n (alength payload)
+        b0 (bit-or 0x80 op)
+        head (cond (< n 126) [b0 n]
+                   (< n 65536) [b0 126 (bit-shift-right n 8) (bit-and n 0xff)]
+                   :else (into [b0 127] (for [s (range 56 -1 -8)] (bit-and (bit-shift-right n s) 0xff))))]
+    (byte-array (concat (map unchecked-byte head) payload))))
+
+(defn- ws-parse
+  "The first whole frame in buf, as {:fin :op :payload :end}, its payload
+  unmasked, or nil until all of it has arrived."
+  [^bytes buf]
+  (let [n (alength buf)]
+    (when (>= n 2)
+      (let [b0 (u8 buf 0) b1 (u8 buf 1)
+            masked (bit-test b1 7)
+            len7 (bit-and b1 0x7f)
+            [plen off] (cond (< len7 126) [len7 2]
+                             (= len7 126) (when (>= n 4) [(bit-or (bit-shift-left (u8 buf 2) 8) (u8 buf 3)) 4])
+                             :else (when (>= n 10) [(reduce (fn [a i] (bit-or (bit-shift-left a 8) (u8 buf i))) 0 (range 2 10)) 10]))]
+        (when plen
+          (let [moff off
+                off (if masked (+ off 4) off)
+                end (+ off plen)]
+            (when (>= n end)
+              (let [p (java.util.Arrays/copyOfRange buf off end)]
+                (when masked
+                  (dotimes [i plen]
+                    (aset p i (unchecked-byte (bit-xor (aget p i) (aget buf (+ moff (mod i 4))))))))
+                {:fin (bit-test b0 7) :op (bit-and b0 0x0f) :payload p :end end}))))))))
+
 (defn- finish! [ch status]
   (let [st (:state ch)
         was (:open @st)]
@@ -68,24 +108,33 @@
   (let [h (.getBytes (str (format "%x" (alength bs)) "\r\n") latin1)]
     (byte-array (concat h bs (.getBytes "\r\n" latin1)))))
 
+(declare close)
+
 (defn send!
   "Sends data to channel ch: a ring response map, or body data. With
-  close-after-send? true (the default) the response is whole and the
-  connection closes; false starts or continues a chunked stream. Returns
-  false when the channel is closed."
-  ([ch data] (send! ch data true))
+  close-after-send? true (the default, but false on a WebSocket) the response
+  is whole and the connection closes; false starts or continues a chunked
+  stream. On a WebSocket a string is a text frame and anything else a binary
+  one. Returns false when the channel is closed."
+  ([ch data] (send! ch data (not (ws? ch))))
   ([ch data close-after-send?]
    (if-not (channel-open? ch)
      false
      (let [st (:state ch) fd (:fd ch)
            resp (if (map? data) data {:status 200 :body data})]
        (try
-         (if (:streaming @st)
+         (cond
+           (:ws @st)
+           (let [d (if (map? data) (:body data) data)]
+             (write! fd (if (string? d) (ws-frame 1 (utf8 d)) (ws-frame 2 (body-bytes d))))
+             (when close-after-send? (close ch)))
+           (:streaming @st)
            (let [bs (body-bytes (if (map? data) (:body data) data))]
              (when (pos? (alength bs)) (write! fd (chunk-bytes bs)))
              (when close-after-send?
                (write! fd (.getBytes "0\r\n\r\n" latin1))
                (finish! ch :server-close)))
+           :else
            (let [bs (body-bytes (:body resp))
                  status (or (:status resp) 200)]
              (if close-after-send?
@@ -103,12 +152,13 @@
 (defn close
   "Closes channel ch, ending a stream; false when it was already closed."
   [ch]
-  (when (and (channel-open? ch) (:streaming @(:state ch)))
-    (try (write! (:fd ch) (.getBytes "0\r\n\r\n" latin1)) (catch Exception _)))
+  (when (channel-open? ch)
+    (cond (ws? ch) (try (write! (:fd ch) (ws-frame 8 (byte-array [3 -24]))) (catch Exception _))
+          (:streaming @(:state ch)) (try (write! (:fd ch) (.getBytes "0\r\n\r\n" latin1)) (catch Exception _))))
   (finish! ch :server-close))
 
 (defn open? [ch] (boolean (channel-open? ch)))
-(defn websocket? [_ch] false)
+(defn websocket? [ch] (ws? ch))
 
 (defn on-close
   "Calls (f status) when channel ch closes."
@@ -120,12 +170,13 @@
 (defn as-channel
   "Returns {:body ch} for a response that answers later through channel ch:
   :on-open is called with ch once the handler has returned, :on-close with ch
-  and a status when it closes. :on-receive and :on-ping are for WebSockets,
-  which this server has not."
-  [ring-req {:keys [on-open on-close] :as opts}]
+  and a status when it closes. On a WebSocket request it answers the
+  upgrade, :on-receive gets ch and each message (a string for text, bytes
+  for binary) and :on-ping ch and the ping's bytes."
+  [ring-req {:keys [on-open on-close on-receive on-ping] :as opts}]
   (let [ch (:async-channel ring-req)]
     (when-not ch (throw (IllegalArgumentException. "as-channel needs a request from run-server")))
-    (swap! (:state ch) assoc :on-close on-close :on-open on-open :async true)
+    (swap! (:state ch) assoc :on-close on-close :on-open on-open :on-receive on-receive :on-ping on-ping :async true)
     {:body ch}))
 
 (defmacro with-channel
@@ -155,6 +206,11 @@
                         {} hs)]
     {:method method :uri path :query-string q :protocol protocol :headers headers}))
 
+(defn- ws-upgrade? [headers]
+  (boolean (and (some-> (get headers "upgrade") str/lower-case (str/includes? "websocket"))
+                (some-> (get headers "connection") str/lower-case (str/includes? "upgrade"))
+                (get headers "sec-websocket-key"))))
+
 (defn- ring-request [server-port {:keys [method uri query-string protocol headers]} ^bytes body ch]
   (let [host (get headers "host" "localhost")]
     (cond-> {:server-port server-port
@@ -169,15 +225,25 @@
              :content-type (get headers "content-type")
              :content-length (some-> (get headers "content-length") parse-long)
              :character-encoding "utf8"
-             :websocket? false
+             :websocket? (ws-upgrade? headers)
              :start-time (System/nanoTime)
              :async-channel ch
              :body (when (pos? (alength body)) (java.io.ByteArrayInputStream. body))})))
 
+(defn- ws-accept [key]
+  (let [md (java.security.MessageDigest/getInstance "SHA-1")]
+    (.encodeToString (java.util.Base64/getEncoder)
+                     (.digest md (.getBytes (str key "258EAFA5-E914-47DA-95CA-C5AB0DC85B11") latin1)))))
+
 (defn- respond! [ch resp]
   (cond
     (and (map? resp) (instance? AsyncChannel (:body resp)))
-    (when-let [f (:on-open @(:state ch))] (f ch))
+    (let [st (:state ch)]
+      (when-let [key (:ws-key @st)]
+        (write! (:fd ch) (head-bytes 101 (:headers resp) [["Upgrade" "websocket"] ["Connection" "Upgrade"]
+                                                         ["Sec-WebSocket-Accept" (ws-accept key)]]))
+        (swap! st assoc :ws true))
+      (when-let [f (:on-open @st)] (f ch)))
     (nil? resp) (send! ch {:status 404 :body ""})
     :else (send! ch resp)))
 
@@ -188,11 +254,45 @@
                     {:status 500 :body "Server error"}))]
     (respond! ch resp)))
 
+(defn- callback [f & args]
+  (when f
+    (try (apply f args)
+         (catch Throwable e (binding [*out* *err*] (println "http-kit callback error:" (ex-message e)))))))
+
+(defn- ws-ready
+  "Handles the frames that have arrived on WebSocket channel ch."
+  [ch fd]
+  (let [st (:state ch)]
+    (loop []
+      (when-let [{:keys [fin op payload end]} (and (channel-open? ch) (ws-parse (:buf @st)))]
+        (swap! st update :buf (fn [^bytes b] (java.util.Arrays/copyOfRange b end (alength b))))
+        (case op
+          (0 1 2) (let [frag (update (if (zero? op) (or (:frag @st) {:op 2 :parts []}) {:op op :parts []})
+                                     :parts conj payload)]
+                    (if fin
+                      (let [all (byte-array (apply concat (:parts frag)))]
+                        (swap! st dissoc :frag)
+                        (callback (:on-receive @st) ch (if (= 1 (:op frag)) (String. all "UTF-8") all)))
+                      (swap! st assoc :frag frag)))
+          8 (let [code (when (>= (alength payload) 2) (bit-or (bit-shift-left (u8 payload 0) 8) (u8 payload 1)))]
+              (try (write! fd (ws-frame 8 (if code (java.util.Arrays/copyOfRange payload 0 2) (byte-array 0))))
+                   (catch Exception _))
+              (finish! ch (case code nil :normal 1000 :normal 1001 :going-away 1002 :protocol-error 1003 :unsupported :unknown)))
+          9 (do (try (write! fd (ws-frame 10 payload)) (catch Exception _))
+                (callback (:on-ping @st) ch payload))
+          nil)
+        (recur)))))
+
 (defn- on-conn-ready [server ch fd]
   (let [st (:state ch)
         bs (try (fastbb.impl/sock-read* fd 65536 0) (catch Exception _ nil))]
-    (if (nil? bs)
+    (cond
+      (nil? bs)
       (finish! ch :client-close)
+      (:ws @st)
+      (do (swap! st update :buf (fn [b] (byte-array (concat b bs))))
+          (ws-ready ch fd))
+      :else
       (when-not (:handled @st)
         (swap! st update :buf (fn [b] (byte-array (concat b bs))))
         (let [^bytes buf (:buf @st)]
@@ -204,8 +304,12 @@
                 (> n (:max-body server)) (do (swap! st assoc :handled true)
                                              (send! ch {:status 413 :body "Request Entity Too Large"}))
                 (>= (- (alength buf) start) n)
-                (do (swap! st assoc :handled true :buf nil)
-                    (handle! server ch (ring-request (:port server) head (java.util.Arrays/copyOfRange buf start (+ start n)) ch)))))))))))
+                (let [req (ring-request (:port server) head (java.util.Arrays/copyOfRange buf start (+ start n)) ch)]
+                  (swap! st assoc :handled true
+                         :buf (java.util.Arrays/copyOfRange buf (+ start n) (alength buf))
+                         :ws-key (when (:websocket? req) (get-in head [:headers "sec-websocket-key"])))
+                  (handle! server ch req)
+                  (when (:ws @st) (ws-ready ch fd)))))))))))
 
 (defn- on-accept [server lfd]
   (when-let [fd (fastbb.impl/sock-accept* lfd 0)]

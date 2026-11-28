@@ -209,7 +209,7 @@ pub fn construct(class: Value, args: []Value) E!Value {
         if (c == classes.get(.FileReader) and args.len >= 1) {
             const p = try pathArg(args[0]);
             const text = rt.readFile(p) orelse return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
-            return io.source(.FileReader, try str.fromBytes(text));
+            return io.source(.FileReader, if (std.unicode.utf8ValidateSlice(text)) try str.fromBytes(text) else try @import("lib_str.zig").decode(text, .utf8));
         }
         inline for (.{ classes.Id.BufferedReader, classes.Id.PushbackReader, classes.Id.LineNumberingPushbackReader, classes.Id.InputStreamReader, classes.Id.LineNumberReader }) |id| {
             if (c == classes.get(id) and args.len >= 1) return io.wrap(id, args[0]);
@@ -237,6 +237,13 @@ pub fn construct(class: Value, args: []Value) E!Value {
             const radix: u8 = if (args.len == 2) @intCast(std.math.clamp(try num.toLong(args[1]), 2, 36)) else 10;
             const i = std.fmt.parseInt(i128, s, radix) catch return err.throwf(.NumberFormatException, "For input string: \"{s}\"", .{s});
             return num.makeBig(i);
+        }
+        if (c == classes.get(.BigInteger) and args.len == 2 and num.isLong(args[0]) and !args[1].is(.string)) {
+            // BigInteger(signum, byte[]): fastbb.jdk/big-integer-of-bytes, a
+            // BigInt or, past 127 bits, a wide one (clj/jdk.clj).
+            const n = ns.findNs(try ns.intern(null, "fastbb.jdk")).?;
+            const v = ns.lookup(n, try ns.intern(null, "big-integer-of-bytes")).?;
+            return eval.call(try eval.deref(v.as(value.Var)), args);
         }
         if (c == classes.get(.BigDecimal) and args.len == 1 and (args[0].is(.string) or num.isNumber(args[0]))) {
             return builtins.callNative("bigdec", args);

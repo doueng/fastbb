@@ -967,7 +967,7 @@
   ([m k f x y z] (assoc m k (f (get m k) x y z)))
   ([m k f x y z & more] (assoc m k (apply f (get m k) x y z more))))
 (defn update-keys [m f] (with-meta (persistent! (reduce-kv (fn [acc k v] (assoc! acc (f k) v)) (transient {}) m)) (meta m)))
-(defn update-vals [m f] (with-meta (persistent! (reduce-kv (fn [acc k v] (assoc! acc k (f v))) (transient (empty m)) m)) (meta m)))
+(defn update-vals [m f] (with-meta (persistent! (reduce-kv (fn [acc k v] (assoc! acc k (f v))) (if (instance? clojure.lang.IEditableCollection m) (transient m) (transient {})) m)) (meta m)))
 (defn find-keyword* [x] x)
 
 ;; ---------------------------------------------------------------- transducers

@@ -510,7 +510,7 @@
                (if (or (opts "CREATE") (opts "CREATE_NEW"))
                  (fastbb.impl/file-write-bytes* (abs p) (byte-array 0) true)
                  (throw (java.nio.file.NoSuchFileException. (pstr p)))))
-             (new* fastbb.nio/FileChannelImpl (abs p) (boolean (opts "WRITE")) (volatile! 0))))})
+             (new* fastbb.nio/FileChannelImpl (abs p) (boolean (opts "WRITE")) (volatile! 0) (volatile! nil))))})
 
 ;; java.util.zip's entry streams are not here yet: babashka.fs names them,
 ;; and zip and unzip throw until they are.
