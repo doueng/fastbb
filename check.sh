@@ -23,7 +23,14 @@ quint test --main generated --max-samples 1 model/quint/generated.qnt | grep -E 
 echo '== differential harness'
 bb diff bb
 if [ -x build/fbb ]; then
+  # Namespace images (runtime/ns_image.zig) in a directory of this run's
+  # own, built as each case first loads: the run under pressure below
+  # then maps them, so the two runs also compare loading with mapping.
+  FBB_NS_IMAGE_DIR=$(mktemp -d /tmp/fastbb-ns-images.XXXXXX)
+  export FBB_NS_IMAGE_DIR FBB_NS_IMAGE_SYNC=1
+  trap 'rm -rf "$FBB_NS_IMAGE_DIR"' EXIT
   bb diff fastbb | tee /tmp/fastbb-diff.txt
+  echo "ns images: $(find "$FBB_NS_IMAGE_DIR" -name 'ns-*.img' | wc -l) built"
   # The collector under pressure: a 256 KB budget collects thousands of
   # times a run, so a root it misses shows as a case that fails only here.
   if [ "${FAST:-}" != 1 ]; then
@@ -31,7 +38,7 @@ if [ -x build/fbb ]; then
     if ! diff <(grep -E '^(diff|failing)' /tmp/fastbb-diff.txt) <(grep -E '^(diff|failing)' /tmp/fastbb-diff-gc.txt); then
       echo 'diff fastbb: results differ when the collector runs often'; exit 1
     fi
-    echo 'gc stress: same results with FBB_GC_BUDGET_KB=256'
+    echo 'gc stress: same results with FBB_GC_BUDGET_KB=256, namespace images mapped'
   fi
 else
   echo 'diff fastbb: not built (stage 1)'

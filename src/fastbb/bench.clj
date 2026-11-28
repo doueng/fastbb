@@ -80,22 +80,36 @@
     (p/shell {:continue true :out :discard :err :discard} "dd" (str "if=" f) "iflag=nocache" "count=0" "status=none")))
 
 (defn idle-memory
-  "RSS and private memory of RUNTIME idling in bench/programs/idle.clj, read
-  after 600 ms, in MB, started cold (drop-cached!). It runs in an empty
-  directory: a bb.edn in the working directory, as this repo has, is read at
-  start by bb and fastbb alike, which is a script's work, not an idle
-  process's."
-  [runtime]
+  "RSS and private memory of RUNTIME idling in bench/programs/idle.clj, or
+  PROGRAM after ARGS, read after MS (600) ms, in MB, started cold
+  (drop-cached!). It runs in an empty directory: a bb.edn in the working
+  directory, as this repo has, is read at start by bb and fastbb alike, which
+  is a script's work, not an idle process's."
+  [runtime & [{:keys [program args ms] :or {program "bench/programs/idle.clj" ms 600}}]]
   (let [dir (str (fs/create-temp-dir {:prefix "fastbb-idle"}))
         exe (fn [c] (if (fs/exists? c) (str (fs/absolutize c)) c))
         _ (some-> (first (:cmd runtime)) exe fs/which str drop-cached!)
         proc (apply p/process {:out :discard :err :discard :dir dir}
-                    (concat (map exe (:cmd runtime)) [(str (fs/absolutize "bench/programs/idle.clj"))]))]
-    (Thread/sleep 600)
+                    (concat (map exe (:cmd runtime)) args [(str (fs/absolutize program))]))]
+    (Thread/sleep ms)
     (let [m (private-kb (.pid (:proc proc)))]
       (p/destroy-tree proc)
       (fs/delete-tree dir)
       {:rss-mb (/ (:rss-kb m) 1024.0) :private-mb (/ (:private-kb m) 1024.0)})))
+
+(def ^:private bbh-config "/home/engstrand/guix/desktop/build/bbh/bb.edn")
+
+(defn- bbh-idle-memory
+  "An idle process with bbh's daemons' namespaces loaded (stage 5: private
+  memory per bbh process). fastbb's comes from its namespace image, so a
+  first run builds that (FBB_NS_IMAGE_SYNC) before the one measured."
+  [runtime]
+  (when (fs/exists? bbh-config)
+    (let [args ["--config" bbh-config]
+          exe (fn [c] (if (fs/exists? c) (str (fs/absolutize c)) c))]
+      (apply p/shell {:out :discard :err :discard :continue true :extra-env {"FBB_NS_IMAGE_SYNC" "1"}}
+             (concat (map exe (:cmd runtime)) args ["-e" "(require 'bbh.super 'bbh.repl 'bbh.super.sandbox 'bbh.workflow)"]))
+      (idle-memory runtime {:program "bench/programs/bbh-idle.clj" :args args :ms 1500}))))
 
 (defn measure
   "Results for RUNTIME-ID over WORKLOADS, keyed by workload id."
@@ -103,7 +117,8 @@
   (let [rt (get (runtimes) runtime-id)]
     (assert rt (str "unknown runtime " runtime-id))
     (assert (available? rt) (str "runtime not built: " runtime-id))
-    (into {:idle (idle-memory rt)}
+    (into {:idle (idle-memory rt)
+           :bbh-idle (bbh-idle-memory rt)}
           (for [w workloads
                 :let [a (argv runtime-id rt w)]
                 :when a

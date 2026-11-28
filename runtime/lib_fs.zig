@@ -34,6 +34,7 @@ fn statF(args: []Value) E!Value {
     try arity(args, 2, "file-stat*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
+    @import("ns_image.zig").inputPath(p, args[1].truthy());
     const flags: u32 = if (args[1].truthy()) 0 else posix.AT.SYMLINK_NOFOLLOW;
     const st = posix.fstatatZ(posix.AT.FDCWD, p, flags) catch return .nil;
     const kind: []const u8 = switch (st.mode & posix.S.IFMT) {
@@ -55,6 +56,7 @@ fn accessF(args: []Value) E!Value {
     try arity(args, 2, "file-access*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
+    @import("ns_image.zig").inputPath(p, true);
     const mode: u32 = @intCast(try num.toLong(args[1]));
     posix.accessZ(p, mode) catch return .false;
     return .true;
@@ -123,6 +125,7 @@ fn realpathF(args: []Value) E!Value {
     try arity(args, 1, "file-realpath*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
+    @import("ns_image.zig").inputPath(p, true);
     var out: [posix.PATH_MAX]u8 = undefined;
     const r = posix.realpathZ(p, &out) catch return .nil;
     return str.fromBytes(r);
@@ -197,6 +200,7 @@ pub fn userDir() ?[]const u8 {
 /// (file-cwd*) -> the working directory (Java's user.dir).
 fn cwdF(args: []Value) E!Value {
     try arity(args, 0, "file-cwd*");
+    @import("ns_image.zig").inputCwd();
     const r = userDir() orelse return err.throwf(.IOException, "getcwd failed", .{});
     return str.fromBytes(r);
 }
@@ -295,6 +299,7 @@ fn readlinkF(args: []Value) E!Value {
     try arity(args, 1, "file-readlink*");
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
+    @import("ns_image.zig").inputPath(p, false);
     var out: [posix.PATH_MAX]u8 = undefined;
     const r = posix.readlinkZ(p, &out) catch return .nil;
     return str.fromBytes(r);

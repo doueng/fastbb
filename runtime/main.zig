@@ -121,11 +121,29 @@ fn dynVar(n: *value.Namespace, name: []const u8, root: Value) !*value.Var {
     return v;
 }
 
+/// The builder's (require 'NAME), at top level so the stacks are empty
+/// after; a failure is ns_image's to note.
+fn requireForImage(name: []const u8) void {
+    var b = str.Builder{};
+    b.append("(require '") catch return;
+    b.append(name) catch return;
+    b.append(")") catch return;
+    _ = rt.loadString(b.slice(), .nil) catch {};
+}
+
+/// The command line, for a builder that runs itself again.
+pub fn commandLine() []const [:0]const u8 {
+    return argv;
+}
+
 fn boot() !void {
     try heap.init();
     try heap.initCode();
     try eval.init();
-    if (!dumping and @import("image.zig").load()) return;
+    if (!dumping and @import("image.zig").load()) {
+        @import("ns_image.zig").load();
+        return;
+    }
     try ns.init();
     try coll.init();
     try classes.init();
@@ -260,16 +278,21 @@ fn cli(name: []const u8, args: []const Value) !Value {
 fn runChecked() !void {
     _ = @import("lib_fs.zig").userDir();
     dumping = argv.len > 1 and std.mem.eql(u8, argv[1], "--dump-image");
-    @import("regex.zig").tracking = dumping;
+    const nsi = @import("ns_image.zig");
+    if (!dumping) nsi.init(argv);
+    // A builder saves compiled regexes uncompiled, as --dump-image does.
+    @import("regex.zig").tracking = dumping or nsi.building;
     try boot();
     if (!dumping) {
         // Booting from source: what it allocated is permanent, like an image.
         if (heap.coll_lo == heap.heap_base) heap.seal();
-        gc.enable();
+        // A builder's heap is saved whole: no collection may reuse it.
+        if (!nsi.building) gc.enable();
     }
     stats("boot");
     defer stats("exit");
-    var i: usize = 1;
+    defer nsi.request();
+    var i: usize = if (nsi.building) 2 else 1;
     var expr: ?[]const u8 = null;
     var file: ?[]const u8 = null;
     var init_file: ?[]const u8 = null;
@@ -330,6 +353,7 @@ fn runChecked() !void {
         lr.config_file = absolute(&config_buf, "bb.edn");
     } else |_| {}
     if (lr.config_file) |c| _ = try cli("config!", &.{try str.fromBytes(c)});
+    if (nsi.building) return nsi.build(&requireForImage);
     if (init_file) |f| _ = try rt.loadFile(f);
     if (main_ns) |m| {
         _ = try cli("main!", &.{ try str.fromBytes(m), rest });

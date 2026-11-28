@@ -103,6 +103,7 @@ fn pull(r: *value.Record, all: bool) E!bool {
     if (all) try b.append(t) else try b.append(t[p..]);
     var got = false;
     if (more.isFix()) {
+        @import("ns_image.zig").effect();
         var buf: [65536]u8 = undefined;
         while (true) {
             const n = std.posix.read(0, &buf) catch 0;

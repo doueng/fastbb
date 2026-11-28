@@ -54,6 +54,7 @@ pub fn flushStdout() void {
 }
 
 fn writeFd(fd: i32, b: []const u8) void {
+    @import("ns_image.zig").effect();
     if (fd == 1) {
         if (out_len + b.len > out_buf.len) flushStdout();
         if (b.len > out_buf.len) {
@@ -104,6 +105,7 @@ pub fn writeTo(w: Value, b: []const u8) E!void {
         2 => writeFd(2, b),
         closed_writer => return err.throwf(.IOException, "Stream closed", .{}),
         else => |fd| {
+            @import("ns_image.zig").effect();
             var off: usize = 0;
             while (off < b.len) {
                 const n = std.posix.write(fd, b[off..]) catch |e| return err.throwf(.IOException, "{s}", .{@errorName(e)});

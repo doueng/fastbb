@@ -751,6 +751,7 @@ pub fn loadString(src: []const u8, file: Value) E!Value {
 }
 
 pub fn readFile(path: []const u8) ?[]u8 {
+    @import("ns_image.zig").inputPath(path, true);
     const max = 256 << 20;
     const f = std.fs.cwd().openFile(path, .{}) catch return null;
     defer f.close();
@@ -785,9 +786,13 @@ pub fn requireNs(s: *value.Symbol, reload: bool) E!void {
         if (d.mappings.count > 0) return;
     }
     const name = ns.symName(Value.fromObj(s));
+    const nsi = @import("ns_image.zig");
     if (@import("main.zig").embeddedSource(name)) |src| {
         try loaded.put(s, .true);
+        try nsi.enter(name);
+        errdefer nsi.leave(name, false);
         _ = try loadString(src, try str.fromBytes(name));
+        nsi.leave(name, true);
         return;
     }
     if (@import("builtins.zig").builtinNs(name)) return;
@@ -812,9 +817,10 @@ pub fn requireNs(s: *value.Symbol, reload: bool) E!void {
             const p = std.fmt.bufPrint(&path, "{s}/{s}{s}", .{ cp, rel[0..name.len], ext }) catch continue;
             if (readFile(p)) |src| {
                 try loaded.put(s, .true);
-                const saved_ns = currentNs();
-                _ = saved_ns;
+                try nsi.enter(name);
+                errdefer nsi.leave(name, false);
                 _ = try loadString(src, try str.fromBytes(p));
+                nsi.leave(name, true);
                 return;
             }
         }

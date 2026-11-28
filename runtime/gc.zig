@@ -121,6 +121,7 @@ pub noinline fn collect() void {
 /// read back as zeros. So after a budget collection the next idle wait
 /// collects once more, even under idle_gc_bytes_min.
 pub fn idle() void {
+    @import("ns_image.zig").request();
     if (!on) return;
     if (heap.allocated_bytes < limits.idle_gc_bytes_min and released_after == collections) return;
     heap.retireHole();

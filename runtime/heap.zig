@@ -171,6 +171,16 @@ pub fn mapImage(fd: std.posix.fd_t, off: u64, heap_used: usize, code_off: u64, c
     seal();
 }
 
+/// A namespace image (ns_image.zig) mapped over the core image: the
+/// permanent region and the code arena now end where its builder's did.
+pub fn adoptImage(heap_top: usize, code_hi: usize) void {
+    image_end = heap_top;
+    frontier = std.mem.alignForward(usize, image_end, block_bytes);
+    code_top = code_hi;
+    code_image_end = code_top;
+    seal();
+}
+
 /// End the permanent region where allocation has reached: what booting
 /// allocated is never collected, and the collector reads it as roots.
 pub fn seal() void {

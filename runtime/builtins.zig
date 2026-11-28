@@ -49,11 +49,16 @@ fn findEntry(name: []const u8) ?*const Entry {
 
 pub var impl_ns: *value.Namespace = undefined;
 
+/// Each table's effects (ns_image.zig): in all_tables' order.
+const policies = [_]@import("ns_image.zig").Policy{ .pure, .pure, .pure, .listed, .pure, .pure, .all, .all, .listed, .pure, .all, .all, .all, .pure, .all, .pure, .pure, .pure };
+
 pub fn init() !void {
     impl_ns = try ns.findOrCreateNs(try ns.intern(null, "fastbb.impl"));
-    inline for (all_tables) |t| {
-        for (t) |*e| {
-            const v = try makeNative(e.name, e.f);
+    comptime std.debug.assert(policies.len == all_tables.len);
+    inline for (all_tables, 0..) |t, ti| {
+        const fns = comptime @import("ns_image.zig").guarded(policies[ti], t.*);
+        for (t, 0..) |*e, i| {
+            const v = try makeNative(e.name, fns[i]);
             const slash_at = std.mem.indexOfScalar(u8, e.name, '/');
             if (slash_at != null and slash_at.? > 0 and slash_at.? + 1 < e.name.len) {
                 const slash = slash_at.?;

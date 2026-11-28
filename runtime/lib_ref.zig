@@ -932,6 +932,7 @@ fn spitF(args: []Value) E!Value {
 
 fn sysGetenv(args: []Value) E!Value {
     if (args.len == 0) {
+        @import("ns_image.zig").effect();
         var m = coll.empty_map;
         for (std.os.environ) |entry| {
             const e = std.mem.span(entry);
@@ -941,6 +942,7 @@ fn sysGetenv(args: []Value) E!Value {
         return m;
     }
     const name = str.bytesOf(args[0]);
+    @import("ns_image.zig").inputEnv(name);
     const v = std.posix.getenv(name) orelse return .nil;
     return str.fromBytes(v);
 }
@@ -955,6 +957,7 @@ fn sysNanos(args: []Value) E!Value {
 fn sysExit(args: []Value) E!Value {
     rt.runShutdownHooks();
     lib_str.flushStdout();
+    @import("ns_image.zig").request();
     const code: u8 = if (args.len > 0) @truncate(@as(u64, @bitCast(try num.toLong(args[0])))) else 0;
     std.posix.exit(code);
 }
@@ -988,6 +991,11 @@ fn sysProperty(args: []Value) E!Value {
     if (std.mem.eql(u8, k, "file.separator")) return str.fromBytes("/");
     if (std.mem.eql(u8, k, "path.separator")) return str.fromBytes(":");
     if (std.mem.eql(u8, k, "os.name")) return str.fromBytes("Linux");
+    const nsi = @import("ns_image.zig");
+    if (std.mem.eql(u8, k, "user.home")) nsi.inputEnv("HOME");
+    if (std.mem.eql(u8, k, "user.dir")) nsi.inputCwd();
+    if (std.mem.eql(u8, k, "user.name")) nsi.inputEnv("USER");
+    if (std.mem.eql(u8, k, "babashka.file")) nsi.effect();
     if (std.mem.eql(u8, k, "user.home")) return if (std.posix.getenv("HOME")) |h| str.fromBytes(h) else .nil;
     if (std.mem.eql(u8, k, "user.dir")) {
         const d = @import("lib_fs.zig").userDir() orelse return .nil;
@@ -1005,7 +1013,9 @@ fn isattyF(args: []Value) E!Value {
     try arity(args, 1, 1, "isatty*");
     const fd = try num.toLong(args[0]);
     if (fd < 0 or fd > std.math.maxInt(i32)) return .false;
-    return Value.bool_(std.posix.isatty(@intCast(fd)));
+    const tty = std.posix.isatty(@intCast(fd));
+    @import("ns_image.zig").inputTty(@intCast(fd), tty);
+    return Value.bool_(tty);
 }
 
 fn sysSleep(args: []Value) E!Value {

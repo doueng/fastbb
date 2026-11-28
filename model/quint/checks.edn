@@ -28,4 +28,6 @@
  {:file "pumps.qnt" :main "inOrderCat"}
  {:file "fibers.qnt" :main "threads" :states 1762
   :invariants ["neverStuck" "oneRunning" "exitWaitsForThreads" "countsNonDaemon" "noLostWakeup"]}
- {:file "fibers.qnt" :main "preemptive"}]
+ {:file "fibers.qnt" :main "preemptive"}
+ {:file "nsimage.qnt" :main "small" :states 19090
+  :invariants ["noEffectImaged" "closedUnderDeps" "exclusionClosed" "mappedHolds" "roundsBounded" "buildsBounded"]}]

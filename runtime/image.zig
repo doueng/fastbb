@@ -57,9 +57,11 @@ const roots = .{
     &num.byte_boxes,        &num.short_boxes,
     &classes.host_full_hash, &classes.host_short_hash,
     &printer.print_hook,    &printer.print_hook_classes,
+    // fastbb.watch sets it as it loads (ns_image.zig).
+    &@import("lib_proc.zig").watch_hook,
 };
 
-fn globalsLen() usize {
+pub fn globalsLen() usize {
     var n: usize = 0;
     inline for (roots) |r| n += @sizeOf(@TypeOf(r.*));
     return n;
@@ -79,7 +81,7 @@ const Header = extern struct {
 
 const Trailer = extern struct { image_len: u64, magic: [8]u8 };
 
-fn checkValue() u64 {
+pub fn checkValue() u64 {
     return @intFromPtr(&save) ^ (@as(u64, globalsLen()) << 32);
 }
 
@@ -132,11 +134,23 @@ pub fn load() bool {
     var g: [globalsLen()]u8 = undefined;
     if ((f.preadAll(&g, base + @sizeOf(Header)) catch return false) != g.len) return false;
     heap.mapImage(f.handle, base + h.heap_off, h.heap_len, base + h.code_off, h.code_len) catch return false;
+    restoreGlobals(&g);
+    return true;
+}
+
+/// The globals as save wrote them (a namespace image keeps its own).
+pub fn restoreGlobals(g: *const [globalsLen()]u8) void {
     var off: usize = 0;
     inline for (roots) |r| {
         const n = @sizeOf(@TypeOf(r.*));
         @memcpy(std.mem.asBytes(r), g[off .. off + n]);
         off += n;
     }
-    return true;
+}
+
+pub fn writeGlobals(f: std.fs.File, off: *u64) !void {
+    inline for (roots) |r| {
+        try f.pwriteAll(std.mem.asBytes(r), off.*);
+        off.* += @sizeOf(@TypeOf(r.*));
+    }
 }

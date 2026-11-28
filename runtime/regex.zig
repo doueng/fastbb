@@ -56,7 +56,7 @@ var jit_stack: ?*c.pcre2_jit_stack_8 = null;
 /// image holds them uncompiled, to compile again on first use. Past the
 /// table's size, save's check fails, as it did before.
 pub var tracking = false;
-var tracked: [64]*Regex = undefined;
+var tracked: [1024]*Regex = undefined;
 var tracked_len: usize = 0;
 
 pub fn releaseForImage() void {
