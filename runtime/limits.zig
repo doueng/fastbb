@@ -26,6 +26,14 @@ pub const eval_stack_bytes: usize = 1 << 30;
 /// Long-running processes pay it as idle heap; stage 5 measures them.
 pub const gc_budget_bytes_min: usize = 128 << 20;
 
+/// A process about to wait at least idle_gc_wait_ms (or with no deadline)
+/// with every fiber parked collects first, when it allocated at least
+/// idle_gc_bytes_min since the last collection, and gives the blocks left
+/// empty back to the system (gc.idle): a server, REPL or watcher then sits
+/// at its live data, not at the budget above.
+pub const idle_gc_wait_ms: i32 = 100;
+pub const idle_gc_bytes_min: usize = 8 << 20;
+
 /// Value stack slots past its top that the collector scans too: a frame
 /// being built writes there before it moves the top.
 pub const gc_stack_margin_slots: u32 = 64;

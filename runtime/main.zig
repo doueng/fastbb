@@ -235,7 +235,7 @@ fn usage() noreturn {
 /// FBB_STATS=1: heap and code use on stderr, after boot and at exit.
 fn stats(when: []const u8) void {
     if (std.c.getenv("FBB_STATS") == null) return;
-    std.debug.print("fbb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms });
+    std.debug.print("fbb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms, {d} KB released\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms, gc.released_bytes >> 10 });
 }
 
 var config_buf: [std.fs.max_path_bytes]u8 = undefined;

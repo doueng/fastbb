@@ -235,7 +235,7 @@ fn slowBytes(size: usize) err.Error![*]u8 {
 }
 
 /// Count what the current hole handed out against the collection budget.
-fn retireHole() void {
+pub fn retireHole() void {
     std.debug.assert(top >= hole_start and top <= limit);
     allocated_bytes += top - hole_start;
     hole_start = top;

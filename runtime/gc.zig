@@ -24,6 +24,8 @@ const eval = @import("eval.zig");
 
 pub var collections: u32 = 0;
 pub var collect_ns: u64 = 0;
+/// Bytes idle collections gave back to the system (FBB_STATS).
+pub var released_bytes: usize = 0;
 var on = false;
 /// limits.gc_budget_bytes_min, or FBB_GC_BUDGET_KB when set: a small
 /// budget collects often, so a test run finds a missing root fast.
@@ -107,6 +109,76 @@ pub noinline fn collect() void {
         collect_ns += t1.since(t);
     };
     std.mem.doNotOptimizeAway(&regs);
+}
+
+/// Before a long wait (lib_fiber): collect when enough was allocated since
+/// the last collection, then hand the system back each run of blocks and
+/// each page the collection left empty. They stay free blocks; reuse zeroes them anyway
+/// (heap.nextBlock), so their pages fault back in as zeros.
+///
+/// Release only straight after a collection made here: objects allocated
+/// since an earlier one sit on lines it never marked, so their pages would
+/// read back as zeros. So after a budget collection the next idle wait
+/// collects once more, even under idle_gc_bytes_min.
+pub fn idle() void {
+    if (!on) return;
+    if (heap.allocated_bytes < limits.idle_gc_bytes_min and released_after == collections) return;
+    heap.retireHole();
+    collect();
+    released_after = collections;
+    releaseFree();
+}
+
+var released_after: u32 = 0;
+
+/// From coll_lo only: below it is the core image's private file mapping,
+/// which DONTNEED would put back to the file's bytes.
+fn releaseFree() void {
+    const page = std.heap.pageSize();
+    const hi = (heap.frontier - heap.heap_base) / heap.block_bytes;
+    var b = (heap.coll_lo - heap.heap_base) / heap.block_bytes;
+    while (b < hi) {
+        switch (heap.block_kinds[b]) {
+            .free => {
+                const first = b;
+                while (b < hi and heap.block_kinds[b] == .free) b += 1;
+                release(heap.heap_base + first * heap.block_bytes, heap.heap_base + b * heap.block_bytes, page);
+            },
+            .small => {
+                // Each page of the block with no line marked holds nothing live.
+                if (page <= heap.block_bytes) {
+                    const lines = page / heap.line_bytes;
+                    const marks = heap.line_marks[b * heap.lines_per_block ..][0..heap.lines_per_block];
+                    var l: usize = 0;
+                    while (l < heap.lines_per_block) : (l += lines) {
+                        if (std.mem.allEqual(u8, marks[l .. l + lines], 0)) {
+                            const lo = heap.heap_base + b * heap.block_bytes + l * heap.line_bytes;
+                            release(lo, lo + page, page);
+                        }
+                    }
+                }
+                b += 1;
+            },
+            else => b += 1,
+        }
+    }
+    // A transparent huge page the frontier falls in (heap.zig asks for them)
+    // is split by the releases above, and its part past the frontier, never
+    // used and zero, would stay resident: up to 32 MB with 16 KB pages.
+    release(heap.frontier, @min(std.mem.alignForward(usize, heap.frontier, huge_page_max), heap.heap_base + heap.blocksCount() * heap.block_bytes), page);
+}
+
+/// The largest transparent huge page: 32 MB with 16 KB base pages.
+const huge_page_max: usize = 32 << 20;
+
+/// The whole pages within [lo, hi) back to the system.
+fn release(lo: usize, hi: usize, page: usize) void {
+    const a = std.mem.alignForward(usize, lo, page);
+    const z = std.mem.alignBackward(usize, hi, page);
+    if (a >= z) return;
+    const p: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(a);
+    std.posix.madvise(p, z - a, std.posix.MADV.DONTNEED) catch return;
+    released_bytes += z - a;
 }
 
 /// Callee-saved registers into r, which is on the stack scanned: a pointer

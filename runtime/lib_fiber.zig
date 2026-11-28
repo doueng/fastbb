@@ -348,6 +348,7 @@ fn pollParkedFor(now_only: bool) E!void {
     const ms: i32 = if (now_only) 0 else if (nearest < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, nearest - now)));
     const lp = @import("lib_proc.zig");
     if (n == 0 and ms < 0 and !lp.hasWork()) return deadlock();
+    if (!now_only and (ms < 0 or ms >= limits.idle_gc_wait_ms)) gc.idle();
     try lp.pollRound(fds[0..n], ms);
     for (fds[0..n], who[0..n]) |p, i| if (p.revents != 0 and fibers[i].status == .parked) {
         fibers[i].status = .ready;
