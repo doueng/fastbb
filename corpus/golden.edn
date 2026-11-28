@@ -222,7 +222,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x5fdcc6c6 {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0x197419e4 {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -329,7 +329,7 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case12558729469786881080/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case901821212068270586/lib\"]",
   :out "",
   :exit 0},
  :effects-default-data-readers
@@ -363,7 +363,7 @@
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case16968533267755660452/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case3079279587438656909/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -400,7 +400,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x736870b1 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x250803a5 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -694,6 +694,8 @@
   "[-4767286540954276203 [[] [-2 7 7 -6 2 6 1 1 9 9] [9 -9 -8 4 5 4] [-2 4 5 -3 5 9]] {:?R \"l\", :.M \"z7NcHL18\", :_-L \"NIA70u1\", :k \"0m90y4\", :C4*X \"d9\", :T2 \"8TSoOcsZu\", :_z \"\", :+- \"7l44zy0l0\", :i \"yOKtxHu62Z\"} () [-0.466796875 -4/3 #uuid \"0ef274a3-f517-4563-b81d-d0fdf0d220d5\" \\ÿ -41] {:result true, :pass? true, :num-tests 100, :seed 1} {:shrunk {:total-nodes-visited 38, :depth 5, :pass? false, :result false, :result-data nil, :smallest [[0 0 0 0 0]]}, :num-tests 8, :seed 3, :fail [[-2 -3 -1 1 4]], :result false, :result-data nil, :failing-size 7, :pass? false}]",
   :out "",
   :exit 0},
+ :effects-thread-default-handler
+ {:value "[[\"w\" \"boom\"] true]", :out "", :exit 0},
  :effects-threads-busy-main
  {:value "[:child-done true]", :out "", :exit 0},
  :effects-threads-completable
@@ -760,7 +762,7 @@
  :gen-0028 {:value "-5", :out "", :exit 0},
  :gen-0029
  {:value
-  "#object[clojure.core$juxt$fn__5910 0x601593b2 \"clojure.core$juxt$fn__5910@601593b2\"]",
+  "#object[clojure.core$juxt$fn__5910 0x411d3aa5 \"clojure.core$juxt$fn__5910@411d3aa5\"]",
   :out "",
   :exit 0},
  :gen-0030 {:value "(-10 -8 2)", :out "", :exit 0},
@@ -2398,7 +2400,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x7c8270b8 \"sci.impl.fns$fun$arity_1__1522@7c8270b8\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x7d4870f0 \"sci.impl.fns$fun$arity_1__1522@7d4870f0\"]",
   :out "",
   :exit 0},
  :mined-c61f4456
@@ -2453,7 +2455,7 @@
  :mined-ccfe8b1b {:value "true", :out "", :exit 0},
  :mined-cd00f4ce
  {:value
-  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x46a9fc0 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@46a9fc0\"]",
+  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x53021d13 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@53021d13\"]",
   :out "",
   :exit 0},
  :mined-cd5b7f74 {:value "{:a 1}", :out "", :exit 0},

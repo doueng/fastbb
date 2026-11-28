@@ -518,6 +518,8 @@
 
 (defn- current [] (or (get @by-fiber (fastbb.impl/fiber-current*)) @main-thread))
 
+(def ^:private default-handler (volatile! nil))
+
 (defn- uncaught [t e]
   (binding [*out* *err*]
     (println (str "Exception in thread \"" (:name @(state t)) "\" " (.getName (class e)) (when (ex-message e) (str ": " (ex-message e)))))))
@@ -534,6 +536,8 @@
              "onSpinWait" (fn [] (fastbb.impl/fiber-yield*))
              "yield" (fn [] (fastbb.impl/fiber-yield*))
              "activeCount" (fn [] (inc (count @by-fiber)))
+             "setDefaultUncaughtExceptionHandler" (fn [h] (vreset! default-handler h) nil)
+             "getDefaultUncaughtExceptionHandler" (fn [] @default-handler)
              "startVirtualThread" (fn [f] (doto (new-thread f nil) (.start)))
              "MIN_PRIORITY" 1
              "NORM_PRIORITY" 5
@@ -546,7 +550,7 @@
                  (vswap! by-fiber assoc (fastbb.impl/fiber-current*) this)
                  (try (when-let [f (:f @st)] (run-task f))
                       (catch Throwable e
-                        (if-let [h (:handler @st)] (.uncaughtException h this e) (uncaught this e)))
+                        (if-let [h (or (:handler @st) @default-handler)] (.uncaughtException h this e) (uncaught this e)))
                       (finally
                         (vswap! by-fiber dissoc (fastbb.impl/fiber-current*))
                         (vswap! st assoc :state :terminated))))]

@@ -65,7 +65,10 @@
 (defn normalize-path*
   "Java's File normalization: no repeated or trailing separators."
   [^String p]
-  (if (= "" p)
+  (if (or (= "" p)
+          ;; the usual path, already normal: no regex
+          (and (not (clojure.string/includes? p "//"))
+               (or (= "/" p) (not (clojure.string/ends-with? p "/")))))
     p
     (let [s (clojure.string/replace p #"/+" "/")]
       (if (and (> (count s) 1) (clojure.string/ends-with? s "/")) (subs s 0 (dec (count s))) s))))
