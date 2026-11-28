@@ -790,4 +790,24 @@
  {:id :effects-empty-append-uuid-ctor,
   :layer :effects,
   :tags #{:interop},
-  :program "[(str (.append (StringBuilder.) \"\")) (str (doto (StringBuilder.) (.append \"\") (.append \"a\"))) (with-out-str (print \"\")) (let [w (java.io.StringWriter.)] (.write w \"\") (str w)) (java.util.UUID. 0 0) (java.util.UUID. -1 1) (java.util.UUID. 1234567890123 -987654321) (try (java.util.UUID. 1) (catch Exception e (ex-message e))) `String/1 Byte/MIN_VALUE Short/MAX_VALUE]"}]
+  :program "[(str (.append (StringBuilder.) \"\")) (str (doto (StringBuilder.) (.append \"\") (.append \"a\"))) (with-out-str (print \"\")) (let [w (java.io.StringWriter.)] (.write w \"\") (str w)) (java.util.UUID. 0 0) (java.util.UUID. -1 1) (java.util.UUID. 1234567890123 -987654321) (try (java.util.UUID. 1) (catch Exception e (ex-message e))) `String/1 Byte/MIN_VALUE Short/MAX_VALUE]"}
+ {:id :effects-bundled-data-json,
+  :layer :effects,
+  :tags #{:interop},
+  :program
+  "(require '[clojure.data.json :as json]) [(json/read-str \"[1e3, -0.5, 12345678901234567890, \\\"\\\\ud83d\\\\ude00 x\\\", {\\\"k\\\": [[], {}]}, false]\") (json/write-str [\"\\uD83D\\uDE00\" 1.0E10 (/ 1 3.0) 7 {:a {:b nil}} #{1} '(2 3) :kw 'sym]) (with-out-str (json/pprint {:a [1 2 {:b \"c\"}] :d \"e\"})) (json/read (java.io.PushbackReader. (java.io.StringReader. \"{\\\"x\\\": 1}\") 64) :key-fn keyword) (json/read-str \"{\\\"a\\\":1,\\\"b\\\":2}\" :value-fn (fn [k v] (if (= k \"a\") (inc v) v))) (try (json/read-str \"[1,\") (catch Exception e (ex-message e))) (json/write-str {\"a/b\" 1 :c/d 2}) (json/write-str {:a [nil 1N 2M]} :escape-unicode false) (try (json/write-str ##NaN) (catch Exception e (ex-message e)))]"}
+ {:id :effects-bundled-data-csv,
+  :layer :effects,
+  :tags #{:interop},
+  :program
+  "(require '[clojure.data.csv :as csv]) [(doall (csv/read-csv (java.io.StringReader. \"x;y\\n1;\\\"2;3\\\"\\r\\n\") :separator \\;)) (doall (csv/read-csv \"a,b\\n\\\"c,d\\\",e\\n\")) (with-out-str (csv/write-csv *out* [[1 \"a b\" nil] [\"\\n\" \"q\"]] :quote? (constantly true))) (with-out-str (csv/write-csv *out* [[\"a\" \"b,c\"] [\"d\" \"e\\\"f\"]]))]"}
+ {:id :effects-bundled-hiccup,
+  :layer :effects,
+  :tags #{:interop},
+  :program
+  "(require '[hiccup2.core :as h] '[hiccup.core :as hc] '[hiccup.util :as hu] '[hiccup.compiler :as hcomp]) [(str (h/html [:div#main.a.b {:style {:color \"red\"}} \"x\" [:span nil] [:script \"1<2\"] (h/raw \"<i>\") [:ul (for [i (range 2)] [:li i])]])) (str (h/html {:mode :xhtml} [:br] [:p {:data-x 1 :hidden false} \"t\"])) (str (h/html {:mode :html} [:br] [:input {:checked true}])) (hc/html [:p \"<a>\" [:b {:x \"\\\"\"} 1]]) (binding [hu/*html-mode* :html] (hcomp/render-html [:br])) (str (hu/raw-string \"a\" \"b\")) (str (hu/to-uri \"/x%20y\"))]"}
+ {:id :effects-printwriter-deftype-self-uri,
+  :layer :effects,
+  :tags #{:interop},
+  :program
+  "(ns a.b) (deftype Foo [x] Object (equals [_ o] (instance? Foo o))) (ns c.d (:import [a.b Foo])) [(with-out-str (let [p (java.io.PrintWriter. *out*)] (.write p \"abc\") (.append p \\d) (.write p (int 103)) (.print p 1) (.write p \"xyz\" 1 2) (.flush p))) (.-x (Foo. 1)) (= (Foo. 1) (Foo. 2)) (let [a (char-array 4 \\-)] (.getChars \"hello\" 1 3 a 1) (vec a)) (str (.subSequence \"hello\" 1 3)) (let [r (java.io.StringReader. \"abcdef\") a (char-array 4)] [(.read r a 1 2) (vec a) (.read r a 0 4) (.read r a 0 4)]) (str (doto (StringBuilder.) (.append (char 0xD83D)) (.append (char 0xDE00)))) (.isInfinite (double 1.0)) (.isNaN ##NaN) (mapv #(try (str (java.net.URI. %)) (catch Exception e (ex-message e))) [\"/x y\" \"a b:c\" \"http://h/p?q r\" \"http://h/p#f g\" \"http://h o/\" \"mailto:a b\"])]"}]

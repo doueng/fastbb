@@ -222,7 +222,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x23c06097 {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0x40782c5d {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -308,8 +308,23 @@
   "[\"d4:code7:(+ 1 2)2:idi7e2:ksl1:a1:b1:ce2:op4:evale\" {\"code\" \"(+ 1 2)\", \"id\" 7, \"ks\" [\"a\" \"b\" \"c\"], \"op\" \"eval\"}]",
   :out "",
   :exit 0},
+ :effects-bundled-data-csv
+ {:value
+  "[([\"x\" \"y\"] [\"1\" \"2;3\"]) ([\"a\" \"b\"] [\"c,d\" \"e\"]) \"\\\"1\\\",\\\"a b\\\",\\\"\\\"\\n\\\"\\n\\\",\\\"q\\\"\\n\" \"a,\\\"b,c\\\"\\nd,\\\"e\\\"\\\"f\\\"\\n\"]",
+  :out "",
+  :exit 0},
+ :effects-bundled-data-json
+ {:value
+  "[[1000.0 -0.5 12345678901234567890N \"😀 x\" {\"k\" [[] {}]} false] \"[\\\"\\\\ud83d\\\\ude00\\\",1.0E10,0.3333333333333333,7,{\\\"a\\\":{\\\"b\\\":null}},[1],[2,3],\\\"kw\\\",\\\"sym\\\"]\" \"{\\\"a\\\":[1, 2, {\\\"b\\\":\\\"c\\\"}], \\\"d\\\":\\\"e\\\"}\\n\" {:x 1} {\"a\" 2, \"b\" 2} \"JSON error (end-of-file)\" \"{\\\"a\\\\/b\\\":1,\\\"d\\\":2}\" \"{\\\"a\\\":[null,1,2]}\" \"JSON error: cannot write Double NaN\"]",
+  :out "",
+  :exit 0},
+ :effects-bundled-hiccup
+ {:value
+  "[\"<div class=\\\"a b\\\" id=\\\"main\\\" style=\\\"color:red;\\\">x<span></span><script>1&lt;2</script><i><ul><li>0</li><li>1</li></ul></div>\" \"<br /><p data-x=\\\"1\\\">t</p>\" \"<br><input checked>\" \"<p><a><b x=\\\"&quot;\\\">1</b></p>\" \"<br>\" \"ab\" \"/x%20y\"]",
+  :out "",
+  :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case3580816846209973172/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case5546596177307841917/lib\"]",
   :out "",
   :exit 0},
  :effects-empty-append-uuid-ctor
@@ -333,7 +348,7 @@
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case6588802168529547578/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case9936675743749620315/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -370,7 +385,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x1c97fad0 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x38e7a80a \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -553,6 +568,11 @@
   "[\"hello a\" \"x\" \"a\" \"^{:a true} [1 ^{:b true} {} ^String x ^{:c true} #{} ^{:d 1} (1)]\" true]",
   :out "",
   :exit 0},
+ :effects-printwriter-deftype-self-uri
+ {:value
+  "[\"abcdg1yz\" 1 true [\\- \\e \\l \\-] \"el\" [2 [\\  \\a \\b \\ ] 4 -1] \"😀\" false true [\"Illegal character in path at index 2: /x y\" \"Illegal character in scheme name at index 1: a b:c\" \"Illegal character in query at index 12: http://h/p?q r\" \"Illegal character in fragment at index 12: http://h/p#f g\" \"Illegal character in authority at index 8: http://h o/\" \"Illegal character in opaque part at index 8: mailto:a b\"]]",
+  :out "",
+  :exit 0},
  :effects-proc-alive-destroy
  {:value "[true 143 false]", :out "", :exit 0},
  :effects-proc-big-both {:value "588889", :out "", :exit 0},
@@ -720,7 +740,7 @@
  :gen-0028 {:value "-5", :out "", :exit 0},
  :gen-0029
  {:value
-  "#object[clojure.core$juxt$fn__5910 0x4ccaed01 \"clojure.core$juxt$fn__5910@4ccaed01\"]",
+  "#object[clojure.core$juxt$fn__5910 0x66f19d4d \"clojure.core$juxt$fn__5910@66f19d4d\"]",
   :out "",
   :exit 0},
  :gen-0030 {:value "(-10 -8 2)", :out "", :exit 0},
@@ -2358,7 +2378,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x3cca9db6 \"sci.impl.fns$fun$arity_1__1522@3cca9db6\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x2205152c \"sci.impl.fns$fun$arity_1__1522@2205152c\"]",
   :out "",
   :exit 0},
  :mined-c61f4456
@@ -2413,7 +2433,7 @@
  :mined-ccfe8b1b {:value "true", :out "", :exit 0},
  :mined-cd00f4ce
  {:value
-  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x2f4eec0b \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@2f4eec0b\"]",
+  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x446d2b81 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@446d2b81\"]",
   :out "",
   :exit 0},
  :mined-cd5b7f74 {:value "{:a 1}", :out "", :exit 0},
@@ -3013,6 +3033,16 @@
  {:value "(\"merge-page\")", :out "", :exit 0},
  :real-bbh-ns-bbh-web-markdown
  {:value "(\"inline\" \"render\")", :out "", :exit 0},
+ :real-bbh-runs-page-markdown
+ {:value
+  "\"<h4 class=\\\"md\\\">Head</h4><p>- a <code>code</code> and <strong>bold</strong> &lt;x&gt;</p><pre class=\\\"code\\\">(+ 1 2)</pre><p>tail</p>\"",
+  :out "",
+  :exit 0},
+ :real-brain-web-item-page
+ {:value
+  "\"<!doctype html><html lang=\\\"en\\\"><head><meta charset=\\\"utf-8\\\" /><meta content=\\\"width=device-width,initial-scale=1\\\" name=\\\"viewport\\\" /><meta content=\\\"no-referrer\\\" name=\\\"referrer\\\" /><title>A &lt;b&gt; &amp; &quot;q&quot;</title><style>body{font:17px/1.45 Georgia,serif;background:#fff1e5;color:#33302e;max-width:44rem;margin:0 auto;padding:.6rem .9rem 3rem}\\na{color:#0d7680;text-decoration:none}h1{font-size:1.3rem;margin:.3rem 0 .6rem}h1 a{color:inherit}\\nnav,.meta,.chips,label,.pager{font:600 .74rem/1.6 system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase}\\nnav{display:flex;gap:1.1rem;border-bottom:1px solid #ccc1b7;padding-bottom:.45rem;margin-bottom:.7rem}\\nnav a{color:#66605c}nav a.on{color:#990f3d}\\nform.search{display:flex;gap:.4rem;margin:.6rem 0}\\ninput[type=search]{flex:1;font:inherit;padding:.5rem .6rem;border:1px solid #ccc1b7;border-radius:4px;background:#fffaf5;min-width:0}\\nbutton{font:600 .8rem system-ui,sans-serif;padding:0 .9rem;border:0;border-radius:4px;background:#33302e;color:#fff1e5}\\n.chips{display:flex;flex-wrap:wrap;gap:.35rem;margin:.8rem 0 .5rem}\\n.chips a{border:1px solid #b3a9a0;color:#4d4845;border-radius:999px;padding:.1rem .6rem}.tag{background:#f2dfce;color:#4d4845;border-radius:3px;padding:.05rem .45rem;white-space:nowrap;display:inline-block}\\n.chips a.on{background:#990f3d;border-color:#990f3d;color:#fff}\\narticle{border-bottom:1px solid #e6d9ce;padding:.65rem 0}\\narticle h2{font-size:1.02rem;margin:0;font-weight:normal;overflow-wrap:anywhere}article h2 a{color:#33302e}\\n.meta{color:#807973;margin-top:.15rem}.meta a{color:#807973}.meta .tag{margin-left:.3rem;text-transform:none;letter-spacing:0}\\n.meta a.dead{color:#990f3d}\\n.again{background:#f2dfce;border-radius:6px;padding:.5rem .7rem;margin:.6rem 0}.again article{border:0;padding:.2rem 0}.again .tag{background:#fff1e5}\\nform.add{display:flex;flex-direction:column;gap:.4rem}form.add input{font:inherit;padding:.5rem .6rem;border:1px solid #ccc1b7;border-radius:4px;background:#fffaf5}form.add button{padding:.7rem;margin-top:.5rem}\\n.summary{font-size:.92rem;margin:.25rem 0 0;color:#4d4845}\\n.pager{display:flex;justify-content:space-between;margin-top:1rem}\\n.count{color:#807973;font-size:.85rem;margin:.3rem 0}\\n.topics{columns:2;column-gap:1.5rem;padding:0;list-style:none}.topics li{break-inside:avoid;padding:.15rem 0}\\n.topics span{color:#66605c;font-size:.85rem}\\n.body{white-space:pre-wrap;font-size:.95rem}dl{font-size:.9rem}dt{font:600 .72rem system-ui,sans-serif;text-transform:uppercase;color:#807973;margin-top:.6rem}dd{margin:0;overflow-wrap:anywhere}</style></head><body><h1><a href=\\\"/\\\">Second brain</a></h1><nav><a href=\\\"/\\\">Recent</a><a href=\\\"/topics\\\">Topics</a><a href=\\\"/add\\\">Add</a></nav><article><h2><a href=\\\"/item/7\\\">A &lt;b&gt; &amp; &quot;q&quot;</a></h2><div class=\\\"meta\\\"><a href=\\\"https://x.org/a?b=1&amp;c=2\\\" rel=\\\"noreferrer\\\">x.org</a> · 2023-11-14 · pocket, chrome<a class=\\\"tag\\\" href=\\\"/?tag=clj\\\">clj</a><a class=\\\"tag\\\" href=\\\"/?tag=web\\\">web</a></div></article><dl><dt>Link</dt><dd><a href=\\\"https://x.org/a?b=1&amp;c=2\\\" rel=\\\"noreferrer\\\">https://x.org/a?b=1&amp;c=2</a></dd><dt>Saved</dt><dd>2023-11-14 · pocket · f</dd></dl><div class=\\\"body\\\">text</div></body></html>\"",
+  :out "",
+  :exit 0},
  :real-cljsh-balanced
  {:value "[true false true true]", :out "", :exit 0},
  :real-cljsh-parinfer
@@ -3028,6 +3058,10 @@
  :real-cljsh-tokenize
  {:value
   "[{:word [{:lit \"echo\"}], :start 0, :end 4} {:word [{:q \"a b\"}], :start 5, :end 10} {:word [{:q \"c \"} {:var \"X\"}], :start 11, :end 17} {:word [{:glob \"d*.clj\"}], :start 18, :end 24} {:op :dup, :fd 2, :to 1, :start 25, :end 29}]",
+  :out "",
+  :exit 0},
+ :real-cookie-autoaccept-data
+ {:value "(\"cmp-table\" \"prehide-list\" \"prehide-selectors\")",
   :out "",
   :exit 0},
  :real-rexg-load-model {:value "75", :out "", :exit 0},

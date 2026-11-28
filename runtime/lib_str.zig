@@ -121,6 +121,11 @@ fn out() E!Value {
 fn sbAppend(sb: *value.StringBuilder, b: []const u8) E!void {
     // A fresh builder has no buffer yet: appending nothing leaves it so.
     if (b.len == 0) return;
+    if (sb.len >= 3) if (str.joinSurrogates(sb.buf.?[0..sb.len], b)) |pair| {
+        sb.len -= 3;
+        try sbAppend(sb, &pair);
+        return sbAppend(sb, b[3..]);
+    };
     if (sb.len + b.len > sb.cap) {
         var cap: usize = @max(64, @as(usize, sb.cap) * 2);
         while (cap < sb.len + b.len) cap *= 2;
@@ -1025,6 +1030,22 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
         const a = try builtins.callNative("char-array", &.{Value.makeFix(@intCast(sv.units))});
         for (a.as(value.Array).items(), 0..) |*x, k| x.* = Value.makeChar(str.charAt(sv, @intCast(k)));
         return a;
+    }
+    if (is(method, "getChars") and args.len == 4) {
+        // getChars(srcBegin, srcEnd, char[] dst, dstBegin), in UTF-16 units.
+        const from = try num.toLong(args[0]);
+        const to = try num.toLong(args[1]);
+        const at = try num.toLong(args[3]);
+        if (!args[2].is(.array)) return err.throwf(.IllegalArgumentException, "getChars takes a char[]", .{});
+        const dst = args[2].as(value.Array).items();
+        if (from < 0 or to > sv.units or from > to or at < 0 or at + (to - from) > dst.len) return err.throwf(.StringIndexOutOfBoundsException, "begin {d}, end {d}, length {d}", .{ from, to, sv.units });
+        var k: i64 = from;
+        while (k < to) : (k += 1) dst[@intCast(at + k - from)] = Value.makeChar(str.charAt(sv, @intCast(k)));
+        return .nil;
+    }
+    if (is(method, "subSequence") and args.len == 2) {
+        var a = [_]Value{ target, args[0], args[1] };
+        return try subsF(a[0..]);
     }
     if (is(method, "codePointAt") and args.len == 1) {
         const u: u32 = @intCast(try num.toLong(args[0]));

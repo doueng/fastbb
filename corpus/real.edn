@@ -244,4 +244,20 @@
   :layer :real,
   :cp "/home/engstrand/guix/desktop/build/bbh/src",
   :program
-  "(require 'bbh.web.markdown) (sort (map str (keys (ns-publics 'bbh.web.markdown))))"}]
+  "(require 'bbh.web.markdown) (sort (map str (keys (ns-publics 'bbh.web.markdown))))"}
+ {:id :real-brain-web-item-page,
+  :layer :real,
+  :cp "/home/engstrand/projects/second-brain/src",
+  :program
+  "(require '[brain.web :as w]) (w/item-page {:id 7 :title \"A <b> & \\\"q\\\"\" :url \"https://x.org/a?b=1&c=2\" :site \"x.org\" :added_at 1700000000 :sources \"pocket,chrome\" :tags \"clj web\" :body \"text\" :saves [{:source \"pocket\" :folder \"f\" :title \"t\" :saved_at 1700000000}]})"}
+ {:id :real-bbh-runs-page-markdown,
+  :layer :real,
+  :cp
+  "/home/engstrand/guix/desktop/build/bbh/eval:/home/engstrand/guix/desktop/build/bbh/src",
+  :program
+  "(require '[bbh.runs-page :as r] '[hiccup2.core :as h]) (str (h/html (r/markdown \"# Head\\n- a `code` and **bold** <x>\\n\\n```clj\\n(+ 1 2)\\n```\\ntail\")))"}
+ {:id :real-cookie-autoaccept-data,
+  :layer :real,
+  :cp "/home/engstrand/guix/desktop/build/chrome/cookie-autoaccept/src",
+  :program
+  "(require 'cookie-autoaccept.data) (sort (map str (keys (ns-publics 'cookie-autoaccept.data))))"}]

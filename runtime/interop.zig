@@ -337,6 +337,14 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
         if (is(method, "longValue") or is(method, "intValue")) return num.makeLong(try num.toLong(target));
         if (is(method, "doubleValue") or is(method, "floatValue")) return num.makeDouble(try num.toDouble(target));
         if (is(method, "compareTo") and args.len == 1) return num.makeLong(try num.compare(target, args[0]));
+        if (target.is(.double) and args.len == 0) {
+            const d = target.as(value.Double).v;
+            if (is(method, "isNaN")) return Value.bool_(std.math.isNan(d));
+            if (is(method, "isInfinite")) return Value.bool_(std.math.isInf(d));
+            if (is(method, "isFinite")) return Value.bool_(std.math.isFinite(d));
+        }
+        if (is(method, "shortValue")) return num.makeLong(@as(i16, @truncate(try num.toLong(target))));
+        if (is(method, "byteValue")) return num.makeLong(@as(i8, @truncate(try num.toLong(target))));
         if (is(method, "testBit") and args.len == 1) {
             if (target.is(.bigint)) if (num.integerOf(target)) |i| {
                 const b = try num.toLong(args[0]);

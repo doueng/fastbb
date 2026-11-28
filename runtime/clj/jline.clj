@@ -340,9 +340,9 @@
   (close [_] nil))
 
 (defn- out-write [out ^String s]
-  (if out
-    (.write out (.getBytes s))
-    (do (print s) (flush))))
+  (cond (nil? out) (do (print s) (flush))
+        (instance? java.io.OutputStream out) (.write out (.getBytes s))
+        :else (.write out s)))
 
 (defhost TerminalWriter "java.io.PrintWriter" [out]
   {:ifaces [java.io.Closeable]}

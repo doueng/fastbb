@@ -1313,7 +1313,9 @@
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." rname))
         fields (vec (map #(with-meta % nil) fields))]
     `(do
-       (fastbb.impl/def-class* '~rname (fastbb.impl/set-methods* (fastbb.impl/make-record-class* '~cname '~fields true ~(iface-classes* specs)) ~(iface-methods* fields specs)))
+       (fastbb.impl/def-class* '~rname (fastbb.impl/make-record-class* '~cname '~fields true ~(iface-classes* specs)))
+       ;; After the class, so a method can name its own type.
+       (fastbb.impl/set-methods* ~rname ~(iface-methods* fields specs))
        ~@(emit-type-impls* rname fields specs)
        (defn ~(symbol (str "->" rname)) [~@fields] (new ~rname ~@fields))
        (defn ~(symbol (str "map->" rname)) [m#] (fastbb.impl/record-from-map* ~rname m#))
@@ -1325,7 +1327,8 @@
         mfields fields
         fields (vec (map #(with-meta % nil) fields))]
     `(do
-       (fastbb.impl/def-class* '~tname (fastbb.impl/set-methods* (fastbb.impl/make-record-class* '~cname '~fields false ~(iface-classes* specs)) ~(iface-methods* mfields specs)))
+       (fastbb.impl/def-class* '~tname (fastbb.impl/make-record-class* '~cname '~fields false ~(iface-classes* specs)))
+       (fastbb.impl/set-methods* ~tname ~(iface-methods* mfields specs))
        ~@(emit-type-impls* tname mfields specs)
        (defn ~(symbol (str "->" tname)) [~@fields] (new ~tname ~@fields))
        ~tname)))

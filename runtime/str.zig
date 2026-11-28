@@ -88,6 +88,22 @@ pub fn charAt(s: *Str, u: u32) u21 {
     unreachable;
 }
 
+/// When text ending in a high surrogate (WTF-8) meets text starting with a
+/// low one, the pair as one 4-byte character, as a Java String holds the two
+/// chars: (str (char 0xD83D) (char 0xDE00)) is one emoji. Null when the
+/// boundary is not such a pair.
+pub fn joinSurrogates(tail: []const u8, head: []const u8) ?[4]u8 {
+    if (tail.len < 3 or head.len < 3) return null;
+    const t = tail[tail.len - 3 ..];
+    if (t[0] != 0xED or (t[1] & 0xF0) != 0xA0 or head[0] != 0xED or (head[1] & 0xF0) != 0xB0) return null;
+    const hi: u21 = (@as(u21, t[1] & 0x3F) << 6) | (t[2] & 0x3F) | 0xD000;
+    const lo: u21 = (@as(u21, head[1] & 0x3F) << 6) | (head[2] & 0x3F) | 0xD000;
+    const cp: u21 = 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00);
+    var b: [4]u8 = undefined;
+    _ = std.unicode.utf8Encode(cp, &b) catch return null;
+    return b;
+}
+
 /// Encode a char (code point, or a lone surrogate as WTF-8) into buf.
 pub fn encodeChar(c: u21, buf: *[4]u8) usize {
     if (c >= 0xD800 and c <= 0xDFFF) {
@@ -119,6 +135,11 @@ pub const Builder = struct {
         self.cap = cap;
     }
     pub fn append(self: *Builder, b: []const u8) err.Error!void {
+        if (self.len >= 3) if (joinSurrogates(self.buf[0..self.len], b)) |pair| {
+            self.len -= 3;
+            try self.append(&pair);
+            return self.append(b[3..]);
+        };
         try self.ensure(b.len);
         @memcpy(self.buf[self.len .. self.len + b.len], b);
         self.len += b.len;

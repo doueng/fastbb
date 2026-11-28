@@ -7,6 +7,7 @@
 //! whole on first use, into a string bounded by the heap.
 const std = @import("std");
 const value = @import("value.zig");
+const num = @import("num.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
@@ -232,8 +233,33 @@ pub fn method(target: Value, name: []const u8, args: []Value) E!?Value {
     const eqs = std.mem.eql;
     if (eqs(u8, name, "readLine") and args.len == 0) return try readLine(target);
     if (eqs(u8, name, "read") and args.len == 0) return try readChar(target);
-    if (eqs(u8, name, "unread") and args.len == 1) {
-        try unread(target);
+    if (eqs(u8, name, "read") and (args.len == 1 or args.len == 3) and args[0].is(.array)) {
+        // read(char[] buf[, off, len]): the count read, -1 at the end. Past
+        // the first char it takes only what is buffered, so it never waits
+        // to fill buf, as Java's does not.
+        const buf = args[0].as(value.Array).items();
+        const off: usize = if (args.len == 3) @intCast(@max(0, try num.toLong(args[1]))) else 0;
+        const len: usize = if (args.len == 3) @intCast(@max(0, try num.toLong(args[2]))) else buf.len;
+        if (off + len > buf.len) return err.throwf(.IndexOutOfBoundsException, "off {d}, len {d}, length {d}", .{ off, len, buf.len });
+        if (len == 0) return Value.makeFix(0);
+        var k: usize = 0;
+        while (k < len) : (k += 1) {
+            if (k > 0) {
+                const r = try src(target);
+                if (pos(r) >= text(r).len) break;
+            }
+            const c = try readChar(target);
+            if (num.longOf(c) < 0) break;
+            buf[off + k] = Value.makeChar(@intCast(num.longOf(c)));
+        }
+        return if (k == 0) Value.makeFix(-1) else Value.makeFix(@intCast(k));
+    }
+    if (eqs(u8, name, "unread") and (args.len == 1 or args.len == 3)) {
+        // unread(c), or unread(char[] buf, off, len): the reader backs up
+        // over what it read, which is what those chars were.
+        var n: i64 = 1;
+        if (args.len == 3) n = try num.toLong(args[2]);
+        while (n > 0) : (n -= 1) try unread(target);
         return .nil;
     }
     if (eqs(u8, name, "close") and args.len == 0) return .nil;

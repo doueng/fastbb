@@ -134,6 +134,9 @@
 
 (def FileFilter (interface* "java.io.FileFilter"))
 (def FilenameFilter (interface* "java.io.FilenameFilter"))
+;; java.sql.Date, which nothing here makes: there for libraries that extend
+;; a protocol to it (clojure.data.json).
+(def SqlDate (fastbb.impl/host-class* "java.sql.Date" java.util.Date [] [] {}))
 
 (defhost File "java.io.File" [path]
   {:ifaces [Comparable]
@@ -307,13 +310,31 @@
         [_ host port] (when hostport (re-matches #"(\[[^\]]*\]|[^:]*)(?::(\d*))?" hostport))]
     [scheme ui (when (seq host) host) (if (seq port) (parse-long port) -1) path query frag auth]))
 
+(defn- uri-part-at
+  "The component of URI text s that index i falls in, as Java's parser names it."
+  [^String s i]
+  (let [stop (fn [from cs] (or (some #(when (cs (.charAt s %)) %) (range from (count s))) (count s)))
+        c (stop 0 #{\: \/ \? \#})
+        scheme? (and (pos? c) (< c (count s)) (= \: (.charAt s c)))
+        r (if scheme? (inc c) 0)
+        a (when (clojure.string/starts-with? (subs s r) "//") (stop (+ r 2) #{\/ \? \#}))
+        p (stop (or a r) #{\? \#})
+        q (stop p #{\#})]
+    (cond (and scheme? (< i c)) "scheme name"
+          (and scheme? (not= \/ (get s r))) "opaque part"
+          (and a (< i a)) "authority"
+          (< i p) "path"
+          (and (< i q) (< p (count s)) (= \? (.charAt s p))) "query"
+          :else "fragment")))
+
 (declare URL new-uri* new-url*)
 
 (defhost URI "java.net.URI" [s parts]
   {:ifaces [Comparable]
    :new (fn [s]
           (when (re-find #"\s" s)
-            (throw (java.net.URISyntaxException. (str "Illegal character at index " (count (re-find #"^\S*" s)) ": " s))))
+            (let [i (count (re-find #"^\S*" s))]
+              (throw (java.net.URISyntaxException. (str "Illegal character in " (uri-part-at s i) " at index " i ": " s)))))
           (new* URI s (parse-uri* s)))
    :statics {"create" (fn [s] (new-uri* s))}}
   (toString [_] s)

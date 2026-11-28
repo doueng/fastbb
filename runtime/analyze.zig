@@ -469,6 +469,8 @@ fn primNode(v: *value.Var, args: []Value, ctx: *FnCtx) E!?*Node {
 }
 
 fn classValue(name: []const u8) E!Value {
+    // A class the namespace imported, as a deftype from another namespace.
+    if (ns.lookup(rt.currentNs(), try ns.intern(null, name))) |m| if (m.is(.class)) return m;
     if (rt.recordClass(name)) |c| return c;
     if (classes.byName(name)) |c| return Value.fromObj(c);
     if (interop.knownClassName(name)) return str.fromBytes(name);
