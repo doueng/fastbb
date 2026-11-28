@@ -107,7 +107,7 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
 };
 
 /// Embedded libraries loaded at boot, and so in the core image.
-const preloaded = [_][]const u8{ "clojure.java.io", "babashka.fs", "babashka.process", "cheshire.core" };
+const preloaded = [_][]const u8{ "clojure.java.io", "babashka.fs", "babashka.process", "cheshire.core", "clojure.pprint" };
 
 var exit_code: u8 = 0;
 /// --dump-image PATH: boot from source and save the core image.
@@ -259,6 +259,7 @@ fn cli(name: []const u8, args: []const Value) !Value {
 fn runChecked() !void {
     _ = @import("lib_fs.zig").userDir();
     dumping = argv.len > 1 and std.mem.eql(u8, argv[1], "--dump-image");
+    @import("regex.zig").tracking = dumping;
     try boot();
     if (!dumping) {
         // Booting from source: what it allocated is permanent, like an image.

@@ -91,6 +91,7 @@ fn alignUp(x: u64) u64 {
 pub fn save(path: []const u8) !void {
     // State that must not outlive this process: compiled regexes and the
     // match context live in C memory, and stacks must be empty.
+    regex.releaseForImage();
     std.debug.assert(regex.compiled_count == 0 and regex.mcontext == null);
     std.debug.assert(eval.bindings_len == 0 and eval.stack_top == 0);
     const g = globalsLen();

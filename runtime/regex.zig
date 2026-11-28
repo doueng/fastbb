@@ -48,11 +48,40 @@ pub const flag = struct {
 pub var compiled_count: u32 = 0;
 
 pub var mcontext: ?*c.pcre2_match_context_8 = null;
+var jit_stack: ?*c.pcre2_jit_stack_8 = null;
+
+/// While the core image is dumped (main.zig sets it): the patterns compiled
+/// meanwhile, as a library the image preloads may match at load (pprint's
+/// formatters do), so releaseForImage can give back their C memory and the
+/// image holds them uncompiled, to compile again on first use. Past the
+/// table's size, save's check fails, as it did before.
+pub var tracking = false;
+var tracked: [64]*Regex = undefined;
+var tracked_len: usize = 0;
+
+pub fn releaseForImage() void {
+    for (tracked[0..tracked_len]) |rx| {
+        if (rx.md) |md| c.pcre2_match_data_free_8(@ptrCast(md));
+        if (rx.prog) |p| c.pcre2_code_free_8(@ptrCast(p));
+        rx.md = null;
+        rx.prog = null;
+        rx.groups = 0;
+        compiled_count -= 1;
+    }
+    tracked_len = 0;
+    if (mcontext) |m| {
+        if (jit_stack) |s| c.pcre2_jit_stack_free_8(s);
+        c.pcre2_match_context_free_8(m);
+        jit_stack = null;
+        mcontext = null;
+    }
+}
 
 fn matchContext() E!*c.pcre2_match_context_8 {
     if (mcontext) |m| return m;
     const m = c.pcre2_match_context_create_8(null) orelse return err.outOfMemory();
     const stack = c.pcre2_jit_stack_create_8(32 * 1024, limits.regex_jit_stack_bytes, null) orelse return err.outOfMemory();
+    jit_stack = stack;
     c.pcre2_jit_stack_assign_8(m, null, stack);
     _ = c.pcre2_set_match_limit_8(m, limits.regex_match_steps_max);
     mcontext = m;
@@ -261,6 +290,10 @@ pub fn compiled(rx: *Regex) E!void {
     const md = c.pcre2_match_data_create_from_pattern_8(p, null) orelse return err.outOfMemory();
     rx.prog = p;
     compiled_count += 1;
+    if (tracking and tracked_len < tracked.len) {
+        tracked[tracked_len] = rx;
+        tracked_len += 1;
+    }
     rx.md = md;
     rx.groups = ngroups;
 }
