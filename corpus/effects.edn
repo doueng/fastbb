@@ -717,4 +717,14 @@
   :layer :effects,
   :tags #{:threads},
   :program
-  "(let [a (atom 0) ts (mapv (fn [_] (doto (Thread. #(do (Thread/sleep 20) (swap! a inc))) .start)) (range 5))] (run! #(.join %) ts) [@a (.isAlive (first ts))])"}]
+  "(let [a (atom 0) ts (mapv (fn [_] (doto (Thread. #(do (Thread/sleep 20) (swap! a inc))) .start)) (range 5))] (run! #(.join %) ts) [@a (.isAlive (first ts))])"}
+ {:id :effects-threads-httpkit-self,
+  :layer :effects,
+  :tags #{:threads :net},
+  :program
+  "(require '[org.httpkit.server :as hk] '[babashka.http-client :as http]) (let [stop (hk/run-server (fn [_] (Thread/sleep 200) {:status 200 :body \"ok\"}) {:port 18741}) t (System/currentTimeMillis) rs (mapv (fn [_] (future (:body (http/get \"http://127.0.0.1:18741/\")))) (range 3)) bodies (mapv deref rs)] (stop) [bodies (< (- (System/currentTimeMillis) t) 500)])"}
+ {:id :effects-threads-socket-self,
+  :layer :effects,
+  :tags #{:threads :net},
+  :program
+  "(let [ss (java.net.ServerSocket. 18742) t (doto (Thread. #(with-open [s (.accept ss)] (let [r (java.io.BufferedReader. (java.io.InputStreamReader. (.getInputStream s))) o (.getOutputStream s)] (.write o (.getBytes (str \"echo \" (.readLine r) \"\\n\"))) (.flush o)))) .start)] (with-open [c (java.net.Socket. \"127.0.0.1\" 18742)] (let [o (.getOutputStream c) r (java.io.BufferedReader. (java.io.InputStreamReader. (.getInputStream c)))] (.write o (.getBytes \"hi\\n\")) (.flush o) (let [l (.readLine r)] (.join t) (.close ss) l))))"}]

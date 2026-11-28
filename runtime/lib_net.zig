@@ -1,6 +1,7 @@
 //! The network calls behind java.net and java.net.http (clj/net.clj): name
 //! resolution and one HTTP/1.1 exchange on Zig's std.http.Client, TLS with
-//! the system CA bundle. Each native is one blocking call; the classes
+//! the system CA bundle. Each native is one call, which parks its fiber
+//! while it waits (an exchange runs on a thread of its own); the classes
 //! around them (redirects, authenticators, cookies, body handlers) are
 //! Clojure. Network memory is the page allocator's, outside the value heap:
 //! an I/O path, not a hot one, and every allocation is freed by the call
@@ -30,7 +31,7 @@ fn strArg(v: Value, what: []const u8) E![]const u8 {
     return str.bytesOf(v);
 }
 
-fn theClient() E!*std.http.Client {
+fn theClient() *std.http.Client {
     if (client == null) {
         client = .{ .allocator = gpa };
         // SSL_CERT_FILE names the bundle where the system's is elsewhere.
@@ -50,8 +51,120 @@ fn netError(e: anyerror, host: []const u8) E {
         error.TlsInitializationFailed, error.TlsFailure, error.TlsAlert, error.TlsCertificateNotVerified, error.CertificateBundleLoadFailure => err.throwf(.SSLHandshakeException, "{s}: {s}", .{ host, @errorName(e) }),
         error.UnsupportedUriScheme => err.throwf(.IllegalArgumentException, "invalid URI scheme", .{}),
         error.UriMissingHost => err.throwf(.IllegalArgumentException, "unsupported URI", .{}),
+        error.StreamTooLong => err.throwf(.IOException, "response body over limits.http_body_max", .{}),
         else => err.throwf(.IOException, "{s}", .{@errorName(e)}),
     };
+}
+
+// ---------------------------------------------------------------- off thread
+// std.http.Client blocks in its reads and writes, so an exchange runs on an
+// OS thread of its own while the fiber that asked parks on a pipe the
+// thread writes when it is done: the other fibers run meanwhile, a server
+// in the same script included. The thread touches no value, only the
+// page allocator and the client, whose connection pool is thread-safe;
+// the client is made before any thread starts, and its certificate rescan
+// is locked as std's own is.
+
+fn offThread(comptime f: anytype, job: anytype) E!void {
+    const fiber = @import("lib_fiber.zig");
+    _ = theClient();
+    const fds = posix.pipe2(.{ .CLOEXEC = true }) catch return err.throwf(.IOException, "pipe failed", .{});
+    defer posix.close(fds[0]);
+    const Run = struct {
+        fn run(j: @TypeOf(job), w: posix.fd_t) void {
+            f(j);
+            _ = posix.write(w, "x") catch {};
+            posix.close(w);
+        }
+    };
+    const t = std.Thread.spawn(.{}, Run.run, .{ job, fds[1] }) catch {
+        posix.close(fds[1]);
+        return err.throwf(.OutOfMemoryError, "unable to create native thread", .{});
+    };
+    // Parked until the thread is done; the exchange cannot be abandoned
+    // halfway, so a wait that fails still waits for it.
+    var tries: u32 = 0;
+    while (tries < std.math.maxInt(u32)) : (tries += 1) {
+        const w = fiber.park(0, fds[0], posix.POLL.IN, -1) catch .none;
+        if (w == .fd) break;
+    }
+    t.join();
+}
+
+const Exchange = struct {
+    arena: std.heap.ArenaAllocator,
+    method: std.http.Method,
+    uri: std.Uri,
+    host: []const u8,
+    user_agent: std.http.Client.Request.Headers.Value,
+    content_type: std.http.Client.Request.Headers.Value,
+    authorization: std.http.Client.Request.Headers.Value,
+    hdrs: []std.http.Header,
+    body: ?[]const u8,
+    // The response, in the arena.
+    status: i64 = 0,
+    version: std.http.Version = .@"HTTP/1.1",
+    head: std.ArrayListUnmanaged(std.http.Header) = .empty,
+    resp: []u8 = &.{},
+    fail: ?anyerror = null,
+};
+
+fn exchange(j: *Exchange) void {
+    exchangeOr(j) catch |e| {
+        j.fail = e;
+    };
+}
+
+fn exchangeOr(j: *Exchange) !void {
+    const c = theClient();
+    const conn = try connect(c, j.uri, j.host);
+    var req = try c.request(j.method, j.uri, .{
+        .connection = conn,
+        .redirect_behavior = .unhandled,
+        .keep_alive = true,
+        .headers = .{
+            .user_agent = j.user_agent,
+            .accept_encoding = .omit,
+            .content_type = j.content_type,
+            .authorization = j.authorization,
+        },
+        .extra_headers = j.hdrs,
+    });
+    defer req.deinit();
+    // Nothing is decompressed, and no Accept-Encoding is sent of our own, as
+    // HttpClient sends none; a response in any encoding the script asked
+    // for comes back as its bytes, with its Content-Encoding, as Java's
+    // does (babashka.http-client asks for gzip and inflates it itself).
+    req.accept_encoding = @splat(true);
+    if (j.body) |b| {
+        req.transfer_encoding = .{ .content_length = b.len };
+        var bw = try req.sendBodyUnflushed(&.{});
+        try bw.writer.writeAll(b);
+        try bw.end();
+        try req.connection.?.flush();
+    } else {
+        try req.sendBodiless();
+    }
+    var response = try req.receiveHead(&.{});
+    // The head's bytes die when the body is read: copy the headers first.
+    const a = j.arena.allocator();
+    var it = response.head.iterateHeaders();
+    while (it.next()) |h| {
+        if (j.head.items.len == limits.http_headers_max) break;
+        try j.head.append(a, .{ .name = try a.dupe(u8, h.name), .value = try a.dupe(u8, h.value) });
+    }
+    j.status = @intFromEnum(response.head.status);
+    j.version = response.head.version;
+    var transfer: [64]u8 = undefined;
+    const rd = response.reader(&transfer);
+    j.resp = rd.allocRemaining(a, .limited(limits.http_body_max)) catch |e| switch (e) {
+        error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
+        else => return e,
+    };
+}
+
+fn oom() E {
+    return err.throwf(.OutOfMemoryError, "no memory for an HTTP request", .{});
 }
 
 /// (http-send* method url headers body) -> [status version headers body],
@@ -61,31 +174,42 @@ fn netError(e: anyerror, host: []const u8) E {
 fn httpSend(args: []Value) E!Value {
     try arity(args, 4, "http-send*");
     const method_name = try strArg(args[0], "method");
-    const url = try strArg(args[1], "url");
     const method = std.meta.stringToEnum(std.http.Method, method_name) orelse
         return err.throwf(.IllegalArgumentException, "invalid method: {s}", .{method_name});
-    const uri = std.Uri.parse(url) catch return err.throwf(.IllegalArgumentException, "invalid URI: {s}", .{url});
+    // Everything the thread reads is copied out of the heap first.
+    var j: Exchange = .{
+        .arena = std.heap.ArenaAllocator.init(gpa),
+        .method = method,
+        .uri = undefined,
+        .host = "",
+        .user_agent = .{ .override = "Java-http-client/25.0.4" },
+        .content_type = .omit,
+        .authorization = .default,
+        .hdrs = &.{},
+        .body = null,
+    };
+    defer j.arena.deinit();
+    const a = j.arena.allocator();
+    const url = a.dupe(u8, try strArg(args[1], "url")) catch return oom();
+    j.uri = std.Uri.parse(url) catch return err.throwf(.IllegalArgumentException, "invalid URI: {s}", .{url});
     var host_buf: [std.Uri.host_name_max]u8 = undefined;
-    const host = uri.getHost(&host_buf) catch "";
+    j.host = a.dupe(u8, j.uri.getHost(&host_buf) catch "") catch return oom();
 
     var hdrs: [limits.http_headers_max]std.http.Header = undefined;
     var nh: usize = 0;
-    var user_agent: std.http.Client.Request.Headers.Value = .{ .override = "Java-http-client/25.0.4" };
-    var content_type: std.http.Client.Request.Headers.Value = .omit;
-    var authorization: std.http.Client.Request.Headers.Value = .default;
     if (args[2] != .nil) {
         if (!args[2].is(.vector)) return err.throwf(.IllegalArgumentException, "headers must be a vector", .{});
         const len = coll.vecCount(args[2]);
         var i: u32 = 0;
         while (i + 1 < len) : (i += 2) {
-            const n = try strArg(coll.vecNth(args[2], i), "header name");
-            const v = try strArg(coll.vecNth(args[2], i + 1), "header value");
+            const n = a.dupe(u8, try strArg(coll.vecNth(args[2], i), "header name")) catch return oom();
+            const v = a.dupe(u8, try strArg(coll.vecNth(args[2], i + 1), "header value")) catch return oom();
             if (std.ascii.eqlIgnoreCase(n, "user-agent")) {
-                user_agent = .{ .override = v };
+                j.user_agent = .{ .override = v };
             } else if (std.ascii.eqlIgnoreCase(n, "content-type")) {
-                content_type = .{ .override = v };
+                j.content_type = .{ .override = v };
             } else if (std.ascii.eqlIgnoreCase(n, "authorization")) {
-                authorization = .{ .override = v };
+                j.authorization = .{ .override = v };
             } else {
                 if (nh == hdrs.len) return err.throwf(.IllegalArgumentException, "too many headers (limits.http_headers_max)", .{});
                 hdrs[nh] = .{ .name = n, .value = v };
@@ -93,82 +217,45 @@ fn httpSend(args: []Value) E!Value {
             }
         }
     }
+    j.hdrs = hdrs[0..nh];
     // A method that carries a body sends an empty one rather than none.
-    const body: ?[]const u8 = if (args[3] != .nil) try lib_str.bytesArg(args[3]) else if (method.requestHasBody()) "" else null;
+    j.body = if (args[3] != .nil) (a.dupe(u8, try lib_str.bytesArg(args[3])) catch return oom()) else if (method.requestHasBody()) "" else null;
 
-    const c = try theClient();
-    const conn = try connect(c, uri, host);
-    var req = c.request(method, uri, .{
-        .connection = conn,
-        .redirect_behavior = .unhandled,
-        .keep_alive = true,
-        .headers = .{
-            .user_agent = user_agent,
-            .accept_encoding = .omit,
-            .content_type = content_type,
-            .authorization = authorization,
-        },
-        .extra_headers = hdrs[0..nh],
-    }) catch |e| return netError(e, host);
-    defer req.deinit();
-    // Nothing is decompressed, and no Accept-Encoding is sent of our own, as
-    // HttpClient sends none; a response in any encoding the script asked
-    // for comes back as its bytes, with its Content-Encoding, as Java's
-    // does (babashka.http-client asks for gzip and inflates it itself).
-    req.accept_encoding = @splat(true);
+    try offThread(exchange, &j);
+    if (j.fail) |e| return netError(e, j.host);
 
-    if (body) |b| {
-        req.transfer_encoding = .{ .content_length = b.len };
-        var bw = req.sendBodyUnflushed(&.{}) catch |e| return netError(e, host);
-        bw.writer.writeAll(b) catch |e| return netError(e, host);
-        bw.end() catch |e| return netError(e, host);
-        req.connection.?.flush() catch |e| return netError(e, host);
-    } else {
-        req.sendBodiless() catch |e| return netError(e, host);
-    }
-
-    var response = req.receiveHead(&.{}) catch |e| return netError(e, host);
-    // The head's bytes die when the body is read: copy the headers first.
     var hv = coll.empty_vector;
-    var it = response.head.iterateHeaders();
-    var count: u32 = 0;
-    while (it.next()) |h| : (count += 1) {
-        if (count == limits.http_headers_max) break;
+    for (j.head.items) |h| {
         hv = try coll.vecConj(hv, try str.fromBytes(h.name));
         hv = try coll.vecConj(hv, try str.fromBytes(h.value));
     }
-    const status: i64 = @intFromEnum(response.head.status);
-    const version: []const u8 = switch (response.head.version) {
+    const version: []const u8 = switch (j.version) {
         .@"HTTP/1.0" => "HTTP_1_0",
         .@"HTTP/1.1" => "HTTP_1_1",
     };
-
-    var transfer: [64]u8 = undefined;
-    const rd = response.reader(&transfer);
-    const bytes = rd.allocRemaining(gpa, .limited(limits.http_body_max)) catch |e| switch (e) {
-        error.ReadFailed => return netError(response.bodyErr() orelse error.ReadFailed, host),
-        error.StreamTooLong => return err.throwf(.IOException, "response body over limits.http_body_max", .{}),
-        else => return netError(e, host),
-    };
-    defer gpa.free(bytes);
-    return coll.vectorFrom(&.{ try num.makeLong(status), try str.fromBytes(version), hv, try lib_str.byteArray(bytes) });
+    return coll.vectorFrom(&.{ try num.makeLong(j.status), try str.fromBytes(version), hv, try lib_str.byteArray(j.resp) });
 }
 
 /// A connection to uri's host: IPv4 first, as Java prefers, since a host's
 /// IPv6 address may be unreachable and a blocking connect to it hangs. TLS
-/// verifies the certificate against the host name, not the address.
-fn connect(c: *std.http.Client, uri: std.Uri, host: []const u8) E!*std.http.Client.Connection {
-    const protocol = std.http.Client.Protocol.fromUri(uri) orelse return netError(error.UnsupportedUriScheme, host);
+/// verifies the certificate against the host name, not the address. On the
+/// exchange's thread, so its errors are plain.
+fn connect(c: *std.http.Client, uri: std.Uri, host: []const u8) !*std.http.Client.Connection {
+    const protocol = std.http.Client.Protocol.fromUri(uri) orelse return error.UnsupportedUriScheme;
     const port: u16 = uri.port orelse switch (protocol) {
         .plain => 80,
         .tls => 443,
     };
-    if (host.len == 0) return netError(error.UriMissingHost, host);
-    if (protocol == .tls and c.next_https_rescan_certs) {
-        c.ca_bundle.rescan(gpa) catch return netError(error.CertificateBundleLoadFailure, host);
-        c.next_https_rescan_certs = false;
+    if (host.len == 0) return error.UriMissingHost;
+    if (protocol == .tls and @atomicLoad(bool, &c.next_https_rescan_certs, .acquire)) {
+        c.ca_bundle_mutex.lock();
+        defer c.ca_bundle_mutex.unlock();
+        if (c.next_https_rescan_certs) {
+            c.ca_bundle.rescan(gpa) catch return error.CertificateBundleLoadFailure;
+            @atomicStore(bool, &c.next_https_rescan_certs, false, .release);
+        }
     }
-    const list = std.net.getAddressList(gpa, host, port) catch |e| return netError(e, host);
+    const list = try std.net.getAddressList(gpa, host, port);
     defer list.deinit();
     var pick: ?std.net.Address = null;
     for (list.addrs) |a| if (a.any.family == std.posix.AF.INET) {
@@ -176,14 +263,14 @@ fn connect(c: *std.http.Client, uri: std.Uri, host: []const u8) E!*std.http.Clie
         break;
     };
     if (pick == null and list.addrs.len > 0) pick = list.addrs[0];
-    const addr = pick orelse return netError(error.HostLacksNetworkAddresses, host);
+    const addr = pick orelse return error.HostLacksNetworkAddresses;
     var buf: [64]u8 = undefined;
     var w = std.Io.Writer.fixed(&buf);
-    addr.format(&w) catch return netError(error.HostLacksNetworkAddresses, host);
+    addr.format(&w) catch return error.HostLacksNetworkAddresses;
     var ip = w.buffered();
     if (std.mem.lastIndexOfScalar(u8, ip, ':')) |i| ip = ip[0..i];
     if (ip.len > 1 and ip[0] == '[') ip = ip[1 .. ip.len - 1];
-    return c.connectTcpOptions(.{ .host = ip, .port = port, .protocol = protocol, .proxied_host = host, .proxied_port = port }) catch |e| netError(e, host);
+    return c.connectTcpOptions(.{ .host = ip, .port = port, .protocol = protocol, .proxied_host = host, .proxied_port = port });
 }
 
 /// (net-resolve* host) -> the host's addresses as strings, IPv4 first, or
@@ -236,10 +323,15 @@ fn msArg(v: Value) E!i32 {
 }
 
 /// Waits for fd to be ready for events; false on timeout (ms < 0 waits).
+/// The fiber parks meanwhile, so the others (a server in the same script)
+/// run; ms 0 only looks.
 fn waitFd(fd: posix.fd_t, events: i16, ms: i32) E!bool {
-    var fds = [_]posix.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
-    const n = posix.poll(&fds, ms) catch return err.throwf(.SocketException, "poll failed", .{});
-    return n > 0;
+    if (ms == 0) {
+        var fds = [_]posix.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
+        const n = posix.poll(&fds, 0) catch return err.throwf(.SocketException, "poll failed", .{});
+        return n > 0;
+    }
+    return (try @import("lib_fiber.zig").park(0, fd, events, ms)) == .fd;
 }
 
 /// (sock-connect* host port timeout-ms) -> a connected descriptor, IPv4
@@ -306,7 +398,7 @@ fn sockRead(args: []Value) E!Value {
     const fd = try fdArg(args[0]);
     const max: usize = @intCast(@max(1, @min(try num.toLong(args[1]), 1 << 20)));
     const ms = try msArg(args[2]);
-    if (ms > 0 and !(try waitFd(fd, posix.POLL.IN, ms))) return err.throwf(.SocketTimeoutException, "Read timed out", .{});
+    if (!(try waitFd(fd, posix.POLL.IN, ms))) return err.throwf(.SocketTimeoutException, "Read timed out", .{});
     var buf: [1 << 16]u8 = undefined;
     const got = posix.read(fd, buf[0..@min(max, buf.len)]) catch |e| switch (e) {
         error.ConnectionResetByPeer => return err.throwf(.SocketException, "Connection reset", .{}),
@@ -324,6 +416,7 @@ fn sockWrite(args: []Value) E!Value {
     var off: usize = 0;
     var tries: u32 = 0;
     while (off < bytes.len and tries < 1 << 20) : (tries += 1) {
+        _ = try waitFd(fd, posix.POLL.OUT, -1);
         off += posix.write(fd, bytes[off..]) catch |e| switch (e) {
             error.BrokenPipe => return err.throwf(.SocketException, "Broken pipe", .{}),
             error.ConnectionResetByPeer => return err.throwf(.SocketException, "Connection reset", .{}),
@@ -400,7 +493,7 @@ fn sockAccept(args: []Value) E!Value {
     try arity(args, 2, "sock-accept*");
     const fd = try fdArg(args[0]);
     const ms = try msArg(args[1]);
-    if (ms > 0 and !(try waitFd(fd, posix.POLL.IN, ms))) return .nil;
+    if (!(try waitFd(fd, posix.POLL.IN, ms))) return .nil;
     const c = posix.accept(fd, null, null, posix.SOCK.CLOEXEC) catch |e| switch (e) {
         error.WouldBlock => return .nil,
         else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
@@ -421,15 +514,32 @@ fn sockReady(args: []Value) E!Value {
 /// goes to the client's pool, as HttpClient's would.
 fn tlsHandshake(args: []Value) E!Value {
     try arity(args, 2, "tls-handshake*");
-    const host = try strArg(args[0], "host");
     const port = try num.toLong(args[1]);
     if (port < 0 or port > 65535) return err.throwf(.IllegalArgumentException, "port out of range:{d}", .{port});
-    var buf: [512]u8 = undefined;
-    const url = std.fmt.bufPrint(&buf, "https://{s}:{d}/", .{ host, port }) catch return err.throwf(.IllegalArgumentException, "host too long", .{});
-    const uri = std.Uri.parse(url) catch return err.throwf(.IllegalArgumentException, "invalid host: {s}", .{host});
-    const c = try theClient();
-    const conn = try connect(c, uri, host);
-    c.connection_pool.release(conn);
+    const Job = struct {
+        host_buf: [256]u8 = undefined,
+        url_buf: [512]u8 = undefined,
+        host: []const u8 = "",
+        uri: std.Uri = undefined,
+        fail: ?anyerror = null,
+        fn run(j: *@This()) void {
+            const c = theClient();
+            const conn = connect(c, j.uri, j.host) catch |e| {
+                j.fail = e;
+                return;
+            };
+            c.connection_pool.release(conn);
+        }
+    };
+    var j: Job = .{};
+    const host = try strArg(args[0], "host");
+    if (host.len > j.host_buf.len) return err.throwf(.IllegalArgumentException, "host too long", .{});
+    @memcpy(j.host_buf[0..host.len], host);
+    j.host = j.host_buf[0..host.len];
+    const url = std.fmt.bufPrint(&j.url_buf, "https://{s}:{d}/", .{ j.host, port }) catch return err.throwf(.IllegalArgumentException, "host too long", .{});
+    j.uri = std.Uri.parse(url) catch return err.throwf(.IllegalArgumentException, "invalid host: {s}", .{j.host});
+    try offThread(Job.run, &j);
+    if (j.fail) |e| return netError(e, j.host);
     return .true;
 }
 

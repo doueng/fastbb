@@ -129,25 +129,37 @@ fn service(p: *Pump) void {
 // connected sockets here. Every wait of the one thread (a child's output or
 // exit, Thread/sleep, an undelivered promise: idle) polls them with the
 // pumps, and calls the watch hook with each that is ready, so the server
-// answers while the script waits, as its threads would in bb. A hook runs
-// to its end before the next: while it runs, waits inside it poll the pumps
-// only.
+// answers while the script waits, as its threads would in bb. Each ready
+// descriptor's hook runs in a fiber of its own, so a handler that waits
+// lets the other connections be served; a descriptor is not polled again
+// until its hook ends, so one connection's hooks never overlap.
 
 var watched: [limits.watch_fds_max]posix.fd_t = undefined;
 var watched_len: usize = 0;
 /// (fn [fd]) called for a watched descriptor that is ready to read.
 pub var watch_hook: Value = .nil;
-var in_hook = false;
+/// The watched descriptors whose hook is running.
+var hooked: [limits.watch_fds_max]posix.fd_t = undefined;
+var hooked_len: usize = 0;
+
+fn inHook(fd: posix.fd_t) bool {
+    return std.mem.indexOfScalar(posix.fd_t, hooked[0..hooked_len], fd) != null;
+}
 
 fn watching() bool {
-    return watched_len > 0 and !in_hook and watch_hook != .nil;
+    if (watch_hook == .nil) return false;
+    for (watched[0..watched_len]) |w| if (!inHook(w)) return true;
+    return false;
 }
 
 /// A watched descriptor's hook, run in a fiber of its own (lib_fiber.zig)
-/// so that it may wait; one at a time, since in_hook keeps the others
-/// unpolled until it ends.
+/// so that it may wait.
 pub fn runHook(fd: Value) E!void {
-    defer in_hook = false;
+    const d: posix.fd_t = @intCast(try num.toLong(fd));
+    defer if (std.mem.indexOfScalar(posix.fd_t, hooked[0..hooked_len], d)) |i| {
+        hooked[i] = hooked[hooked_len - 1];
+        hooked_len -= 1;
+    };
     _ = try @import("eval.zig").call(watch_hook, &.{fd});
 }
 
@@ -175,8 +187,9 @@ pub fn pollRound(waits: []posix.pollfd, ms: i32) E!void {
         n += 1;
     }
     const first_w = n;
-    const nw: usize = if (watching()) watched_len else 0;
+    const nw: usize = if (watch_hook != .nil) watched_len else 0;
     for (watched[0..nw]) |w| {
+        if (inHook(w)) continue;
         fds[n] = .{ .fd = w, .events = posix.POLL.IN, .revents = 0 };
         owner[n] = null;
         n += 1;
@@ -194,16 +207,15 @@ pub fn pollRound(waits: []posix.pollfd, ms: i32) E!void {
     const got = posix.poll(fds[0..n], ms) catch return err.throwf(.IOException, "poll failed", .{});
     if (got == 0) return;
     for (waits, 0..) |*w, k| w.revents = fds[k].revents;
-    var hooked = false;
-    for (fds[first_w..n], owner[first_w..n], first_w..) |f, o, k| {
+    for (fds[first_w..n], owner[first_w..n]) |f, o| {
         if (f.revents == 0) continue;
         if (o) |p| {
             service(p);
-        } else if (k < first_w + nw and !hooked) {
-            hooked = true;
-            in_hook = true;
+        } else if (hooked_len < hooked.len) {
+            hooked[hooked_len] = f.fd;
+            hooked_len += 1;
             _ = @import("lib_fiber.zig").spawn(.hook, try num.makeLong(f.fd), true, false) catch |e| {
-                in_hook = false;
+                hooked_len -= 1;
                 return e;
             };
         }
