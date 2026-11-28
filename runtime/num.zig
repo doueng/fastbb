@@ -153,6 +153,15 @@ pub fn toDouble(v: Value) E!f64 {
     };
 }
 
+/// An integer's value, a long's or a BigInt's; null for any other number.
+pub fn integerOf(v: Value) ?i128 {
+    if (!isNumber(v)) return null;
+    return switch (kind(v)) {
+        .long, .bigint => toI128(v),
+        else => null,
+    };
+}
+
 fn toI128(v: Value) i128 {
     return switch (kind(v)) {
         .long => longOf(v),

@@ -46,7 +46,7 @@ fn statF(args: []Value) E!Value {
     const ms = mt.sec * 1000 + @divTrunc(mt.nsec, 1_000_000);
     const at = st.atime();
     const ams = at.sec * 1000 + @divTrunc(at.nsec, 1_000_000);
-    return coll.vectorFrom(&.{ try ns.kw(kind), try num.makeLong(st.size), try num.makeLong(ms), try num.makeLong(st.mode & 0o7777), try num.makeLong(st.uid), try num.makeLong(st.gid), try num.makeLong(ams), try num.makeLong(@intCast(st.dev)), try num.makeLong(@intCast(st.ino)), try num.makeLong(@intCast(st.nlink)) });
+    return coll.vectorFrom(&.{ try ns.kw(kind), try num.makeLong(st.size), try num.makeLong(ms), try num.makeLong(st.mode & 0o7777), try num.makeLong(st.uid), try num.makeLong(st.gid), try num.makeLong(ams), try num.makeLong(@bitCast(@as(u64, st.dev))), try num.makeLong(@bitCast(@as(u64, st.ino))), try num.makeLong(@intCast(st.nlink)) });
 }
 
 /// (file-access* path mode): access(2), mode 4 read, 2 write, 1 execute.

@@ -679,4 +679,14 @@
   :layer :core,
   :tags #{:types},
   :program
-  "(deftype A [^:volatile-mutable v ^:unsynchronized-mutable w k] clojure.lang.IAtom (swap [_ f] (set! v (f v))) (swap [_ f x] (set! v (f v x))) clojure.lang.IDeref (deref [this] (set! w (inc w)) [v w k (let [q v] q) 'v])) (let [a (->A 0 10 :k)] [(swap! a inc) (swap! a + 1) @a @a])"}]
+  "(deftype A [^:volatile-mutable v ^:unsynchronized-mutable w k] clojure.lang.IAtom (swap [_ f] (set! v (f v))) (swap [_ f x] (set! v (f v x))) clojure.lang.IDeref (deref [this] (set! w (inc w)) [v w k (let [q v] q) 'v])) (let [a (->A 0 10 :k)] [(swap! a inc) (swap! a + 1) @a @a])"}
+ {:id :core-host-integer-statics,
+  :layer :core,
+  :tags #{:interop},
+  :program
+  "[(Integer/toHexString 255) (Integer/toHexString -1) (Long/toHexString -1) (Integer/toUnsignedLong -1) (Long/toUnsignedString -1) (Character/toLowerCase (int \\A)) (Character/toUpperCase \\a)]"}
+ {:id :core-host-biginteger-radix,
+  :layer :core,
+  :tags #{:interop},
+  :program
+  "[(str (BigInteger. \"ff\" 16)) (.testBit (BigInteger. \"800\" 16) 11) (.testBit (BigInteger. \"ffffffffffffffff\" 16) 63) (.testBit (BigInteger. \"7\" 16) 3)]"}]

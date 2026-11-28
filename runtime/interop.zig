@@ -55,6 +55,9 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
         if (is(member, "SIZE")) return Value.makeFix(64);
         if (is(member, "BYTES")) return Value.makeFix(8);
         if (is(member, "parseLong") or is(member, "valueOf")) return try builtins.nativeByName("parse-long*");
+        var buf: [64]u8 = undefined;
+        const n = std.fmt.bufPrint(&buf, "long-{s}", .{member}) catch return null;
+        if (try builtins.nativeByNameOpt(n)) |f| return f;
     }
     if (is(c, "Integer")) {
         if (is(member, "MAX_VALUE")) return try num.makeLong(std.math.maxInt(i32));
@@ -62,6 +65,9 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
         if (is(member, "parseInt") or is(member, "valueOf")) return try builtins.nativeByName("parse-long*");
         if (is(member, "SIZE")) return Value.makeFix(32);
         if (is(member, "BYTES")) return Value.makeFix(4);
+        var buf: [64]u8 = undefined;
+        const n = std.fmt.bufPrint(&buf, "int-{s}", .{member}) catch return null;
+        if (try builtins.nativeByNameOpt(n)) |f| return f;
     }
     if (is(c, "Double")) {
         if (is(member, "MAX_VALUE")) return try num.makeDouble(std.math.floatMax(f64));
@@ -216,6 +222,13 @@ pub fn construct(class: Value, args: []Value) E!Value {
             return Value.fromObj(e);
         }
         if (c == classes.get(.String)) return newString(args);
+        if (c == classes.get(.BigInteger) and args.len >= 1 and args.len <= 2 and args[0].is(.string)) {
+            // BigInteger(String[, radix]), as a BigInt; within 127 bits.
+            const s = str.bytesOf(args[0]);
+            const radix: u8 = if (args.len == 2) @intCast(std.math.clamp(try num.toLong(args[1]), 2, 36)) else 10;
+            const i = std.fmt.parseInt(i128, s, radix) catch return err.throwf(.NumberFormatException, "For input string: \"{s}\"", .{s});
+            return num.makeBig(i);
+        }
         if (c == classes.get(.MapEntry)) {
             if (args.len != 2) return err.throwf(.IllegalArgumentException, "No matching ctor found for class clojure.lang.MapEntry", .{});
             return builtins.callNative("map-entry-new*", args);
@@ -316,6 +329,13 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
         if (is(method, "longValue") or is(method, "intValue")) return num.makeLong(try num.toLong(target));
         if (is(method, "doubleValue") or is(method, "floatValue")) return num.makeDouble(try num.toDouble(target));
         if (is(method, "compareTo") and args.len == 1) return num.makeLong(try num.compare(target, args[0]));
+        if (is(method, "testBit") and args.len == 1) {
+            if (target.is(.bigint)) if (num.integerOf(target)) |i| {
+                const b = try num.toLong(args[0]);
+                if (b < 0) return err.throwf(.ArithmeticException, "Negative bit address", .{});
+                return Value.bool_(if (b >= 127) i < 0 else ((i >> @intCast(b)) & 1) == 1);
+            };
+        }
     }
     if (is(method, "deref") and args.len == 0) return builtins.callNative("deref", &.{target});
     if (is(method, "invoke")) return eval.call(target, args);

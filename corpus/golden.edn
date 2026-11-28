@@ -143,6 +143,13 @@
  {:value "[\"java.util.concurrent.ExecutionException\" \"in-future\"]",
   :out "",
   :exit 0},
+ :core-host-biginteger-radix
+ {:value "[\"255\" true true false]", :out "", :exit 0},
+ :core-host-integer-statics
+ {:value
+  "[\"ff\" \"ffffffff\" \"ffffffffffffffff\" 4294967295 \"18446744073709551615\" 97 \\A]",
+  :out "",
+  :exit 0},
  :core-keyword-invoke {:value "[1 9 1 2 6 3]", :out "", :exit 0},
  :core-lazy-chunked-map {:value "32", :out "", :exit 0},
  :core-lazy-cycle-repeat
@@ -215,7 +222,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x72cec855 {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0x23c06097 {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -2308,7 +2315,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x141150a3 \"sci.impl.fns$fun$arity_1__1522@141150a3\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x3cca9db6 \"sci.impl.fns$fun$arity_1__1522@3cca9db6\"]",
   :out "",
   :exit 0},
  :mined-c61f4456

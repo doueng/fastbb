@@ -1147,6 +1147,32 @@ fn infiniteP(args: []Value) E!Value {
     return Value.bool_(std.math.isInf(d));
 }
 
+// Integer's and Long's statics that the person's code calls (the usage
+// scan): Integer/toHexString, Integer/toUnsignedLong, Long/toUnsignedString,
+// and Long/toHexString beside them.
+
+fn intToHexString(args: []Value) E!Value {
+    try arity(args, 1, 1, "Integer/toHexString");
+    const n: i32 = @truncate(try num.toLong(args[0]));
+    var buf: [16]u8 = undefined;
+    return str.fromBytes(std.fmt.bufPrint(&buf, "{x}", .{@as(u32, @bitCast(n))}) catch unreachable);
+}
+fn longToHexString(args: []Value) E!Value {
+    try arity(args, 1, 1, "Long/toHexString");
+    var buf: [24]u8 = undefined;
+    return str.fromBytes(std.fmt.bufPrint(&buf, "{x}", .{@as(u64, @bitCast(try num.toLong(args[0])))}) catch unreachable);
+}
+fn intToUnsignedLong(args: []Value) E!Value {
+    try arity(args, 1, 1, "Integer/toUnsignedLong");
+    const n: i32 = @truncate(try num.toLong(args[0]));
+    return num.makeLong(@as(u32, @bitCast(n)));
+}
+fn longToUnsignedString(args: []Value) E!Value {
+    try arity(args, 1, 1, "Long/toUnsignedString");
+    var buf: [24]u8 = undefined;
+    return str.fromBytes(std.fmt.bufPrint(&buf, "{d}", .{@as(u64, @bitCast(try num.toLong(args[0])))}) catch unreachable);
+}
+
 fn charArg(args: []Value, name: []const u8) E!u21 {
     try arity(args, 1, 1, name);
     if (args[0].isChar()) return args[0].char();
@@ -1200,11 +1226,14 @@ fn charLower(args: []Value) E!Value {
 }
 fn charToUpper(args: []Value) E!Value {
     const c = try charArg(args, "Character/toUpperCase");
-    return Value.makeChar(if (c < 128) std.ascii.toUpper(@intCast(c)) else c);
+    const u: u21 = if (c < 128) std.ascii.toUpper(@intCast(c)) else c;
+    // A code point (an int) maps to an int, as Java's overload does.
+    return if (args[0].isChar()) Value.makeChar(u) else Value.makeFix(u);
 }
 fn charToLower(args: []Value) E!Value {
     const c = try charArg(args, "Character/toLowerCase");
-    return Value.makeChar(if (c < 128) std.ascii.toLower(@intCast(c)) else c);
+    const l: u21 = if (c < 128) std.ascii.toLower(@intCast(c)) else c;
+    return if (args[0].isChar()) Value.makeChar(l) else Value.makeFix(l);
 }
 fn charDigitValue(args: []Value) E!Value {
     try arity(args, 2, 2, "Character/digit");
@@ -1336,6 +1365,10 @@ pub const entries = [_]Entry{
     .{ .name = "NaN?", .f = nanP },
     .{ .name = "infinite?", .f = infiniteP },
     .{ .name = "char-isDigit", .f = charDigit, .internal = true },
+    .{ .name = "int-toHexString", .f = intToHexString, .internal = true },
+    .{ .name = "int-toUnsignedLong", .f = intToUnsignedLong, .internal = true },
+    .{ .name = "long-toHexString", .f = longToHexString, .internal = true },
+    .{ .name = "long-toUnsignedString", .f = longToUnsignedString, .internal = true },
     .{ .name = "ref-watches*", .f = refWatches, .internal = true },
     .{ .name = "char-toChars", .f = charToChars, .internal = true },
     .{ .name = "char-charCount", .f = charCharCount, .internal = true },
