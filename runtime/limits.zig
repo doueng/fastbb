@@ -106,6 +106,9 @@ pub const regex_split_inline: u32 = 256;
 /// Keys in one update-in path; a deeper path is an error that names it.
 pub const update_in_depth_max: u32 = 256;
 
+/// Directory levels below the root of one native glob walk (file-glob*).
+pub const fs_walk_depth_max: u32 = 4096;
+
 /// Arguments of one recur (the loop's or fn's bindings).
 pub const recur_args_max: u32 = 64;
 

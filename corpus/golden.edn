@@ -222,7 +222,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x197419e4 {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0x549673ec {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -329,7 +329,7 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case901821212068270586/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case16506995394311296731/lib\"]",
   :out "",
   :exit 0},
  :effects-default-data-readers
@@ -363,7 +363,7 @@
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case3079279587438656909/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case17297129363410522767/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -400,7 +400,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x250803a5 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x7512a53a \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -418,6 +418,11 @@
  :effects-fs-glob
  {:value
   "[(\"src/a/b/z.clj\" \"src/a/y.clj\" \"src/x.clj\") (\"src/x.clj\") (\"src/a/b/w.txt\" \"src/a/b/z.clj\" \"src/a/y.clj\") (\"src/.hidden.clj\" \"src/a/b/z.clj\" \"src/a/y.clj\" \"src/x.clj\")]",
+  :out "",
+  :exit 0},
+ :effects-fs-glob-dirs-hidden-links
+ {:value
+  "[(\"g/a/b/y.clj\" \"g/a/x.clj\" \"g/broken.clj\" \"g/c/é.clj\") (\"g/.hd/x/w.clj\" \"g/.top.clj\" \"g/a/b/.h/z.clj\" \"g/a/b/y.clj\" \"g/a/x.clj\" \"g/broken.clj\" \"g/c/é.clj\") (\"g/a\" \"g/broken.clj\" \"g/c\" \"g/link\" \"g/q.txt\") (\"g/a\" \"g/a/b\" \"g/a/b/y.clj\" \"g/a/x.clj\" \"g/broken.clj\" \"g/c\" \"g/c/é.clj\" \"g/link\" \"g/q.txt\") (\"g/a\" \"g/a/b\" \"g/a/x.clj\" \"g/broken.clj\" \"g/c\" \"g/c/é.clj\" \"g/link\" \"g/q.txt\") (\"g/broken.clj\") (\"g/.hd\" \"g/.top.clj\") (\"g/a/b/y.clj\" \"g/a/x.clj\") (\"g/a/b/y.clj\" \"g/a/x.clj\" \"g/broken.clj\" \"g/c/é.clj\" \"g/link/b/y.clj\" \"g/link/x.clj\") (\"g/a\" \"g/broken.clj\" \"g/c\" \"g/link\" \"g/q.txt\") () (\"g/a/b\" \"g/a/x.clj\") (\"g/a/b\") ()]",
   :out "",
   :exit 0},
  :effects-fs-glob-max-depth
@@ -762,7 +767,7 @@
  :gen-0028 {:value "-5", :out "", :exit 0},
  :gen-0029
  {:value
-  "#object[clojure.core$juxt$fn__5910 0x411d3aa5 \"clojure.core$juxt$fn__5910@411d3aa5\"]",
+  "#object[clojure.core$juxt$fn__5910 0x6efd8a0e \"clojure.core$juxt$fn__5910@6efd8a0e\"]",
   :out "",
   :exit 0},
  :gen-0030 {:value "(-10 -8 2)", :out "", :exit 0},
@@ -2400,7 +2405,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x7d4870f0 \"sci.impl.fns$fun$arity_1__1522@7d4870f0\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x56d8e1e7 \"sci.impl.fns$fun$arity_1__1522@56d8e1e7\"]",
   :out "",
   :exit 0},
  :mined-c61f4456
@@ -2455,7 +2460,7 @@
  :mined-ccfe8b1b {:value "true", :out "", :exit 0},
  :mined-cd00f4ce
  {:value
-  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x53021d13 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@53021d13\"]",
+  "#object[sci.impl.analyzer$analyze_interop$reify__5510$fn__5511 0x7282dfc7 \"sci.impl.analyzer$analyze_interop$reify__5510$fn__5511@7282dfc7\"]",
   :out "",
   :exit 0},
  :mined-cd5b7f74 {:value "{:a 1}", :out "", :exit 0},
@@ -2620,7 +2625,11 @@
   "{:starts-with-prefix true, :hashcode-gt-999 true, :equals-self true, :not-equals-other true}",
   :out "",
   :exit 0},
- :mined-ed39690f {:crash :timeout, :skip :bb-crashed},
+ :mined-ed39690f
+ {:value "{:expired 200, :self-signed 200, :untrusted-root 200}",
+  :out "",
+  :exit 0,
+  :skip :nondeterministic},
  :mined-ed4d21fa {:value "2", :out "", :exit 0},
  :mined-ed773866 {:value ":changed", :out "", :exit 0},
  :mined-ed7f0fc3 {:value "\"forty-two\"", :out "", :exit 0},

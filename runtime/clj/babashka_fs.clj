@@ -1,7 +1,9 @@
-;; babashka.fs 0.5.34 (https://github.com/babashka/fs, EPL-1.0, Michiel
-;; Borkent). It runs on fastbb's java.nio.file (clj/files.clj). bb compiles
-;; it with :clj, so its :bb branches, for reloading it interpreted, are
-;; renamed :bb-interpreted here; nothing else changed.
+;; babashka.fs at 97f1a6c, after 0.5.34, the commit bb's fs submodule pins
+;; (https://github.com/babashka/fs, EPL-1.0, Michiel Borkent). It runs on
+;; fastbb's java.nio.file (clj/files.clj). bb compiles it with :clj, so its
+;; :bb branches, for reloading it interpreted, are renamed :bb-interpreted
+;; here; the one other change is match's walk without :follow-links, done
+;; by the native fastbb.impl/file-glob* in one call.
 (ns babashka.fs
   ;; {:squint/compile-time true} lets squint load only this ns's compile-time
   ;; part (the with-temp-dir defmacro below), instead of evaluating this whole
@@ -117,7 +119,7 @@
   Multiple-arg versions treat the first argument as parent and subsequent args
   as children relative to the parent."
   (^File [path] (as-file path))
-  ([path & paths]
+  (^File [path & paths]
    #?(:clj (apply io/file (map as-file (cons path paths)))
       :cljs (reduce path* (path* path) paths))))
 
@@ -384,7 +386,7 @@
 
   Options:
   * [`:follow-links`](/README.md#follow-links)
-  * `:max-depth` - maximum directory depth to walk, defaults is unlimited
+  * `:max-depth` - maximum directory depth to walk, default is unlimited
   * Override default visitor functions via:
     * `:pre-visit-dir` - args `[dir attrs]`
     * `:post-visit-dir` - args `[dir ex]`
@@ -644,7 +646,7 @@
   See also: [[glob]]"
   ([root-dir pattern] (match root-dir pattern nil))
   ([root-dir pattern {:keys [hidden follow-links max-depth recursive]}]
-   (let [[prefix pattern] (str/split pattern #":")
+   (let [[prefix pattern] (str/split pattern #":" 2)
          base-path (-> root-dir absolutize normalize str)
          escaped-base-path (case prefix
                              "glob" (escape-glob-chars base-path)
@@ -679,25 +681,29 @@
                  (when (#?(:clj .matches :cljs matcher) #?(:clj matcher) path)
                    (swap! results conj! #?(:clj path :cljs (str path))))
                  nil)]
-     (walk-file-tree
-      base-path
-      {:max-depth max-depth
-       :follow-links follow-links
-       :pre-visit-dir (fn [dir _attrs]
-                        (if (and @past-root?
-                                 (or (not recursive)
-                                     (and skip-hidden?
-                                          (hidden? dir))))
-                          :skip-subtree
-                          (do
-                            (if @past-root? (match dir)
-                                (vreset! past-root? true))
-                            :continue)))
-       :visit-file (fn [path _attrs]
-                     (when-not (and skip-hidden?
-                                    (hidden? path))
-                       (match path))
-                     :continue)})
+     (if-not follow-links
+       ;; fbb: the walk and the visitor below in one native call, on the
+       ;; regex of fbb's PathMatcher
+       (doseq [p (fastbb.impl/file-glob* base-path (fastbb.impl/field* matcher 0) (boolean hidden) (if recursive (or max-depth Integer/MAX_VALUE) 1))]
+         (swap! results conj! (path p)))
+      (walk-file-tree
+       base-path
+       {:max-depth (if recursive max-depth 1)
+        :follow-links follow-links
+        :pre-visit-dir (fn [dir _attrs]
+                         (if (and @past-root?
+                                  skip-hidden?
+                                  (hidden? dir))
+                           :skip-subtree
+                           (do
+                             (if @past-root? (match dir)
+                                 (vreset! past-root? true))
+                             :continue)))
+        :visit-file (fn [path _attrs]
+                      (when-not (and skip-hidden?
+                                     (hidden? path))
+                        (match path))
+                      :continue)}))
      (let [results (persistent! @results)
            absolute-cwd (absolutize "")]
        (if (relative? root-dir)
@@ -1890,13 +1896,19 @@
                      fpath (str/replace fpath \\ \/)
                      fpath (path-fn fpath)]
                  (when-not (str/blank? fpath)
+                   (assert (relative? fpath)
+                           (str "Zip entry must be relative: " fpath))
                    (add-zip-entry jos f fpath))))
              files))))
 
 (defn zip
   "Zips `path-or-paths` into `zip-file`. A path may be a file or
   directory. Directories are included recursively and their names are
-  preserved in the zip file. Currently only accepts relative paths.
+  preserved in the zip file.
+
+  Zip entries must be relative. Absolute source paths are allowed as
+  long as `:root` or `:path-fn` maps them to relative entries, e.g.:
+  `(fs/zip \"/tmp/out.zip\" \"/tmp/src\" {:root \"/tmp/src\"})`.
 
   Returns created `zip-file`.
 
@@ -1917,10 +1929,10 @@
                            path-or-paths)
                  path-fn (or (:path-fn opts)
                              (when-let [root (:root opts)]
-                               #(str/replace % (re-pattern (str "^" (java.util.regex.Pattern/quote root) "/")) ""))
+                               ;; entries are unixified in copy-to-zip, so the root must be too
+                               (let [root (str/replace (str root) \\ \/)]
+                                 #(str/replace % (re-pattern (str "^" (java.util.regex.Pattern/quote root) "/")) "")))
                              identity)]
-             (assert (every? relative? entries)
-                     "All entries must be relative")
              (with-open [zos (ZipOutputStream.
                               (FileOutputStream. (file zip-file)))]
                (doseq [zpath entries]
@@ -2184,7 +2196,7 @@
   Returns the new contents.
 
   Options:
-  * `:charset` - charset of file, default to \"utf-8\""
+  * `:charset` - charset of file, defaults to \"utf-8\""
   {:arglists '([file f & xs] [file opts f & xs])}
   ([file f & xs]
    (let [[opts f xs] (if (map? f)

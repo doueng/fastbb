@@ -835,4 +835,9 @@
   :layer :effects,
   :tags #{:interop},
   :program
-  "(let [p (promise)] (Thread/setDefaultUncaughtExceptionHandler (reify Thread$UncaughtExceptionHandler (uncaughtException [_ t e] (deliver p [(.getName t) (ex-message e)])))) (let [t (Thread. (fn [] (throw (ex-info \"boom\" {}))) \"w\")] (.start t) (.join t)) [(deref p 1000 :timeout) (some? (Thread/getDefaultUncaughtExceptionHandler))])"}]
+  "(let [p (promise)] (Thread/setDefaultUncaughtExceptionHandler (reify Thread$UncaughtExceptionHandler (uncaughtException [_ t e] (deliver p [(.getName t) (ex-message e)])))) (let [t (Thread. (fn [] (throw (ex-info \"boom\" {}))) \"w\")] (.start t) (.join t)) [(deref p 1000 :timeout) (some? (Thread/getDefaultUncaughtExceptionHandler))])"}
+ {:id :effects-fs-glob-dirs-hidden-links,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (fs/create-dirs \"g/a/b/.h\") (fs/create-dirs \"g/.hd/x\") (fs/create-dirs \"g/c\") (doseq [f [\"g/a/x.clj\" \"g/a/b/y.clj\" \"g/a/b/.h/z.clj\" \"g/.hd/x/w.clj\" \"g/.top.clj\" \"g/c/é.clj\" \"g/q.txt\"]] (spit f \"x\")) (fs/create-sym-link \"g/link\" (fs/absolutize \"g/a\")) (fs/create-sym-link \"g/broken.clj\" \"/nonexistent-t249\") (mapv #(sort (mapv str %)) [(fs/glob \"g\" \"**.clj\") (fs/glob \"g\" \"**.clj\" {:hidden true}) (fs/glob \"g\" \"*\") (fs/glob \"g\" \"**\") (fs/glob \"g\" \"**\" {:max-depth 2}) (fs/glob \"g\" \"*.clj\" {:recursive true}) (fs/glob \"g\" \".*\") (fs/match \"g\" \"regex:.*/[a-z]\\\\.clj\" {:recursive true}) (fs/glob \"g\" \"**.clj\" {:follow-links true}) (fs/glob \"g\" \"*\" {:follow-links true}) (fs/glob \"g/q.txt\" \"*\") (fs/glob \"g/a\" \"{x,b}*\") (fs/glob \"g\" \"**/b\") (fs/match \"g\" \"glob:**:x\")])"}]

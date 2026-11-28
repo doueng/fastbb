@@ -12,6 +12,7 @@ const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
 const posix = std.posix;
+const regex = @import("regex.zig");
 
 fn arity(args: []Value, n: usize, name: []const u8) E!void {
     if (args.len != n) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.impl/{s}", .{ args.len, name });
@@ -265,7 +266,103 @@ fn readlinkF(args: []Value) E!Value {
     return str.fromBytes(r);
 }
 
+/// One walk of file-glob*: the pattern, babashka.fs/match's options, the
+/// matches so far and the path being visited, built in place.
+const Glob = struct {
+    rx: *value.Regex,
+    hidden: bool,
+    max_depth: i64,
+    out: Value,
+    arena: std.mem.Allocator,
+    buf: [posix.PATH_MAX + 1]u8 = undefined,
+    len: usize = 0,
+
+    fn path(g: *Glob) []const u8 {
+        return g.buf[0..g.len];
+    }
+
+    /// Files/isHidden on Linux: the name starts with a dot.
+    fn hiddenName(p: []const u8) bool {
+        const i = if (std.mem.lastIndexOfScalar(u8, p, '/')) |k| k + 1 else 0;
+        return i < p.len and p[i] == '.';
+    }
+
+    fn match(g: *Glob) E!void {
+        const p = g.path();
+        // A name that is not UTF-8 cannot be matched by the UTF pattern.
+        if (!std.unicode.utf8ValidateSlice(p)) return;
+        if ((try regex.exec(g.rx, p, 0, .full, true)) != null) g.out = try coll.vecConj(g.out, try str.fromBytes(p));
+    }
+
+    /// Files/walkFileTree without FOLLOW_LINKS under match's visitor: a
+    /// directory at max-depth is visited as a file, one that cannot be
+    /// opened fails (and is not matched), and a hidden one below the root is
+    /// skipped unless hidden.
+    fn walk(g: *Glob, depth: i64) E!void {
+        if (depth > limits.fs_walk_depth_max) return err.throwf(.IOException, "directory tree deeper than {d} levels: {s}", .{ limits.fs_walk_depth_max, g.path() });
+        g.buf[g.len] = 0;
+        const st = posix.fstatatZ(posix.AT.FDCWD, g.buf[0..g.len :0], posix.AT.SYMLINK_NOFOLLOW) catch return;
+        const is_dir = (st.mode & posix.S.IFMT) == posix.S.IFDIR;
+        if (!is_dir or depth >= g.max_depth) {
+            if (g.hidden or !hiddenName(g.path())) try g.match();
+            return;
+        }
+        var d = std.fs.cwd().openDir(g.path(), .{ .iterate = true }) catch return;
+        defer d.close();
+        if (depth > 0) {
+            if (!g.hidden and hiddenName(g.path())) return;
+            try g.match();
+        }
+        var names: std.ArrayList([]const u8) = .empty;
+        var it = d.iterate();
+        while (it.next() catch null) |e| {
+            if (names.items.len >= 1 << 24) return err.throwf(.IOException, "directory too large: {s}", .{g.path()});
+            names.append(g.arena, g.arena.dupe(u8, e.name) catch return err.outOfMemory()) catch return err.outOfMemory();
+        }
+        std.mem.sort([]const u8, names.items, {}, struct {
+            fn lt(_: void, a: []const u8, b: []const u8) bool {
+                return std.mem.order(u8, a, b) == .lt;
+            }
+        }.lt);
+        const base = g.len;
+        for (names.items) |n| {
+            const sep: usize = if (base == 1 and g.buf[0] == '/') 0 else 1;
+            if (base + sep + n.len > posix.PATH_MAX) return err.throwf(.IOException, "path too long under {s}", .{g.buf[0..base]});
+            if (sep == 1) g.buf[base] = '/';
+            @memcpy(g.buf[base + sep ..][0..n.len], n);
+            g.len = base + sep + n.len;
+            try g.walk(depth + 1);
+            g.len = base;
+        }
+    }
+};
+
+/// (file-glob* root pattern hidden? max-depth) -> the paths under
+/// root, root itself never, whose whole text pattern matches, in walk order
+/// with each directory's names sorted: babashka.fs/match without
+/// :follow-links, in one call instead of a Clojure visitor per entry.
+fn globF(args: []Value) E!Value {
+    try arity(args, 4, "file-glob*");
+    if (!args[0].is(.string)) return err.throwf(.IllegalArgumentException, "path must be a string", .{});
+    const root = str.bytesOf(args[0]);
+    if (root.len == 0 or root.len > posix.PATH_MAX) return err.throwf(.IOException, "bad root path", .{});
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    var g = Glob{
+        .rx = try regex.regexArg(args[1], "file-glob*"),
+        .hidden = args[2].truthy(),
+        .max_depth = try num.toLong(args[3]),
+        .out = coll.empty_vector,
+        .arena = arena.allocator(),
+    };
+    @memcpy(g.buf[0..root.len], root);
+    g.len = root.len;
+    try g.walk(0);
+    return g.out;
+}
+
 pub const entries = [_]Entry{
+    .{ .name = "file-glob*", .f = globF, .internal = true },
     .{ .name = "file-symlink*", .f = symlinkF, .internal = true },
     .{ .name = "file-link*", .f = linkF, .internal = true },
     .{ .name = "file-readlink*", .f = readlinkF, .internal = true },
