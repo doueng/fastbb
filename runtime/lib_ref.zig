@@ -1183,6 +1183,63 @@ fn longToUnsignedString(args: []Value) E!Value {
     return str.fromBytes(std.fmt.bufPrint(&buf, "{d}", .{@as(u64, @bitCast(try num.toLong(args[0])))}) catch unreachable);
 }
 
+// Long's bit statics, which clojure.test.check.random and generators call.
+fn longArg(args: []Value, name: []const u8) E!u64 {
+    try arity(args, 1, 1, name);
+    return @bitCast(try num.toLong(args[0]));
+}
+fn longBitCount(args: []Value) E!Value {
+    return num.makeLong(@popCount(try longArg(args, "Long/bitCount")));
+}
+fn longReverse(args: []Value) E!Value {
+    return num.makeLong(@bitCast(@bitReverse(try longArg(args, "Long/reverse"))));
+}
+fn longReverseBytes(args: []Value) E!Value {
+    return num.makeLong(@bitCast(@byteSwap(try longArg(args, "Long/reverseBytes"))));
+}
+fn longLeadingZeros(args: []Value) E!Value {
+    return num.makeLong(@clz(try longArg(args, "Long/numberOfLeadingZeros")));
+}
+fn longTrailingZeros(args: []Value) E!Value {
+    return num.makeLong(@ctz(try longArg(args, "Long/numberOfTrailingZeros")));
+}
+fn longHighestOneBit(args: []Value) E!Value {
+    const x = try longArg(args, "Long/highestOneBit");
+    return num.makeLong(if (x == 0) 0 else @bitCast(@as(u64, 1) << @intCast(63 - @clz(x))));
+}
+fn longLowestOneBit(args: []Value) E!Value {
+    const x = try longArg(args, "Long/lowestOneBit");
+    return num.makeLong(@bitCast(x & (~x +% 1)));
+}
+fn longRotate(args: []Value, left: bool) E!Value {
+    try arity(args, 2, 2, if (left) "Long/rotateLeft" else "Long/rotateRight");
+    const x: u64 = @bitCast(try num.toLong(args[0]));
+    const n: u6 = @truncate(@as(u64, @bitCast(try num.toLong(args[1]))));
+    return num.makeLong(@bitCast(if (left) std.math.rotl(u64, x, n) else std.math.rotr(u64, x, n)));
+}
+fn longRotateLeft(args: []Value) E!Value {
+    return longRotate(args, true);
+}
+fn longRotateRight(args: []Value) E!Value {
+    return longRotate(args, false);
+}
+
+/// Math/scalb: d times 2 to the n, as Java rounds it.
+fn mathScalb(args: []Value) E!Value {
+    try arity(args, 2, 2, "Math/scalb");
+    const d = try num.toDouble(args[0]);
+    const n = std.math.clamp(try num.toLong(args[1]), -2200, 2200);
+    return num.makeDouble(std.math.ldexp(d, @intCast(n)));
+}
+/// Math/getExponent: the unbiased exponent, 1024 for NaN and infinities,
+/// -1023 for zero and subnormals.
+fn mathGetExponent(args: []Value) E!Value {
+    try arity(args, 1, 1, "Math/getExponent");
+    const bits: u64 = @bitCast(try num.toDouble(args[0]));
+    const e: i64 = @intCast((bits >> 52) & 0x7ff);
+    return num.makeLong(e - 1023);
+}
+
 fn charArg(args: []Value, name: []const u8) E!u21 {
     try arity(args, 1, 1, name);
     if (args[0].isChar()) return args[0].char();
@@ -1378,6 +1435,17 @@ pub const entries = [_]Entry{
     .{ .name = "int-toHexString", .f = intToHexString, .internal = true },
     .{ .name = "int-toUnsignedLong", .f = intToUnsignedLong, .internal = true },
     .{ .name = "long-toHexString", .f = longToHexString, .internal = true },
+    .{ .name = "long-bitCount", .f = longBitCount, .internal = true },
+    .{ .name = "long-reverse", .f = longReverse, .internal = true },
+    .{ .name = "long-reverseBytes", .f = longReverseBytes, .internal = true },
+    .{ .name = "long-numberOfLeadingZeros", .f = longLeadingZeros, .internal = true },
+    .{ .name = "long-numberOfTrailingZeros", .f = longTrailingZeros, .internal = true },
+    .{ .name = "long-highestOneBit", .f = longHighestOneBit, .internal = true },
+    .{ .name = "long-lowestOneBit", .f = longLowestOneBit, .internal = true },
+    .{ .name = "long-rotateLeft", .f = longRotateLeft, .internal = true },
+    .{ .name = "long-rotateRight", .f = longRotateRight, .internal = true },
+    .{ .name = "math-scalb", .f = mathScalb, .internal = true },
+    .{ .name = "math-getExponent", .f = mathGetExponent, .internal = true },
     .{ .name = "long-toUnsignedString", .f = longToUnsignedString, .internal = true },
     .{ .name = "ref-watches*", .f = refWatches, .internal = true },
     .{ .name = "char-toChars", .f = charToChars, .internal = true },

@@ -1,8 +1,10 @@
 ;; Benchmark budgets that bb bench check enforces, per runtime and workload.
 ;; Times are median ms and scale with the machine's load (hello on bb now
 ;; over its baseline, never below 1); memory is peak RSS in MB, and :idle is
-;; the private memory of an idle process. A runtime that is not built is
-;; skipped.
+;; the private memory of an idle process, started with its binary out of the
+;; page cache (fastbb.bench/drop-cached!): warm, it read 4.0 MB for what reads
+;; 3.3 MB cold, and moved by 0.3 MB with the binary's layout alone. A runtime
+;; that is not built is skipped.
 ;;
 ;; :bb is a guard on the harness and the machine: bb within 1.5x of its own
 ;; baseline (bench/baseline-bb.edn, 2026-11-27). :fastbb holds the targets of
@@ -29,4 +31,4 @@
            :libs {:max-ms 5.0 :max-rss-mb 15}
            ;; Stage 5: wf status in half bb's time (70 ms).
            :wf-status {:max-ms 35}
-           :idle {:max-private-mb 4}}}}
+           :idle {:max-private-mb 3.5}}}}

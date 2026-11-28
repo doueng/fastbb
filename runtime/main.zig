@@ -31,45 +31,61 @@ const net_src = @embedFile("clj/net.clj");
 const process_src = @embedFile("clj/process.clj");
 const cli_src = @embedFile("clj/cli.clj");
 
+/// An embedded library's source, in a section of its own: the sources are
+/// read only when required, and among the hot read-only data they spread
+/// what an idle process touches over more pages (bench :idle).
+fn lib(comptime path: []const u8) []const u8 {
+    return &struct {
+        const data linksection("fbb_libs") = @embedFile(path).*;
+    }.data;
+}
+
 pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
-    .{ .name = "clojure.set", .src = @embedFile("clj/set.clj") },
-    .{ .name = "clojure.walk", .src = @embedFile("clj/walk.clj") },
-    .{ .name = "clojure.edn", .src = @embedFile("clj/edn.clj") },
-    .{ .name = "clojure.java.io", .src = @embedFile("clj/io.clj") },
-    .{ .name = "clojure.data", .src = @embedFile("clj/data.clj") },
-    .{ .name = "clojure.core.protocols", .src = @embedFile("clj/protocols.clj") },
-    .{ .name = "clojure.datafy", .src = @embedFile("clj/datafy.clj") },
-    .{ .name = "clojure.pprint", .src = @embedFile("clj/pprint.clj") },
-    .{ .name = "clojure.repl", .src = @embedFile("clj/repl.clj") },
-    .{ .name = "clojure.template", .src = @embedFile("clj/template.clj") },
-    .{ .name = "clojure.stacktrace", .src = @embedFile("clj/stacktrace.clj") },
-    .{ .name = "clojure.test", .src = @embedFile("clj/test.clj") },
-    .{ .name = "cheshire.core", .src = @embedFile("clj/cheshire.clj") },
-    .{ .name = "clojure.tools.reader", .src = @embedFile("clj/tools_reader.clj") },
-    .{ .name = "clojure.tools.reader.edn", .src = @embedFile("clj/tools_reader_edn.clj") },
-    .{ .name = "clojure.tools.reader.reader-types", .src = @embedFile("clj/tools_reader_types.clj") },
-    .{ .name = "cheshire.generate", .src = @embedFile("clj/cheshire_generate.clj") },
-    .{ .name = "clojure.main", .src = @embedFile("clj/main.clj") },
-    .{ .name = "babashka.classes", .src = @embedFile("clj/babashka_classes.clj") },
-    .{ .name = "babashka.wait", .src = @embedFile("clj/babashka_wait.clj") },
-    .{ .name = "babashka.ffi", .src = @embedFile("clj/ffi.clj") },
-    .{ .name = "babashka.fs", .src = @embedFile("clj/babashka_fs.clj") },
-    .{ .name = "babashka.process", .src = @embedFile("clj/babashka_process.clj") },
-    .{ .name = "clojure.java.shell", .src = @embedFile("clj/java_shell.clj") },
-    .{ .name = "babashka.classpath", .src = @embedFile("clj/babashka_classpath.clj") },
-    .{ .name = "fastbb.watch", .src = @embedFile("clj/watch.clj") },
-    .{ .name = "org.httpkit.server", .src = @embedFile("clj/httpkit_server.clj") },
-    .{ .name = "babashka.nrepl.server", .src = @embedFile("clj/nrepl_server.clj") },
-    .{ .name = "org.httpkit.client", .src = @embedFile("clj/httpkit_client.clj") },
-    .{ .name = "bencode.core", .src = @embedFile("clj/bencode_core.clj") },
-    .{ .name = "babashka.http-client", .src = @embedFile("clj/babashka_http_client.clj") },
-    .{ .name = "babashka.http-client.internal", .src = @embedFile("clj/babashka_http_client_internal.clj") },
-    .{ .name = "babashka.http-client.interceptors", .src = @embedFile("clj/babashka_http_client_interceptors.clj") },
-    .{ .name = "babashka.http-client.websocket", .src = @embedFile("clj/babashka_http_client_websocket.clj") },
-    .{ .name = "babashka.http-client.internal.helpers", .src = @embedFile("clj/babashka_http_client_helpers.clj") },
-    .{ .name = "babashka.http-client.internal.multipart", .src = @embedFile("clj/babashka_http_client_multipart.clj") },
-    .{ .name = "babashka.http-client.internal.websocket", .src = @embedFile("clj/babashka_http_client_internal_websocket.clj") },
-    .{ .name = "babashka.http-client.internal.version", .src = @embedFile("clj/babashka_http_client_version.clj") },
+    .{ .name = "clojure.set", .src = lib("clj/set.clj") },
+    .{ .name = "clojure.walk", .src = lib("clj/walk.clj") },
+    .{ .name = "clojure.edn", .src = lib("clj/edn.clj") },
+    .{ .name = "clojure.java.io", .src = lib("clj/io.clj") },
+    .{ .name = "clojure.data", .src = lib("clj/data.clj") },
+    .{ .name = "clojure.core.protocols", .src = lib("clj/protocols.clj") },
+    .{ .name = "clojure.datafy", .src = lib("clj/datafy.clj") },
+    .{ .name = "clojure.pprint", .src = lib("clj/pprint.clj") },
+    .{ .name = "clojure.repl", .src = lib("clj/repl.clj") },
+    .{ .name = "clojure.template", .src = lib("clj/template.clj") },
+    .{ .name = "clojure.stacktrace", .src = lib("clj/stacktrace.clj") },
+    .{ .name = "clojure.test", .src = lib("clj/test.clj") },
+    .{ .name = "cheshire.core", .src = lib("clj/cheshire.clj") },
+    .{ .name = "clojure.tools.reader", .src = lib("clj/tools_reader.clj") },
+    .{ .name = "clojure.tools.reader.edn", .src = lib("clj/tools_reader_edn.clj") },
+    .{ .name = "clojure.tools.reader.reader-types", .src = lib("clj/tools_reader_types.clj") },
+    .{ .name = "cheshire.generate", .src = lib("clj/cheshire_generate.clj") },
+    .{ .name = "clojure.main", .src = lib("clj/main.clj") },
+    .{ .name = "babashka.classes", .src = lib("clj/babashka_classes.clj") },
+    .{ .name = "babashka.wait", .src = lib("clj/babashka_wait.clj") },
+    .{ .name = "babashka.ffi", .src = lib("clj/ffi.clj") },
+    .{ .name = "clojure.test.check.random", .src = lib("clj/test_check_random.clj") },
+    .{ .name = "clojure.test.check.rose-tree", .src = lib("clj/test_check_rose_tree.clj") },
+    .{ .name = "clojure.test.check.generators", .src = lib("clj/test_check_generators.clj") },
+    .{ .name = "clojure.test.check.properties", .src = lib("clj/test_check_properties.clj") },
+    .{ .name = "clojure.test.check.results", .src = lib("clj/test_check_results.clj") },
+    .{ .name = "clojure.test.check.impl", .src = lib("clj/test_check_impl.clj") },
+    .{ .name = "clojure.test.check", .src = lib("clj/test_check.clj") },
+    .{ .name = "babashka.fs", .src = lib("clj/babashka_fs.clj") },
+    .{ .name = "babashka.process", .src = lib("clj/babashka_process.clj") },
+    .{ .name = "clojure.java.shell", .src = lib("clj/java_shell.clj") },
+    .{ .name = "babashka.classpath", .src = lib("clj/babashka_classpath.clj") },
+    .{ .name = "fastbb.watch", .src = lib("clj/watch.clj") },
+    .{ .name = "org.httpkit.server", .src = lib("clj/httpkit_server.clj") },
+    .{ .name = "babashka.nrepl.server", .src = lib("clj/nrepl_server.clj") },
+    .{ .name = "org.httpkit.client", .src = lib("clj/httpkit_client.clj") },
+    .{ .name = "bencode.core", .src = lib("clj/bencode_core.clj") },
+    .{ .name = "babashka.http-client", .src = lib("clj/babashka_http_client.clj") },
+    .{ .name = "babashka.http-client.internal", .src = lib("clj/babashka_http_client_internal.clj") },
+    .{ .name = "babashka.http-client.interceptors", .src = lib("clj/babashka_http_client_interceptors.clj") },
+    .{ .name = "babashka.http-client.websocket", .src = lib("clj/babashka_http_client_websocket.clj") },
+    .{ .name = "babashka.http-client.internal.helpers", .src = lib("clj/babashka_http_client_helpers.clj") },
+    .{ .name = "babashka.http-client.internal.multipart", .src = lib("clj/babashka_http_client_multipart.clj") },
+    .{ .name = "babashka.http-client.internal.websocket", .src = lib("clj/babashka_http_client_internal_websocket.clj") },
+    .{ .name = "babashka.http-client.internal.version", .src = lib("clj/babashka_http_client_version.clj") },
 };
 
 /// Embedded libraries loaded at boot, and so in the core image.
@@ -105,8 +121,8 @@ fn boot() !void {
     rt.file_var = try dynVar(ns.core, "*file*", .nil);
     _ = try dynVar(ns.core, "*err*", try lib_str.makeWriter(2));
     @import("lib_io.zig").in_var = try dynVar(ns.core, "*in*", try @import("lib_io.zig").wrap(.LineNumberingPushbackReader, try @import("lib_io.zig").source(.InputStreamReader, .nil)));
-    _ = try dynVar(ns.core, "*print-meta*", .false);
-    _ = try dynVar(ns.core, "*print-readably*", .true);
+    rt.print_meta_var = try dynVar(ns.core, "*print-meta*", .false);
+    rt.print_readably_var = try dynVar(ns.core, "*print-readably*", .true);
     // bb's root is true, as in a REPL: pr writes #:a{:b 1}.
     rt.print_ns_maps_var = try dynVar(ns.core, "*print-namespace-maps*", .true);
     _ = try dynVar(ns.core, "*flush-on-newline*", .true);

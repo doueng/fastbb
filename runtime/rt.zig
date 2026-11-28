@@ -23,6 +23,8 @@ pub var ns_var: *value.Var = undefined;
 pub var print_length_var: *value.Var = undefined;
 pub var print_level_var: *value.Var = undefined;
 pub var print_ns_maps_var: *value.Var = undefined;
+pub var print_meta_var: *value.Var = undefined;
+pub var print_readably_var: *value.Var = undefined;
 pub var out_var: *value.Var = undefined;
 pub var file_var: *value.Var = undefined;
 pub var unbound_class: Value = .nil;
@@ -264,6 +266,11 @@ pub fn syntaxQuoteSymbol(form: Value) E!Value {
         const nsname = ns.symNs(form).?;
         const target = ns.resolveNs(currentNs(), try ns.intern(null, nsname));
         if (target) |t| return Value.fromObj(try ns.intern(ns.nsName(t), name));
+        // An array class, String/1, names its component class in full.
+        if (name.len == 1 and name[0] >= '1' and name[0] <= '9') {
+            const c: ?Value = if (ns.lookup(currentNs(), try ns.intern(null, nsname))) |m| (if (m.is(.class)) m else null) else if (classes.byName(nsname)) |k| Value.fromObj(k) else null;
+            if (c) |cv| return Value.fromObj(try ns.intern(cv.as(value.Class).name.as(value.Str).bytes(), name));
+        }
         return form;
     }
     if (analyze.isSpecial(s) or std.mem.eql(u8, name, "&")) return Value.fromObj(s.base);

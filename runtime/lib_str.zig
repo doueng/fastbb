@@ -119,6 +119,8 @@ fn out() E!Value {
 }
 
 fn sbAppend(sb: *value.StringBuilder, b: []const u8) E!void {
+    // A fresh builder has no buffer yet: appending nothing leaves it so.
+    if (b.len == 0) return;
     if (sb.len + b.len > sb.cap) {
         var cap: usize = @max(64, @as(usize, sb.cap) * 2);
         while (cap < sb.len + b.len) cap *= 2;

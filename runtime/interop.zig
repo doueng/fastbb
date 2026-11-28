@@ -81,6 +81,13 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
         const n = std.fmt.bufPrint(&buf, "double-{s}", .{member}) catch return null;
         if (try builtins.nativeByNameOpt(n)) |f| return f;
     }
+    if (is(c, "Byte") or is(c, "Short")) {
+        const byte = is(c, "Byte");
+        if (is(member, "MAX_VALUE")) return Value.makeFix(if (byte) std.math.maxInt(i8) else std.math.maxInt(i16));
+        if (is(member, "MIN_VALUE")) return Value.makeFix(if (byte) std.math.minInt(i8) else std.math.minInt(i16));
+        if (is(member, "SIZE")) return Value.makeFix(if (byte) 8 else 16);
+        if (is(member, "BYTES")) return Value.makeFix(if (byte) 1 else 2);
+    }
     if (is(c, "Float")) {
         var buf: [64]u8 = undefined;
         const n = std.fmt.bufPrint(&buf, "float-{s}", .{member}) catch return null;
@@ -195,6 +202,7 @@ pub fn construct(class: Value, args: []Value) E!Value {
         if (try builtins.hostEntry(c, "new")) |f| return eval.call(f, args);
         if (c.record or c.kind == 1) return builtins.newRecord(class, args);
         if (c == classes.get(.Date)) return @import("lib_host.zig").newDate(args);
+        if (c == classes.get(.UUID)) return @import("lib_host.zig").newUuid(args);
         const io = @import("lib_io.zig");
         if (c == classes.get(.StringReader) and args.len == 1 and args[0].is(.string)) return io.source(.StringReader, args[0]);
         if (c == classes.get(.FileReader) and args.len >= 1) {

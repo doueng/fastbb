@@ -68,14 +68,27 @@
         field (fn [k] (some-> (re-find (re-pattern (str k ":\\s+(\\d+)")) rollup) second parse-long))]
     {:rss-kb (field "Rss") :private-kb (+ (field "Private_Clean") (field "Private_Dirty"))}))
 
+(defn- drop-cached!
+  "Drops file F's pages from the page cache, as dd's nocache does with
+  POSIX_FADV_DONTNEED. Private memory counts the file pages a process maps,
+  and the kernel maps a whole 64 KB window around each page it faults in when
+  the rest of the window is cached: warm, the count follows what the page
+  cache happens to hold (a fresh build holds all of it) more than what the
+  runtime touches."
+  [f]
+  (when (fs/regular-file? f)
+    (p/shell {:continue true :out :discard :err :discard} "dd" (str "if=" f) "iflag=nocache" "count=0" "status=none")))
+
 (defn idle-memory
   "RSS and private memory of RUNTIME idling in bench/programs/idle.clj, read
-  after 600 ms, in MB. It runs in an empty directory: a bb.edn in the working
-  directory, as this repo has, is read at start by bb and fastbb alike, which
-  is a script's work, not an idle process's."
+  after 600 ms, in MB, started cold (drop-cached!). It runs in an empty
+  directory: a bb.edn in the working directory, as this repo has, is read at
+  start by bb and fastbb alike, which is a script's work, not an idle
+  process's."
   [runtime]
   (let [dir (str (fs/create-temp-dir {:prefix "fastbb-idle"}))
         exe (fn [c] (if (fs/exists? c) (str (fs/absolutize c)) c))
+        _ (some-> (first (:cmd runtime)) exe fs/which str drop-cached!)
         proc (apply p/process {:out :discard :err :discard :dir dir}
                     (concat (map exe (:cmd runtime)) [(str (fs/absolutize "bench/programs/idle.clj"))]))]
     (Thread/sleep 600)

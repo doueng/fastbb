@@ -79,10 +79,15 @@ const Ctx = struct {
     /// *print-namespace-maps*: pr lifts a shared key namespace (#:a{:b 1});
     /// print-method's default never does.
     ns_maps: bool = false,
+    /// *print-meta* (with *print-readably*): ^meta before a symbol or a
+    /// collection that has some, as Clojure's print-meta.
+    meta: bool = false,
 };
 
 pub fn prStr(b: *B, v: Value, readably: bool) E!void {
-    var ctx = Ctx{ .readably = readably, .length = try rt.printLimit(.length), .level = try rt.printLimit(.level), .ns_maps = (try eval.deref(rt.print_ns_maps_var)).truthy() };
+    // pr under (binding [*print-readably* nil] ...) prints as print does.
+    const r = readably and (try eval.deref(rt.print_readably_var)).truthy();
+    var ctx = Ctx{ .readably = r, .length = try rt.printLimit(.length), .level = try rt.printLimit(.level), .ns_maps = (try eval.deref(rt.print_ns_maps_var)).truthy(), .meta = r and (try eval.deref(rt.print_meta_var)).truthy() };
     return pr(b, v, &ctx);
 }
 
@@ -237,6 +242,20 @@ fn hooked(b: *B, v: Value, ctx: *Ctx) E!bool {
     return true;
 }
 
+fn prMeta(b: *B, v: Value, ctx: *Ctx) E!void {
+    switch (v.obj().tag) {
+        .symbol, .list, .cons, .lazy_seq, .vector, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set => {},
+        else => return,
+    }
+    const m = try rt.meta(v);
+    if (m == .nil or !m.isObj() or coll.mapCount(m) == 0) return;
+    try b.byte('^');
+    // A lone :tag prints as the tag itself, ^String x.
+    const tag = try coll.mapGet(m, try ns.kw("tag"), .nil);
+    try pr(b, if (coll.mapCount(m) == 1 and tag != .nil) tag else m, ctx);
+    try b.byte(' ');
+}
+
 pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
     if (print_hook != .nil and wantsHook(v) and try hooked(b, v, ctx)) return;
     if (v == .nil) return b.append("nil");
@@ -253,6 +272,7 @@ pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
     ctx.depth += 1;
     defer ctx.depth -= 1;
     if (ctx.depth > limits.printer_depth_max) return err.throwf(.StackOverflowError, "print nesting too deep (limits.printer_depth_max)", .{});
+    if (ctx.meta) try prMeta(b, v, ctx);
     switch (v.obj().tag) {
         .long => return b.print("{d}", .{v.as(value.Long).v}),
         .double => {

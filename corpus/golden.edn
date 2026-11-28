@@ -309,7 +309,12 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case2930340117857251749/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case3580816846209973172/lib\"]",
+  :out "",
+  :exit 0},
+ :effects-empty-append-uuid-ctor
+ {:value
+  "[\"\" \"a\" \"\" \"\" #uuid \"00000000-0000-0000-0000-000000000000\" #uuid \"ffffffff-ffff-ffff-0000-000000000001\" #uuid \"0000011f-71fb-04cb-ffff-ffffc521974f\" \"No matching ctor found for class java.util.UUID\" java.lang.String/1 -128 32767]",
   :out "",
   :exit 0},
  :effects-ffi-errors
@@ -328,7 +333,7 @@
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case14566615525226701412/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case6588802168529547578/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -365,7 +370,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x703f3533 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x1c97fad0 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -530,6 +535,11 @@
   :out "",
   :exit 0},
  :effects-io-with-open-writer {:value "\"ab\\nc\"", :out "", :exit 0},
+ :effects-long-bit-statics
+ {:value
+  "[64 2 -9223372036854775808 72057594037927936 63 3 64 64 -9223372036854775808 4 2 -9223372036854775808 12.0 0.0 3 -1023 1024 -1023]",
+  :out "",
+  :exit 0},
  :effects-mix-exists-after-shell {:value "[true 0]", :out "", :exit 0},
  :effects-mix-git {:value "[\"A  f\\n\" 0]", :out "", :exit 0},
  :effects-mix-script
@@ -538,6 +548,11 @@
   :exit 0},
  :effects-mix-tmp-workflow
  {:value "[\"staged\\n\" false]", :out "", :exit 0},
+ :effects-print-meta-readably
+ {:value
+  "[\"hello a\" \"x\" \"a\" \"^{:a true} [1 ^{:b true} {} ^String x ^{:c true} #{} ^{:d 1} (1)]\" true]",
+  :out "",
+  :exit 0},
  :effects-proc-alive-destroy
  {:value "[true 143 false]", :out "", :exit 0},
  :effects-proc-big-both {:value "588889", :out "", :exit 0},
@@ -633,6 +648,11 @@
  {:value "nil",
   :out
   "\"SIG_DFL\"\n[[\"USR1\" 10 \"SIGUSR1\"]]\n\"Unknown signal: NOPE\"\ntrue\n\"Unhandled signal: SIGUSR2\"\n\"SIG_IGN\"\n",
+  :exit 0},
+ :effects-test-check-seeded
+ {:value
+  "[-4767286540954276203 [[] [-2 7 7 -6 2 6 1 1 9 9] [9 -9 -8 4 5 4] [-2 4 5 -3 5 9]] {:?R \"l\", :.M \"z7NcHL18\", :_-L \"NIA70u1\", :k \"0m90y4\", :C4*X \"d9\", :T2 \"8TSoOcsZu\", :_z \"\", :+- \"7l44zy0l0\", :i \"yOKtxHu62Z\"} () [-0.466796875 -4/3 #uuid \"0ef274a3-f517-4563-b81d-d0fdf0d220d5\" \\ÿ -41] {:result true, :pass? true, :num-tests 100, :seed 1} {:shrunk {:total-nodes-visited 38, :depth 5, :pass? false, :result false, :result-data nil, :smallest [[0 0 0 0 0]]}, :num-tests 8, :seed 3, :fail [[-2 -3 -1 1 4]], :result false, :result-data nil, :failing-size 7, :pass? false}]",
+  :out "",
   :exit 0},
  :effects-threads-busy-main
  {:value "[:child-done true]", :out "", :exit 0},

@@ -1368,19 +1368,24 @@
   "A reify whose methods see the instance as this, and whose bodies leave
   out the this parameter, as Clojure's proxy."
   [class-and-interfaces args & fs]
-  (let [named (map #(if (symbol? %) % (symbol (str %))) class-and-interfaces)
-        ifaces (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) named))
-        cls (fastbb.impl/make-reify-class* (gensym (str (munge-ns* (ns-name *ns*)) ".proxy$")) ifaces)
-        arities (fn [f] (let [body (rest f)] (if (vector? (first body)) [body] body)))]
-    (doseq [p named :when (protocol-sym?* p)]
-      (extend cls @(resolve p) {})
-      (swap! (:inline @(resolve p)) conj cls))
-    `(fastbb.impl/reify* ~cls
-                         ~(into {} (map (fn [[mname fs]]
-                                          [(keyword (name mname))
-                                           `(fn ~@(map (fn [[params & body]] `([~'this ~@params] ~@body))
-                                                       (mapcat arities fs)))])
-                                        (group-by first fs))))))
+  (if (and (= 1 (count class-and-interfaces))
+           (let [r (resolve (first class-and-interfaces))] (and (class? r) (= "java.lang.ThreadLocal" (.getName r))))
+           (= '[initialValue] (map first fs)))
+    ;; The ThreadLocal idiom: a reify would lack ThreadLocal's own get and set.
+    `(ThreadLocal/withInitial (fn [] ~@(drop 2 (first fs))))
+    (let [named (map #(if (symbol? %) % (symbol (str %))) class-and-interfaces)
+          ifaces (vec (keep (fn [p] (let [r (resolve p)] (when (class? r) r))) named))
+          cls (fastbb.impl/make-reify-class* (gensym (str (munge-ns* (ns-name *ns*)) ".proxy$")) ifaces)
+          arities (fn [f] (let [body (rest f)] (if (vector? (first body)) [body] body)))]
+      (doseq [p named :when (protocol-sym?* p)]
+        (extend cls @(resolve p) {})
+        (swap! (:inline @(resolve p)) conj cls))
+      `(fastbb.impl/reify* ~cls
+                           ~(into {} (map (fn [[mname fs]]
+                                            [(keyword (name mname))
+                                             `(fn ~@(map (fn [[params & body]] `([~'this ~@params] ~@body))
+                                                         (mapcat arities fs)))])
+                                          (group-by first fs)))))))
 (defn proxy-super* [this meth args]
   (case meth
     "toString" (str (.getName (class this)) "@" (hex-string* (System/identityHashCode this)))

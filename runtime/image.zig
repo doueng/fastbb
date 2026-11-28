@@ -48,7 +48,7 @@ const roots = .{
     &ns.ns_count,           &ns.core,                 &ns.user,
     &reader.gensym_counter, &rt.ns_var,               &rt.print_length_var,
     &rt.print_level_var,    &rt.out_var,              &rt.file_var,
-    &rt.print_ns_maps_var,
+    &rt.print_ns_maps_var,  &rt.print_meta_var,       &rt.print_readably_var,
     &rt.unbound_class,      &rt.data_readers_var,     &rt.default_reader_var,
     &rt.builtin_meta,       &rt.record_classes,       &rt.record_count,
     &rt.unbound_cls,        &rt.loaded,               &classes.hosts,

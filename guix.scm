@@ -1,13 +1,15 @@
 ;; fastbb for Guix: guix build -f guix.scm  builds build/fbb from this
 ;; checkout as the package fastbb, installed as bin/fbb. It is a static
-;; aarch64 musl binary for the M1 (-Dcpu=apple_m1), with PCRE2 compiled in
-;; from Guix's own pcre2 source, the version build.zig expects. Installing it
+;; aarch64 musl binary for the M1 (-Dcpu=apple_m1), with PCRE2 and SQLite
+;; compiled in from Guix's own pcre2 and sqlite-next sources, the versions
+;; build.zig expects. Installing it
 ;; puts fbb on PATH; nothing calls it in place of bb.
 (use-modules (guix packages)
              (guix gexp)
              (guix build-system zig)
              ((guix licenses) #:prefix license:)
              (gnu packages pcre)
+             (gnu packages sqlite)
              (gnu packages zig)
              (ice-9 match))
 
@@ -32,16 +34,22 @@
       #:zig-release-type "safe"
       #:install-source? #f
       #:zig-build-flags
-      #~(list "-Dcpu=apple_m1" "-Dstrip=true" "-Dpcre2=/tmp/pcre2-src/pcre2-10.47")
+      #~(list "-Dcpu=apple_m1" "-Dstrip=true" "-Dpcre2=/tmp/pcre2-src/pcre2-10.47"
+              "-Dsqlite=/tmp/sqlite-src")
       ;; build.zig's test step: the runtime's structure invariants.
       #:zig-test-flags
-      #~(list "-Dpcre2=/tmp/pcre2-src/pcre2-10.47")
+      #~(list "-Dpcre2=/tmp/pcre2-src/pcre2-10.47" "-Dsqlite=/tmp/sqlite-src")
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'unpack-pcre2
             (lambda _
               (mkdir-p "/tmp/pcre2-src")
               (invoke "tar" "xf" #$(package-source pcre2) "-C" "/tmp/pcre2-src")))
+          (add-after 'unpack 'unpack-sqlite
+            (lambda _
+              (mkdir-p "/tmp/sqlite-src")
+              (invoke "tar" "xf" #$(package-source sqlite-next) "-C" "/tmp/sqlite-src"
+                      "--strip-components=1")))
           ;; zig-build-system points Zig at glibc; fbb links Zig's own musl.
           (add-after 'configure 'use-zig-musl
             (lambda _ (unsetenv "ZIG_LIBC")))

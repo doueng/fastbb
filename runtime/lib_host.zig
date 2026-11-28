@@ -85,6 +85,19 @@ pub fn randomUuid() E!Value {
     std.crypto.random.bytes(&bytes);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    return uuidOfBytes(bytes);
+}
+
+/// (java.util.UUID. msb lsb): the UUID of those 128 bits, as given.
+pub fn newUuid(args: []Value) E!Value {
+    if (args.len != 2) return err.throwf(.IllegalArgumentException, "No matching ctor found for class java.util.UUID", .{});
+    var bytes: [16]u8 = undefined;
+    std.mem.writeInt(i64, bytes[0..8], try num.toLong(args[0]), .big);
+    std.mem.writeInt(i64, bytes[8..16], try num.toLong(args[1]), .big);
+    return uuidOfBytes(bytes);
+}
+
+fn uuidOfBytes(bytes: [16]u8) E!Value {
     var out: [36]u8 = undefined;
     const hex = "0123456789abcdef";
     var k: usize = 0;
