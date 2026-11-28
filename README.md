@@ -19,6 +19,7 @@ babashka.process. docs/design.html, step 16, records each stage's numbers.
       vars.qnt              layer (a): namespaces, vars, macros
       effects.qnt           layer (c): fs, streams, *out*, processes
       pumps.qnt             layer (c): one thread pumping a child's pipes
+      fibers.qnt            layer (c): green threads, wakeups and the exit
       generated.qnt         bb model: one test per generated program, bb's answer
       samples.qnt           bb model: TLC over a few of those runs
     corpus/                 programs and bb's golden outcomes
@@ -27,7 +28,7 @@ babashka.process. docs/design.html, step 16, records each stage's numbers.
       generated.edn         built-in calls at a fixed seed (bb gen)
       model.edn             core-subset programs the model also runs (bb model)
       real.edn              the person's own namespaces, called unchanged
-      effects.edn           files, streams and processes (layer c)
+      effects.edn           files, streams, processes and threads (layer c)
       golden.edn            bb's outcome for each (bb golden)
       gates.edn             minimum compatible share per layer and runtime
       divergences.edn       where bb differs from JVM Clojure; the runtime follows bb

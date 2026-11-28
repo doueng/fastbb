@@ -302,12 +302,12 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case1996422150356166302/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case9944701210139967727/lib\"]",
   :out "",
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case2992963459280134452/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case6342649808771532154/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -344,7 +344,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x24a9216c \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x7f4e1f60 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -613,6 +613,23 @@
   :out
   "\"SIG_DFL\"\n[[\"USR1\" 10 \"SIGUSR1\"]]\n\"Unknown signal: NOPE\"\ntrue\n\"Unhandled signal: SIGUSR2\"\n\"SIG_IGN\"\n",
   :exit 0},
+ :effects-threads-completable
+ {:value "[false 21 :recovered]", :out "", :exit 0},
+ :effects-threads-condition {:value ":woken", :out "", :exit 0},
+ :effects-threads-future-binding {:value "[2 1]", :out "", :exit 0},
+ :effects-threads-join {:value "[5 false]", :out "", :exit 0},
+ :effects-threads-latch {:value "[true 0]", :out "", :exit 0},
+ :effects-threads-locking {:value "true", :out "", :exit 0},
+ :effects-threads-nondaemon-exit
+ {:value "nil", :out ":main\n:late\n", :exit 0},
+ :effects-threads-pmap-parallel
+ {:value "[(0 1 2 3 4 5 6 7) true]", :out "", :exit 0},
+ :effects-threads-pool
+ {:value "[[0 1 2 3] true true]", :out "", :exit 0},
+ :effects-threads-promise-timeout {:value "[:t 1]", :out "", :exit 0},
+ :effects-threads-queue {:value "[0 1 2 nil]", :out "", :exit 0},
+ :effects-threads-scheduled {:value "true", :out "", :exit 0},
+ :effects-threads-semaphore {:value "1", :out "", :exit 0},
  :effects-unix-socket-channel
  {:value "[\"echo:hi\" nil true :refused]", :out "", :exit 0},
  :gen-0000 {:value "#{15 -15}", :out "", :exit 0},

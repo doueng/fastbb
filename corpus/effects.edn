@@ -652,4 +652,69 @@
   :layer :effects,
   :tags #{:process},
   :program
-  "(require '[babashka.process :as p]) (def got (atom [])) (sun.misc.Signal/handle (sun.misc.Signal. \"INT\") (reify sun.misc.SignalHandler (handle [_ s] (swap! got conj (str s))))) (let [pid (.pid (java.lang.ProcessHandle/current))] (p/shell \"kill\" \"-INT\" (str pid)) (loop [i 0] (when (and (< i 100) (empty? @got)) (Thread/sleep 20) (recur (inc i)))) @got)"}]
+  "(require '[babashka.process :as p]) (def got (atom [])) (sun.misc.Signal/handle (sun.misc.Signal. \"INT\") (reify sun.misc.SignalHandler (handle [_ s] (swap! got conj (str s))))) (let [pid (.pid (java.lang.ProcessHandle/current))] (p/shell \"kill\" \"-INT\" (str pid)) (loop [i 0] (when (and (< i 100) (empty? @got)) (Thread/sleep 20) (recur (inc i)))) @got)"}
+ {:id :effects-threads-queue,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [q (java.util.concurrent.LinkedBlockingQueue.) t (Thread. #(dotimes [i 3] (Thread/sleep 50) (.put q i)))] (.start t) [(.take q) (.take q) (.take q) (.poll q 50 java.util.concurrent.TimeUnit/MILLISECONDS)])"}
+ {:id :effects-threads-pool,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [ex (java.util.concurrent.Executors/newFixedThreadPool 4) fs (mapv #(.submit ex ^Callable (fn [] (Thread/sleep (* 30 (- 4 %))) %)) (range 4))] (.shutdown ex) [(mapv #(.get %) fs) (.awaitTermination ex 1 java.util.concurrent.TimeUnit/SECONDS) (.isTerminated ex)])"}
+ {:id :effects-threads-latch,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [l (java.util.concurrent.CountDownLatch. 3)] (dotimes [i 3] (future (Thread/sleep 50) (.countDown l))) [(.await l 1 java.util.concurrent.TimeUnit/SECONDS) (.getCount l)])"}
+ {:id :effects-threads-completable,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [cf (java.util.concurrent.CompletableFuture/supplyAsync (fn [] (Thread/sleep 50) 20))] [(.isDone cf) (.get (.thenApply cf (fn [x] (inc x)))) (.join (.exceptionally (java.util.concurrent.CompletableFuture/supplyAsync (fn [] (throw (ex-info \"x\" {})))) (fn [e] :recovered)))])"}
+ {:id :effects-threads-locking,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [lock (Object.) a (atom []) fs (mapv (fn [i] (future (locking lock (swap! a conj [:in i]) (Thread/sleep 20) (swap! a conj [:out i])))) (range 3))] (run! deref fs) (every? (fn [[x y]] (and (= :in (first x)) (= :out (first y)) (= (second x) (second y)))) (partition 2 @a)))"}
+ {:id :effects-threads-condition,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [lk (java.util.concurrent.locks.ReentrantLock.) c (.newCondition lk) ready (atom false) r (future (.lock lk) (try (while (not @ready) (.await c)) :woken (finally (.unlock lk))))] (Thread/sleep 50) (.lock lk) (reset! ready true) (.signalAll c) (.unlock lk) (deref r 1000 :timeout))"}
+ {:id :effects-threads-semaphore,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [s (java.util.concurrent.Semaphore. 1) a (atom 0) m (atom 0)] (run! deref (mapv (fn [_] (future (.acquire s) (swap! a inc) (swap! m max @a) (Thread/sleep 10) (swap! a dec) (.release s))) (range 4))) @m)"}
+ {:id :effects-threads-pmap-parallel,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [t (System/currentTimeMillis) r (doall (pmap (fn [x] (Thread/sleep 100) x) (range 8)))] [r (< (- (System/currentTimeMillis) t) 400)])"}
+ {:id :effects-threads-promise-timeout,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [p (promise)] (future (Thread/sleep 50) (deliver p 1)) [(deref p 10 :t) (deref p 500 :t)])"}
+ {:id :effects-threads-scheduled,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [ex (java.util.concurrent.Executors/newScheduledThreadPool 1) n (atom 0) f (.scheduleAtFixedRate ex #(swap! n inc) 0 20 java.util.concurrent.TimeUnit/MILLISECONDS)] (Thread/sleep 110) (.cancel f true) (.shutdown ex) (<= 4 @n 7))"}
+ {:id :effects-threads-future-binding,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(def ^:dynamic *x* 1) (binding [*x* 2] [@(future *x*) (let [p (promise)] (.start (Thread. #(deliver p *x*))) @p)])"}
+ {:id :effects-threads-nondaemon-exit,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(.start (Thread. #(do (Thread/sleep 50) (println :late)))) (println :main)"}
+ {:id :effects-threads-join,
+  :layer :effects,
+  :tags #{:threads},
+  :program
+  "(let [a (atom 0) ts (mapv (fn [_] (doto (Thread. #(do (Thread/sleep 20) (swap! a inc))) .start)) (range 5))] (run! #(.join %) ts) [@a (.isAlive (first ts))])"}]
