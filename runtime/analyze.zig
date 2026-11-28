@@ -467,9 +467,9 @@ fn primNode(v: *value.Var, args: []Value, ctx: *FnCtx) E!?*Node {
     for (eval.prims) |p| {
         if (p.nargs != args.len or !std.mem.eql(u8, p.name, name)) continue;
         const a = try analyze(args[0], ctx);
-        if (args.len == 1) return try node(.{ .prim1 = .{ .op = p.op, .v = v, .orig = v.root, .a = a } });
+        if (args.len == 1) return try node(.{ .prim1 = .{ .op = p.op, .v = v, .orig = v.root, .a = a, .fast = eval.fast1For(p.op, a) } });
         const b = try analyze(args[1], ctx);
-        return try node(.{ .prim2 = .{ .op = p.op, .v = v, .orig = v.root, .a = a, .b = b } });
+        return try node(.{ .prim2 = .{ .op = p.op, .v = v, .orig = v.root, .a = a, .b = b, .fast = eval.fast2For(p.op, a, b) } });
     }
     return null;
 }
@@ -891,7 +891,10 @@ fn analyzeDef(items: []Value, form: Value, ctx: *FnCtx) E!*Node {
     }
     if (meta != .nil) {
         // Dynamic and macro flags take effect now, for the rest of this form.
-        if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| v.dynamic = p.*.truthy();
+        if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| {
+            if (p.*.truthy()) eval.varChanged(v);
+            v.dynamic = p.*.truthy();
+        }
     }
     const saved = ctx.recur_slots;
     ctx.recur_slots = null;

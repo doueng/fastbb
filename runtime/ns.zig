@@ -274,6 +274,7 @@ pub fn internVar(n: *value.Namespace, s: *value.Symbol) E!*value.Var {
 /// A var defined from Zig: ns/name with a root value.
 pub fn defNative(n: *value.Namespace, name: []const u8, root: Value) E!*value.Var {
     const v = try internVar(n, try intern(null, name));
+    if (v.root != .unbound) @import("eval.zig").varChanged(v);
     v.root = root;
     return v;
 }

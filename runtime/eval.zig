@@ -92,8 +92,10 @@ pub const Node = union(enum) {
     /// A call of a clojure.core primitive (+, <, inc, nil? ...) with its
     /// fixnum or identity case inline. orig is the native the var held at
     /// analysis; a rebound or redefined var takes the generic call.
-    prim1: struct { op: PrimOp, v: *value.Var, orig: Value, a: *Node },
-    prim2: struct { op: PrimOp, v: *value.Var, orig: Value, a: *Node, b: *Node },
+    /// fast, when every operand is a local or a constant, computes the
+    /// inline case for that op and those operand kinds (fast1For, fast2For).
+    prim1: struct { op: PrimOp, v: *value.Var, orig: Value, a: *Node, fast: ?Fast1 = null },
+    prim2: struct { op: PrimOp, v: *value.Var, orig: Value, a: *Node, b: *Node, fast: ?Fast2 = null },
     /// (loop [...] (if test (recur ...) other)), or with the branches the
     /// other way: the test and the recur run in one Zig loop.
     loop_if: *LoopIf,
@@ -373,13 +375,33 @@ inline fn leafVal(n: *Node, fr: [*]Value) ?Value {
 /// opnd that also computes a primitive of leaves in place ((inc i),
 /// (< i n), (bit-and i 255)): the hot operands of loops. Used by the small
 /// evaluators below, not by ev, whose frame it would grow.
+/// True while every var of an inlined primitive (prims) holds the native it
+/// held at boot and cannot be bound: then a prim node's inline case needs no
+/// check of its var. varChanged clears it for good, and the images keep it.
+pub var prims_intact: bool = true;
+
+/// Called before a var's root is replaced or it is made dynamic.
+pub fn varChanged(v: *value.Var) void {
+    if (!prims_intact or v.ns != ns.core) return;
+    const name = ns.symName(Value.fromObj(v.sym));
+    for (prims) |p| if (std.mem.eql(u8, p.name, name)) {
+        prims_intact = false;
+        return;
+    };
+}
+
+/// A prim node's var still holds the native the node was analysed with.
+inline fn primOk(v: *value.Var, orig: Value) bool {
+    return prims_intact or (v.root == orig and v.bound_count == 0);
+}
+
 inline fn opndL(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     switch (n.*) {
         .local => |i| return fr[i],
         .constant => |v| return v,
         .prim1 => |*x| {
             if (leafVal(x.a, fr)) |a| {
-                if (x.v.root == x.orig and x.v.bound_count == 0) {
+                if (primOk(x.v, x.orig)) {
                     if (prim1Fast(x.op, a)) |r| return r;
                 }
             }
@@ -387,9 +409,32 @@ inline fn opndL(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
         },
         .prim2 => |*x| {
             if (leafVal(x.a, fr)) |a| if (leafVal(x.b, fr)) |b| {
-                if (x.v.root == x.orig and x.v.bound_count == 0) {
+                if (primOk(x.v, x.orig)) {
                     if (prim2Fast(x.op, a, b)) |r| return r;
                 }
+            };
+            return evPrim2(x, fr, cl);
+        },
+        else => return ev(n, fr, cl),
+    }
+}
+
+/// opndL with a primitive of leaves through its node's fast handler: in
+/// evPrim1 and evPrim2, where the inline case of every op would crowd the
+/// frame.
+inline fn opndF(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    switch (n.*) {
+        .local => |i| return fr[i],
+        .constant => |v| return v,
+        .prim1 => |*x| {
+            if (x.fast) |f| if (primOk(x.v, x.orig)) {
+                if (f(x.a, fr)) |r| return r;
+            };
+            return evPrim1(x, fr, cl);
+        },
+        .prim2 => |*x| {
+            if (x.fast) |f| if (primOk(x.v, x.orig)) {
+                if (f(x.a, x.b, fr)) |r| return r;
             };
             return evPrim2(x, fr, cl);
         },
@@ -401,17 +446,17 @@ const Prim1Node = @FieldType(Node, "prim1");
 const Prim2Node = @FieldType(Node, "prim2");
 
 noinline fn evPrim1(x: *const Prim1Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
-    const a = try opnd(x.a, fr, cl);
-    if (x.v.root == x.orig and x.v.bound_count == 0) {
+    const a = try opndF(x.a, fr, cl);
+    if (primOk(x.v, x.orig)) {
         if (prim1Fast(x.op, a)) |r| return r;
     }
     return primSlow(x.v, &.{a});
 }
 
 noinline fn evPrim2(x: *const Prim2Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
-    const a = try opnd(x.a, fr, cl);
-    const b = try opnd(x.b, fr, cl);
-    if (x.v.root == x.orig and x.v.bound_count == 0) {
+    const a = try opndF(x.a, fr, cl);
+    const b = try opndF(x.b, fr, cl);
+    if (primOk(x.v, x.orig)) {
         if (prim2Fast(x.op, a, b)) |r| return r;
     }
     return primSlow(x.v, &.{ a, b });
@@ -515,6 +560,68 @@ inline fn prim2Fast(op: PrimOp, a: Value, b: Value) ?Value {
         .bit_xor => Value.makeFix(x ^ y),
         else => null,
     };
+}
+
+pub const Fast1 = *const fn (a: *const Node, fr: [*]Value) ?Value;
+pub const Fast2 = *const fn (a: *const Node, b: *const Node, fr: [*]Value) ?Value;
+
+const Leaf = enum { local, constant };
+
+fn leafKind(n: *const Node) ?Leaf {
+    return switch (n.*) {
+        .local => .local,
+        .constant => .constant,
+        else => null,
+    };
+}
+
+inline fn leafOf(comptime k: Leaf, n: *const Node, fr: [*]Value) Value {
+    @setRuntimeSafety(false);
+    return switch (k) {
+        .local => fr[n.local],
+        .constant => n.constant,
+    };
+}
+
+const nops = @typeInfo(PrimOp).@"enum".fields.len;
+
+const fast1_table = blk: {
+    @setEvalBranchQuota(100000);
+    var t: [nops][2]Fast1 = undefined;
+    for (0..nops) |o| for ([_]Leaf{ .local, .constant }, 0..) |ka, i| {
+        t[o][i] = struct {
+            fn f(a: *const Node, fr: [*]Value) ?Value {
+                return prim1Fast(@enumFromInt(o), leafOf(ka, a, fr));
+            }
+        }.f;
+    };
+    break :blk t;
+};
+
+const fast2_table = blk: {
+    @setEvalBranchQuota(100000);
+    var t: [nops][2][2]Fast2 = undefined;
+    for (0..nops) |o| for ([_]Leaf{ .local, .constant }, 0..) |ka, i| for ([_]Leaf{ .local, .constant }, 0..) |kb, j| {
+        t[o][i][j] = struct {
+            fn f(a: *const Node, b: *const Node, fr: [*]Value) ?Value {
+                return prim2Fast(@enumFromInt(o), leafOf(ka, a, fr), leafOf(kb, b, fr));
+            }
+        }.f;
+    };
+    break :blk t;
+};
+
+/// The analyser's pick of a prim node's fast handler, or null when an
+/// operand is not a leaf.
+pub fn fast1For(op: PrimOp, a: *const Node) ?Fast1 {
+    const ka = leafKind(a) orelse return null;
+    return fast1_table[@intFromEnum(op)][@intFromEnum(ka)];
+}
+
+pub fn fast2For(op: PrimOp, a: *const Node, b: *const Node) ?Fast2 {
+    const ka = leafKind(a) orelse return null;
+    const kb = leafKind(b) orelse return null;
+    return fast2_table[@intFromEnum(op)][@intFromEnum(ka)][@intFromEnum(kb)];
 }
 
 /// A comparison with a double on either side ((< x 1e15)): as doubles, the
@@ -693,6 +800,7 @@ noinline fn makeClosure(proto: *FnProto, caps: []Capture, meta: ?*Node, fr: [*]V
 /// def: the symbol's metadata, evaluated, with :name and :ns, becomes the
 /// var's; then the root.
 noinline fn evDef(v: *value.Var, init_: ?*Node, meta_node: ?*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    varChanged(v);
     var meta = if (meta_node) |m| try ev(m, fr, cl) else coll.empty_map;
     if (meta == .nil) meta = coll.empty_map;
     // As in Clojure, a def replaces the flags with its metadata's, so

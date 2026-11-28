@@ -404,7 +404,9 @@ fn alterVarRoot(args: []Value) E!Value {
     var call_args: [16]Value = undefined;
     call_args[0] = if (v.root == .unbound) .nil else v.root;
     @memcpy(call_args[1 .. args.len - 1], args[2..]);
-    v.root = try eval.call(args[1], call_args[0 .. args.len - 1]);
+    const r = try eval.call(args[1], call_args[0 .. args.len - 1]);
+    eval.varChanged(v);
+    v.root = r;
     return v.root;
 }
 
@@ -463,7 +465,10 @@ fn internF(args: []Value) E!Value {
     const s = args[1].as(value.Symbol);
     const v = try ns.internVar(n, try ns.intern(null, ns.symName(args[1])));
     if (s.meta != .nil) v.meta = s.meta;
-    if (args.len == 3) v.root = args[2];
+    if (args.len == 3) {
+        eval.varChanged(v);
+        v.root = args[2];
+    }
     return Value.fromObj(v);
 }
 
@@ -499,6 +504,7 @@ fn setMacro(args: []Value) E!Value {
 fn setDynamic(args: []Value) E!Value {
     try arity(args, 1, 1, "set-dynamic*");
     const v = try varArg(args[0]);
+    eval.varChanged(v);
     v.dynamic = true;
     return args[0];
 }

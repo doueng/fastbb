@@ -59,6 +59,7 @@ const roots = .{
     &printer.print_hook,    &printer.print_hook_classes,
     // fastbb.watch sets it as it loads (ns_image.zig).
     &@import("lib_proc.zig").watch_hook,
+    &eval.prims_intact,
 };
 
 pub fn globalsLen() usize {

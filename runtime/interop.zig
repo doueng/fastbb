@@ -401,6 +401,7 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
     if (is(method, "sym") and target.is(.keyword)) return Value.fromObj(target.as(value.Keyword).sym);
     if (is(method, "reset") and args.len == 1) return builtins.callNative("reset!", &.{ target, args[0] });
     if (is(method, "bindRoot") and args.len == 1 and target.is(.var_)) {
+        eval.varChanged(target.as(value.Var));
         target.as(value.Var).root = args[0];
         return .nil;
     }
@@ -414,6 +415,7 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
     if (is(method, "getRawRoot") and target.is(.var_)) return target.as(value.Var).root;
     if (is(method, "isDynamic") and target.is(.var_)) return Value.bool_(target.as(value.Var).dynamic);
     if (is(method, "setDynamic") and target.is(.var_)) {
+        eval.varChanged(target.as(value.Var));
         target.as(value.Var).dynamic = true;
         return target;
     }
