@@ -46,7 +46,7 @@ pub fn staticMember(class_name: []const u8, member: []const u8) E!?Value {
     const c = shortName(class_name);
     if (is(member, "TYPE")) {
         // The primitive classes, which make-array and into-array take.
-        const prims = [_][2][]const u8{ .{ "Long", "long" }, .{ "Integer", "int" }, .{ "Double", "double" }, .{ "Float", "float" }, .{ "Byte", "byte" }, .{ "Character", "char" }, .{ "Short", "short" }, .{ "Boolean", "boolean" } };
+        const prims = [_][2][]const u8{ .{ "Long", "long" }, .{ "Integer", "int" }, .{ "Double", "double" }, .{ "Float", "float" }, .{ "Byte", "byte" }, .{ "Character", "char" }, .{ "Short", "short" }, .{ "Boolean", "boolean" }, .{ "Void", "void" } };
         for (prims) |p| if (is(c, p[0])) return try str.fromBytes(p[1]);
     }
     if (is(c, "Long")) {

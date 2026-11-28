@@ -145,6 +145,11 @@
   :exit 0},
  :core-host-biginteger-radix
  {:value "[\"255\" true true false]", :out "", :exit 0},
+ :core-host-collections
+ {:value
+  "[[] [1] {:a 1} [1 2 3] [3 2 1] [1 2 3] 5 2 2 [:x :x :x] true [1 2 3 7 8] 1 2 true [1 2]]",
+  :out "",
+  :exit 0},
  :core-host-integer-statics
  {:value
   "[\"ff\" \"ffffffff\" \"ffffffffffffffff\" 4294967295 \"18446744073709551615\" 97 \\A]",
@@ -182,6 +187,8 @@
  :core-multimethod {:value "[9 :unknown]", :out "", :exit 0},
  :core-multimethod-hierarchy
  {:value "[:generic true]", :out "", :exit 0},
+ :core-named-fn-lazy-ns-load
+ {:value "[\"a-b\" [\"x_y\" \"x-y\"]]", :out "", :exit 0},
  :core-ns-alias-refer {:value "[\"a\" \"B\"]", :out "", :exit 0},
  :core-ns-current {:value "[\"x.y\" \"x.y\"]", :out "", :exit 0},
  :core-ns-in-ns {:value "[1 \"foo.bar\"]", :out "", :exit 0},
@@ -222,7 +229,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x73196e8f {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0x1a7a6747 {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -265,6 +272,17 @@
   "[[\"12-34\" \"12\" \"34\"] (\"a\" \"bc\" \"d\") [\"a\" nil] \"a<1>b<22>\"]",
   :out "",
   :exit 0},
+ :core-sci-shim-escapes
+ {:value
+  "[\"v1\" [clojure.lang.ExceptionInfo \"Unable to resolve symbol: slurp\"] [clojure.lang.ExceptionInfo \"Unable to resolve symbol: spit\"] [clojure.lang.ExceptionInfo \"Unable to resolve symbol: System/getenv\"] [clojure.lang.ExceptionInfo \"Unable to resolve symbol: Class/forName\"] [clojure.lang.ExceptionInfo \"Unable to resolve classname: java.io.File\"] [clojure.lang.ExceptionInfo \"Unable to resolve symbol: clojure.java.io/file\"] [clojure.lang.ExceptionInfo \"Unable to resolve symbol: babashka.process/shell\"] [java.lang.Exception \"Could not find namespace clojure.java.io.\"] [clojure.lang.ExceptionInfo \"Unable to resolve symbol: future\"] [clojure.lang.ExceptionInfo \"Unable to resolve symbol: tap>\"] nil [clojure.lang.ExceptionInfo \"Unable to resolve symbol: clojure.core/foo\"] [clojure.lang.ExceptionInfo \"Unable to resolve symbol: foo\"] [clojure.lang.ExceptionInfo \"Unable to resolve symbol: System/exit\"]]",
+  :out "",
+  :exit 0},
+ :core-sci-shim-eval
+ {:value
+  "[3 \"v2\" 2 2 \"1,2\" \"A\" [clojure.lang.ExceptionInfo \"Unable to resolve symbol: str/join\"] \"[1 ...]\" \"1\\n\" \":user/kw\" (user/a user/v) [1 9] 9 {:a 1} \"e\" (1 3) #{1 2} {:a 1} {:a 1}]",
+  :out "",
+  :exit 0},
+ :core-sci-shim-stricter {:value "[3 3 user.R]", :out "", :exit 0},
  :core-special-case
  {:value "(:one :two-three :str :vec :default)", :out "", :exit 0},
  :core-special-case-nomatch
@@ -2439,7 +2457,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x341cea2d \"sci.impl.fns$fun$arity_1__1522@341cea2d\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x60cd7619 \"sci.impl.fns$fun$arity_1__1522@60cd7619\"]",
   :out "",
   :exit 0},
  :mined-c61f4456

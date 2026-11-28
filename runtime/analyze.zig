@@ -94,6 +94,12 @@ pub const FnCtx = struct {
         if (self.nbinds + 1 >= self.room()) return err.exInfo("Too many locals in nested fns (limits.frame_locals_max)", .{}, .nil);
         self.binds[self.nbinds] = .{ .sym = s.base, .slot = sl };
         self.nbinds += 1;
+        self.raiseTop();
+    }
+
+    /// Keep bind_top above this fn's locals, so a form evaluated during
+    /// analysis (a namespace loaded on first use) roots above them.
+    fn raiseTop(self: *FnCtx) void {
         const top: u32 = @intCast((@intFromPtr(self.binds) - @intFromPtr(&bind_stack)) / @sizeOf(Bind) + self.nbinds);
         bind_top = @max(bind_top, top);
     }
@@ -833,10 +839,12 @@ fn analyzeArity(fctx: *FnCtx, name: Value, params: []Value, forms: []Value) E!ev
             const sl = try fctx.slot();
             self_slot = sl;
             // Bind below the params so params shadow it.
+            if (fctx.nbinds + 1 >= fctx.room()) return err.exInfo("Too many locals in nested fns (limits.frame_locals_max)", .{}, .nil);
             var j = fctx.nbinds;
             while (j > 0) : (j -= 1) fctx.binds[j] = fctx.binds[j - 1];
             fctx.binds[0] = .{ .sym = s.base, .slot = sl };
             fctx.nbinds += 1;
+            fctx.raiseTop();
         }
     }
     fctx.recur_slots = slots[0..k];

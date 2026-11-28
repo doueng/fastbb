@@ -474,6 +474,17 @@ fn defClass(args: []Value) E!Value {
     return args[1];
 }
 
+/// (sandbox-ns* 'name): a namespace that resolves only its own mappings,
+/// with no implicit clojure.core, for fastbb's sci.core contexts.
+fn sandboxNs(args: []Value) E!Value {
+    try arity(args, 1, 1, "sandbox-ns*");
+    if (!args[0].is(.symbol)) return err.throwf(.IllegalArgumentException, "sandbox-ns* needs a symbol", .{});
+    const n = try ns.findOrCreateNs(args[0].as(value.Symbol));
+    ns.data(n).refer_core = false;
+    ns.data(n).sandbox = true;
+    return Value.fromObj(n);
+}
+
 fn setMacro(args: []Value) E!Value {
     try arity(args, 1, 1, "set-macro*");
     const v = try varArg(args[0]);
@@ -532,6 +543,10 @@ fn resetMeta(args: []Value) E!Value {
         },
         .atom => x.as(value.Atom).meta = args[1],
         .namespace => x.as(value.Namespace).meta = args[1],
+        // A deftype implementing clojure.lang.IReference (SCI's vars).
+        .record => if (try rt.objMethod(x, "resetMeta")) |f| {
+            return rt.callObjMethod(f, x, &.{args[1]});
+        } else return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IReference", .{try className(x)}),
         else => return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IReference", .{try className(x)}),
     }
     return args[1];
@@ -1424,6 +1439,7 @@ pub const entries = [_]Entry{
     .{ .name = "intern", .f = internF },
     .{ .name = "set-macro*", .f = setMacro, .internal = true },
     .{ .name = "def-class*", .f = defClass, .internal = true },
+    .{ .name = "sandbox-ns*", .f = sandboxNs, .internal = true },
     .{ .name = "set-dynamic*", .f = setDynamic, .internal = true },
     .{ .name = "push-thread-bindings", .f = pushBindings },
     .{ .name = "pop-thread-bindings", .f = popBindings },

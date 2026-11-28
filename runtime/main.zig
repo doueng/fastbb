@@ -73,6 +73,7 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "hiccup.compiler", .src = lib("clj/hiccup_compiler.clj") },
     .{ .name = "hiccup.core", .src = lib("clj/hiccup_core.clj") },
     .{ .name = "hiccup2.core", .src = lib("clj/hiccup2_core.clj") },
+    .{ .name = "sci.core", .src = lib("clj/sci_core.clj") },
     .{ .name = "clojure.data.csv", .src = lib("clj/data_csv.clj") },
     .{ .name = "clojure.data.json", .src = lib("clj/data_json.clj") },
     .{ .name = "fastbb.tools-reader.impl.utils", .src = lib("clj/tr_impl_utils.clj") },

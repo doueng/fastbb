@@ -115,4 +115,10 @@
  {:case :mined-b4231634,
   :follow :neither,
   :bb
-  "clojure.repl/source-fn finds clojure.core's own source, which fastbb does not carry"}]
+  "clojure.repl/source-fn finds clojure.core's own source, which fastbb does not carry"}
+ {:case :core-sci-shim-stricter,
+  :follow :neither,
+  :bb
+  "bb's SCI evaluates #= in its sandbox's read-string, calls instance methods, and defines records",
+  :fastbb
+  "fastbb's sci.core (an allowlist over its own evaluator, the person's choice on 2026-11-28) refuses all three: read-string never evaluates, there is no interop, and deftype, defrecord, reify and protocols are left out"}]

@@ -730,6 +730,15 @@ fn sortedP(args: []Value) E!Value {
     if (x.is(.record)) return Value.bool_(classes.isa(x.as(value.Record).class, classes.get(.Sorted)));
     return Value.bool_(x.is(.sorted_map) or x.is(.sorted_set));
 }
+/// (sorted-compare* sc a b): a and b compared as the sorted map or set sc
+/// orders its keys, for subseq and rsubseq.
+fn sortedCompare(args: []Value) E!Value {
+    try arity(args, 3, 3, "sorted-compare*");
+    const sc = args[0];
+    const m = if (sc.is(.sorted_set)) sc.as(value.SortedSet).map else sc;
+    if (!m.is(.sorted_map)) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Sorted", .{try className(sc)});
+    return Value.makeFix(try eq.compareWith(m.as(value.SortedMap).cmp, args[1], args[2]));
+}
 fn fnP(args: []Value) E!Value {
     const x = try pred1(args, "fn?");
     return Value.bool_(x.is(.fn_) or x.is(.native));
@@ -1477,9 +1486,10 @@ fn hostNewF(args: []Value) E!Value {
     return newRecord(args[0], args[1..]);
 }
 
-/// A host class's :fastbb/... entry (new, statics), or null.
+/// A host class's :fastbb/... entry (new, statics), or null. A built-in
+/// class (kind 0) has one once host-statics!* gives it statics.
 pub fn hostEntry(c: *value.Class, key: []const u8) E!?Value {
-    if (c.kind != 1 or c.methods == .nil) return null;
+    if (c.kind > 1 or c.methods == .nil) return null;
     const k = try ns.keyword(try str.fromBytes("fastbb"), try str.fromBytes(key));
     const f = try coll.mapGet(c.methods, k, .unbound);
     return if (f == .unbound) null else f;
@@ -1935,6 +1945,7 @@ pub const entries = [_]Entry{
     .{ .name = "counted?", .f = countedP },
     .{ .name = "reversible?", .f = reversibleP },
     .{ .name = "sorted?", .f = sortedP },
+    .{ .name = "sorted-compare*", .f = sortedCompare, .internal = true },
     .{ .name = "fn?", .f = fnP },
     .{ .name = "ifn?", .f = ifnP },
     .{ .name = "var?", .f = varP },

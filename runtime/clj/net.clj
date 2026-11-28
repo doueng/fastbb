@@ -550,6 +550,10 @@
 
 (defn- websocket-builder [] (new* WebSocketBuilder))
 
+;; The interface, for its constant (babashka.http-client.websocket's close!).
+(def WebSocket (fastbb.host/interface* "java.net.http.WebSocket"))
+(fastbb.impl/host-statics!* WebSocket {"NORMAL_CLOSURE" 1000})
+
 ;; ---------------------------------------------------------------- sockets
 ;; java.net.Socket and ServerSocket, and the java.nio channels and Selector
 ;; over lib_net's descriptors. Options are kept, as getOption reads them;

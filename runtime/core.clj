@@ -686,6 +686,44 @@
        (push-thread-bindings (hash-map ~@(var-ize bindings)))
        (try ~@body (finally (pop-thread-bindings))))))
 
+(defn- sorted-key* [sc e] (if (map? sc) (key e) e))
+(defn- seq-from* [sc k asc]
+  ;; Clojure's Sorted.seqFrom: from the first entry at or past k, walking
+  ;; the order (asc) or against it. A linear walk: fbb's sorted
+  ;; collections are sorted arrays without a seek.
+  (if asc
+    (seq (drop-while #(neg? (fastbb.impl/sorted-compare* sc (sorted-key* sc %) k)) (seq sc)))
+    (seq (drop-while #(pos? (fastbb.impl/sorted-compare* sc (sorted-key* sc %) k)) (rseq sc)))))
+(defn- mk-bound-fn [sc test key]
+  (fn [e] (test (fastbb.impl/sorted-compare* sc (sorted-key* sc e) key) 0)))
+(defn subseq
+  ([sc test key]
+   (let [include (mk-bound-fn sc test key)]
+     (if (#{> >=} test)
+       (when-let [[e :as s] (seq-from* sc key true)] (if (include e) s (next s)))
+       (take-while include (seq sc)))))
+  ([sc start-test start-key end-test end-key]
+   (when-let [[e :as s] (if (#{> >=} start-test) (seq-from* sc start-key true) (seq sc))]
+     (take-while (mk-bound-fn sc end-test end-key)
+                 (if ((mk-bound-fn sc start-test start-key) e) s (next s))))))
+(defn rsubseq
+  ([sc test key]
+   (let [include (mk-bound-fn sc test key)]
+     (if (#{< <=} test)
+       (when-let [[e :as s] (seq-from* sc key false)] (if (include e) s (next s)))
+       (take-while include (rseq sc)))))
+  ([sc start-test start-key end-test end-key]
+   (when-let [[e :as s] (if (#{< <=} end-test) (seq-from* sc end-key false) (rseq sc))]
+     (take-while (mk-bound-fn sc start-test start-key)
+                 (if ((mk-bound-fn sc end-test end-key) e) s (next s))))))
+(defn xml-seq [root] (tree-seq (complement string?) (comp seq :content) root))
+(defn with-redefs-fn [binding-map func]
+  (let [olds (into {} (map (fn [v] [v (.getRawRoot v)]) (keys binding-map)))]
+    (try (doseq [[v x] binding-map] (.bindRoot v x))
+         (func)
+         (finally (doseq [[v x] olds] (.bindRoot v x))))))
+(defn load-reader [rdr] (load-string (slurp rdr)))
+(defn print-simple [o w] (.write w (str o)))
 (defmacro with-redefs [bindings & body]
   (let [names (take-nth 2 bindings)
         vals (take-nth 2 (drop 1 bindings))
@@ -965,6 +1003,8 @@
   ([xform coll] (or (seq (into-xf* [] xform coll)) ()))
   ([xform coll & colls] (or (seq (into-xf* [] xform (apply map vector coll colls))) ())))
 (defn eduction [& xforms] (sequence (apply comp (butlast xforms)) (last xforms)))
+;; Clojure's Eduction constructor; fbb's eduction is a lazy sequence.
+(defn ->Eduction [xform coll] (sequence xform coll))
 (defn halt-when
   ([pred] (halt-when pred nil))
   ([pred retf]

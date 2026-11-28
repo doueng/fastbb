@@ -195,6 +195,10 @@ pub const NsData = struct {
     /// Symbols excluded from clojure.core by :refer-clojure :exclude.
     excludes: SymTable = .{},
     refer_core: bool = true,
+    /// A sci.core context's namespace (sandbox-ns*): no implicit
+    /// clojure.core, and a def there never makes a macro (only the
+    /// context's own checked defmacro does, through set-macro*).
+    sandbox: bool = false,
     /// remove-ns drops a namespace from the table but keeps its slot (and
     /// name, for aliases still pointing at it), so indexes stay stable.
     removed: bool = false,

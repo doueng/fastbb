@@ -689,4 +689,29 @@
   :layer :core,
   :tags #{:interop},
   :program
-  "[(str (BigInteger. \"ff\" 16)) (.testBit (BigInteger. \"800\" 16) 11) (.testBit (BigInteger. \"ffffffffffffffff\" 16) 63) (.testBit (BigInteger. \"7\" 16) 3)]"}]
+  "[(str (BigInteger. \"ff\" 16)) (.testBit (BigInteger. \"800\" 16) 11) (.testBit (BigInteger. \"ffffffffffffffff\" 16) 63) (.testBit (BigInteger. \"7\" 16) 3)]"}
+ {:id :core-named-fn-lazy-ns-load,
+  :layer :core,
+  :tags #{:eval},
+  :program
+  "(defn f [s t] (clojure.repl/demunge t)) [(f 1 \"a_b\") ((fn g [s] [s (clojure.repl/demunge s)]) \"x_y\")]"}
+ {:id :core-host-collections,
+  :layer :core,
+  :tags #{:interop},
+  :program
+  "(import '[java.util Collections ArrayList]) (let [l (ArrayList. [3 1 2])] [(Collections/emptyList) (Collections/singletonList 1) (Collections/singletonMap :a 1) (do (Collections/sort l) (vec l)) (do (Collections/sort l (Collections/reverseOrder)) (vec l)) (do (Collections/reverse l) (vec l)) (Collections/max [1 5 2]) (Collections/min [4 2 9]) (Collections/frequency [1 2 1] 1) (Collections/nCopies 3 :x) (Collections/addAll l (into-array [7 8])) (vec l) (.get (Collections/synchronizedMap (doto (java.util.HashMap.) (.put :k 1))) :k) (.get (doto (java.util.WeakHashMap.) (.put 1 2)) 1) (some? (resolve 'java.util.Comparator)) (Collections/unmodifiableList [1 2])])"}
+ {:id :core-sci-shim-escapes,
+  :layer :core,
+  :tags #{:sci},
+  :program
+  "(require '[sci.core :as sci]) (let [c (sci/init {:namespaces {'user {'v (fn [x] (str \"v\" x))}}}) r (fn [s] (try (sci/eval-string* c (str \"(in-ns 'user) \" s)) (catch Exception e [(class e) (ex-message e)])))] (mapv r [\"(v 1)\" \"(slurp \\\"/etc/hostname\\\")\" \"(spit \\\"x\\\" 1)\" \"(System/getenv \\\"HOME\\\")\" \"(Class/forName \\\"java.lang.Runtime\\\")\" \"(java.io.File. \\\"/\\\")\" \"(clojure.java.io/file \\\"/\\\")\" \"(babashka.process/shell \\\"ls\\\")\" \"(require 'clojure.java.io)\" \"(future 1)\" \"(tap> 1)\" \"(resolve 'slurp)\" \"(clojure.core/foo)\" \"(foo)\" \"(System/exit 0)\"]))"}
+ {:id :core-sci-shim-eval,
+  :layer :core,
+  :tags #{:sci},
+  :program
+  "(require '[sci.core :as sci]) (let [c (sci/init {:namespaces {'user {'v (fn [x] (str \"v\" x))}}}) r (fn [s] (try (sci/eval-string* c (str \"(in-ns 'user) \" s)) (catch Exception e [(class e) (ex-message e)])))] (mapv r [\"(eval '(+ 1 2))\" \"(load-string \\\"(v 2)\\\")\" \"(defmacro unless [c & b] `(if ~c nil (do ~@b))) (unless false 1 2)\" \"(in-ns 'foo) (def y 2) (in-ns 'user) foo/y\" \"(clojure.string/join \\\",\\\" [1 2])\" \"(require '[clojure.string :as s]) (s/upper-case \\\"a\\\")\" \"(str/join 1)\" \"(binding [*print-length* 1] (pr-str [1 2]))\" \"(with-out-str (println 1))\" \"(str ::kw)\" \"`(a v)\" \"(defn f [{:keys [a b] :or {b 9}}] [a b]) (f {:a 1})\" \"(defmulti ar :s) (defmethod ar :q [{:keys [n]}] (* n n)) (ar {:s :q :n 3})\" \"(try (throw (ex-info \\\"x\\\" {:a 1})) (catch clojure.lang.ExceptionInfo e (ex-data e)))\" \"(try (throw (Exception. \\\"e\\\")) (catch Exception e (ex-message e)))\" \"(for [x (range 4) :when (odd? x)] x)\" \"(clojure.set/union #{1} #{2})\" \"(clojure.walk/keywordize-keys {\\\"a\\\" 1})\" \"(clojure.edn/read-string \\\"{:a 1}\\\")\"]))"}
+ {:id :core-sci-shim-stricter,
+  :layer :core,
+  :tags #{:sci},
+  :program
+  "(require '[sci.core :as sci]) (let [c (sci/init {}) r (fn [s] (try (sci/eval-string* c s) (catch Exception e [(class e) (ex-message e)])))] (mapv r [\"(read-string \\\"#=(+ 1 2)\\\")\" \"(.length \\\"abc\\\")\" \"(defrecord R [a])\"]))"}]

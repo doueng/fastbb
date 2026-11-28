@@ -725,7 +725,12 @@ pub fn loadString(src: []const u8, file: Value) E!Value {
     // As Clojure's load: *ns*, *file*, and the flags a file may set!.
     var kvs: [10]Value = undefined;
     var n: usize = 0;
-    for ([_]Value{ Value.fromObj(ns_var), Value.fromObj(currentNs()), Value.fromObj(file_var), file }) |x| {
+    // A file's ns form reads in the caller's namespace. When that cannot
+    // resolve ns (it excluded it, or is a sci.core sandbox), start in user,
+    // as Clojure's compiler resolves ns and in-ns to clojure.core's anyway.
+    const caller = currentNs();
+    const start = if (!booting and (ns.data(caller).sandbox or ns.lookup(caller, try ns.intern(null, "ns")) == null)) ns.user else caller;
+    for ([_]Value{ Value.fromObj(ns_var), Value.fromObj(start), Value.fromObj(file_var), file }) |x| {
         kvs[n] = x;
         n += 1;
     }

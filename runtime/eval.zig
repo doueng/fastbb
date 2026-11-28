@@ -699,7 +699,8 @@ noinline fn evDef(v: *value.Var, init_: ?*Node, meta_node: ?*Node, fr: [*]Value,
     // (declare f) after (defn- f ...) makes f public again.
     v.dynamic = if (try coll.mapFind(meta, try ns.kw("dynamic"))) |p| p.*.truthy() else false;
     v.private = if (try coll.mapFind(meta, try ns.kw("private"))) |p| p.*.truthy() else false;
-    v.macro = if (try coll.mapFind(meta, try ns.kw("macro"))) |p| p.*.truthy() else false;
+    // In a sci.core sandbox, metadata (even computed) cannot make a macro.
+    v.macro = if (ns.data(v.ns).sandbox) false else if (try coll.mapFind(meta, try ns.kw("macro"))) |p| p.*.truthy() else false;
     // bb's order: the symbol's metadata, :line and :column, :ns, :name,
     // then :file (an array map keeps insertion order).
     const file_kw = try ns.kw("file");

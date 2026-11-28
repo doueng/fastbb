@@ -203,6 +203,10 @@
 
 (defmap HashMap "java.util.HashMap" false)
 (defmap ConcurrentHashMap "java.util.concurrent.ConcurrentHashMap" false)
+;; Its keys are held strongly: no collector here sees a weak reference.
+(defmap WeakHashMap "java.util.WeakHashMap" false)
+
+(def ^:private Comparator (fastbb.host/interface* "java.util.Comparator"))
 
 ;; ---------------------------------------------------------------- sets
 
@@ -1054,6 +1058,95 @@
 (defqueue LinkedBlockingQueue "java.util.concurrent.LinkedBlockingQueue")
 (defqueue ArrayBlockingQueue "java.util.concurrent.ArrayBlockingQueue")
 (defqueue SynchronousQueue "java.util.concurrent.SynchronousQueue")
+
+;; ---------------------------------------------------------------- Collections
+;; The empty, singleton and unmodifiable ones are Clojure's persistent
+;; values, which refuse a change as Java's do; the synchronized ones are the
+;; collection itself, with one thread running at a time.
+
+(defn- cmp-of [c] (if c #(call-fn c %1 %2) compare))
+
+(defn- refill! [l xs] (.clear l) (doseq [x xs] (.add l x)) nil)
+
+(def ^:private Collections (fastbb.impl/host-class* "java.util.Collections" nil [] [] {}))
+
+(fastbb.impl/host-statics!*
+ Collections
+ {"emptyList" (fn [] [])
+  "emptyMap" (fn [] {})
+  "emptySet" (fn [] #{})
+  "singletonList" (fn [x] [x])
+  "singleton" (fn [x] #{x})
+  "singletonMap" (fn [k v] {k v})
+  "unmodifiableList" (fn [l] (vec l))
+  "unmodifiableCollection" (fn [c] (vec c))
+  "unmodifiableSet" (fn [s] (set s))
+  "unmodifiableMap" (fn [m] (into {} m))
+  "synchronizedMap" identity
+  "synchronizedList" identity
+  "synchronizedSet" identity
+  "synchronizedCollection" identity
+  "sort" (fn ([l] (refill! l (sort (vec l)))) ([l c] (refill! l (sort (cmp-of c) (vec l)))))
+  "reverse" (fn [l] (refill! l (reverse (vec l))))
+  "shuffle" (fn [l & _] (refill! l (shuffle (vec l))))
+  "max" (fn ([c] (reduce #(if (neg? (compare %1 %2)) %2 %1) c)) ([c cmp] (let [f (cmp-of cmp)] (reduce #(if (neg? (f %1 %2)) %2 %1) c))))
+  "min" (fn ([c] (reduce #(if (pos? (compare %1 %2)) %2 %1) c)) ([c cmp] (let [f (cmp-of cmp)] (reduce #(if (pos? (f %1 %2)) %2 %1) c))))
+  "frequency" (fn [c x] (count (filter #(= x %) c)))
+  "nCopies" (fn [n x] (vec (repeat n x)))
+  "addAll" (fn [c & xs] (let [xs (if (and (= 1 (count xs)) (some-> (first xs) class .isArray)) (seq (first xs)) xs)]
+                          (boolean (reduce (fn [ch x] (or (.add c x) ch)) false xs))))
+  "reverseOrder" (fn ([] (fn [a b] (compare b a))) ([c] (let [f (cmp-of c)] (fn [a b] (f b a)))))})
+
+;; ------------------------------------------------- clojure.lang statics
+;; Static methods of Clojure's runtime classes and java.lang.reflect that
+;; scripts call. Numbers' are the core fns they back; RT/iter and the like
+;; stay natives (interop.zig).
+
+(defn- dup-check [xs kf]
+  (reduce (fn [seen x] (let [k (kf x)] (if (contains? seen k) (throw (IllegalArgumentException. (str "Duplicate key: " (pr-str k)))) (conj seen k)))) #{} xs))
+
+(defn- create-map-with-check [ctor]
+  (fn [arr] (let [kvs (vec arr)] (dup-check (take-nth 2 kvs) identity) (apply ctor kvs))))
+
+(defn- map-equals [m o]
+  (boolean (and (instance? java.util.Map o) (= (count m) (count o))
+                (every? (fn [e] (let [k (key e)] (and (contains? o k) (= (val e) (get o k))))) m))))
+
+(defn- statics-class [nm statics]
+  (let [c (or (resolve (symbol nm)) (fastbb.impl/host-class* nm nil [] [] {}))]
+    (fastbb.impl/host-statics!* c statics)))
+
+(statics-class "clojure.lang.Numbers"
+               {"add" + "minus" - "multiply" * "inc" inc "dec" dec "remainder" rem
+                "unchecked_add" unchecked-add "unchecked_minus" unchecked-subtract "unchecked_multiply" unchecked-multiply
+                "unchecked_inc" unchecked-inc "unchecked_dec" unchecked-dec
+                "equiv" == "lt" < "lte" <= "gt" > "gte" >= "isZero" zero? "isPos" pos? "isNeg" neg?})
+(statics-class "clojure.lang.RT"
+               {"aset" aset "get" get "seq" seq "booleanCast" boolean "byteCast" byte "shortCast" short
+                "intCast" int "longCast" long "floatCast" float "doubleCast" double
+                "baseLoader" (fn [] (.getContextClassLoader (Thread/currentThread)))})
+(statics-class "clojure.lang.Util"
+               {"equiv" = "identical" identical? "sneakyThrow" (fn [t] (throw t))
+                "equals" (fn [a b] (if (nil? a) (nil? b) (.equals a b)))})
+(statics-class "clojure.lang.PersistentHashMap" {"createWithCheck" (create-map-with-check hash-map)})
+(statics-class "clojure.lang.PersistentArrayMap" {"createWithCheck" (create-map-with-check array-map)})
+(statics-class "clojure.lang.PersistentHashSet" {"createWithCheck" (fn [arr] (let [xs (vec arr)] (dup-check xs identity) (set xs)))})
+(statics-class "clojure.lang.APersistentMap" {"mapHasheq" hash "mapHash" (fn [m] (.hashCode m)) "mapEquals" map-equals})
+(statics-class "java.lang.reflect.Modifier"
+               {"PUBLIC" 1 "PRIVATE" 2 "PROTECTED" 4 "STATIC" 8 "FINAL" 16 "ABSTRACT" 1024
+                "isPublic" #(not (zero? (bit-and % 1))) "isPrivate" #(not (zero? (bit-and % 2)))
+                "isProtected" #(not (zero? (bit-and % 4))) "isStatic" #(not (zero? (bit-and % 8)))
+                "isFinal" #(not (zero? (bit-and % 16))) "isAbstract" #(not (zero? (bit-and % 1024)))})
+(def ^:private array-classes
+  {"[I" (class (int-array 0)) "[J" (class (long-array 0)) "[F" (class (float-array 0)) "[D" (class (double-array 0))
+   "[S" (class (short-array 0)) "[Z" (class (boolean-array 0)) "[B" (class (byte-array 0)) "[C" (class (char-array 0))
+   "[Ljava.lang.Object;" (class (object-array 0))})
+(statics-class "java.lang.Class"
+               {"forName" (fn [n & _]
+                            (or (array-classes n)
+                                (let [r (try (resolve (symbol n)) (catch Exception _ nil))] (when (class? r) r))
+                                (throw (ClassNotFoundException. n))))})
+(statics-class "java.lang.reflect.Array" {"getLength" alength "get" aget "set" aset})
 
 ;; ---------------------------------------------------------------- Locale
 
