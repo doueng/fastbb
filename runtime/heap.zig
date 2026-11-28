@@ -231,7 +231,8 @@ pub fn bytes(n: usize) err.Error![*]u8 {
     return @ptrFromInt(p);
 }
 
-fn slowBytes(size: usize) err.Error![*]u8 {
+/// Out of line, so bytes stays a leaf that saves no registers.
+noinline fn slowBytes(size: usize) err.Error![*]u8 {
     if (size >= large_bytes_min) return large(size);
     var attempt: u32 = 0;
     while (attempt < 3) : (attempt += 1) {
