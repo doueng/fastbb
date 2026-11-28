@@ -70,6 +70,8 @@
  {:value "[{:a 2, :b 1} #{1 2 3} {2 :b, 1 :a}]", :out "", :exit 0},
  :core-coll-subvec {:value "[[1 2 3] [1 2 3 9] 3]", :out "", :exit 0},
  :core-coll-transient {:value "[0 1 2 3 4]", :out "", :exit 0},
+ :core-deftype-mutable-fields
+ {:value "[1 2 [2 11 :k 2 v] [2 12 :k 2 v]]", :out "", :exit 0},
  :core-deftype-reify {:value "\"T1R\"", :out "", :exit 0},
  :core-delay-once {:value "[false :v :v 1 true]", :out "", :exit 0},
  :core-destructure-fn-args
@@ -213,7 +215,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x2ec76123 {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0x72cec855 {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -2286,7 +2288,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x5d278ff2 \"sci.impl.fns$fun$arity_1__1522@5d278ff2\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x141150a3 \"sci.impl.fns$fun$arity_1__1522@141150a3\"]",
   :out "",
   :exit 0},
  :mined-c61f4456

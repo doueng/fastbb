@@ -1562,6 +1562,17 @@ fn reifyInstance(args: []Value) E!Value {
     return Value.fromObj(r);
 }
 
+/// (set-field!* x i v): a deftype's mutable field i set to v, which it returns.
+fn setFieldOf(args: []Value) E!Value {
+    try arity(args, 3, 3, "set-field!*");
+    if (!args[0].is(.record)) return err.throwf(.IllegalArgumentException, "set-field!* of a {s}", .{try showValue(args[0])});
+    const r = args[0].as(value.Record);
+    const i = num.longOf(args[1]);
+    if (i < 0 or i >= r.len) return err.throwf(.IndexOutOfBoundsException, "field {d} of {d}", .{ i, r.len });
+    r.fields()[@intCast(i)] = args[2];
+    return args[2];
+}
+
 /// (field* x i): field i of a deftype or record instance, bypassing valAt.
 fn fieldOf(args: []Value) E!Value {
     try arity(args, 2, 2, "field*");
@@ -1994,6 +2005,7 @@ pub const entries = [_]Entry{
     .{ .name = "protocol-hit*", .f = protocolHit, .internal = true },
     .{ .name = "multi-hit*", .f = multiHit, .internal = true },
     .{ .name = "field*", .f = fieldOf, .internal = true },
+    .{ .name = "set-field!*", .f = setFieldOf, .internal = true },
     .{ .name = "class-supers*", .f = superClasses, .internal = true },
     .{ .name = "all-classes*", .f = allClasses, .internal = true },
     .{ .name = "ex-info", .f = exInfo },

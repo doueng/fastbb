@@ -38,7 +38,7 @@
   "[(if nil 1 2) (if false 1 2) (if 0 1 2) (if \"\" 1 2) (if [] 1)]"}
  {:id :core-arith-nil,
   :layer :core,
-  :tags #{:numbers :errors},
+  :tags #{:errors :numbers},
   :program
   "(mapv (fn [f] (try (f) (catch Exception e [(str (type e)) (ex-message e)]))) [#(+ 1 nil) #(inc nil) #(< 1 nil) #(update {} :a inc) #(+ 1 \"a\")])"}
  {:id :core-special-do,
@@ -674,4 +674,9 @@
   :layer :core,
   :tags #{:lazy :exceptions},
   :program
-  "(let [n (atom 0) s (map #(do (swap! n inc) (if (= % 2) (throw (ex-info \"x\" {})) %)) (range 5))] [(try (doall s) (catch Exception e :threw)) (try (doall s) (catch Exception e :threw)) @n])"}]
+  "(let [n (atom 0) s (map #(do (swap! n inc) (if (= % 2) (throw (ex-info \"x\" {})) %)) (range 5))] [(try (doall s) (catch Exception e :threw)) (try (doall s) (catch Exception e :threw)) @n])"}
+ {:id :core-deftype-mutable-fields,
+  :layer :core,
+  :tags #{:types},
+  :program
+  "(deftype A [^:volatile-mutable v ^:unsynchronized-mutable w k] clojure.lang.IAtom (swap [_ f] (set! v (f v))) (swap [_ f x] (set! v (f v x))) clojure.lang.IDeref (deref [this] (set! w (inc w)) [v w k (let [q v] q) 'v])) (let [a (->A 0 10 :k)] [(swap! a inc) (swap! a + 1) @a @a])"}]

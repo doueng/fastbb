@@ -1223,7 +1223,31 @@
 
 (defn- munge-ns* [s] (apply str (map #(if (= % \-) \_ %) (str s))))
 (defn- field-binds* [this fields]
-  (mapcat (fn [f i] [f `(fastbb.impl/field* ~this ~i)]) fields (range)))
+  (mapcat (fn [f i] (when-not (or (:volatile-mutable (meta f)) (:unsynchronized-mutable (meta f)))
+                      [(with-meta f nil) `(fastbb.impl/field* ~this ~i)]))
+          fields (range)))
+(defn- mutable-walk*
+  ;; A method body with a deftype's mutable fields read from, and set! into,
+  ;; the instance itself, so a set! is seen by the next read. A local that
+  ;; shadows a mutable field's name is not told apart.
+  [this m form]
+  (let [w #(mutable-walk* this m %)]
+    (cond (and (seq? form) (= 'quote (first form))) form
+          (and (seq? form) (= 'set! (first form)) (contains? m (second form)))
+          `(fastbb.impl/set-field!* ~this ~(m (second form)) ~(w (nth form 2)))
+          (symbol? form) (if-let [i (m form)] `(fastbb.impl/field* ~this ~i) form)
+          (seq? form) (with-meta (apply list (map w form)) (meta form))
+          (map-entry? form) form
+          (vector? form) (with-meta (mapv w form) (meta form))
+          (map? form) (with-meta (into {} (map (fn [[k v]] [(w k) (w v)])) form) (meta form))
+          (set? form) (with-meta (into #{} (map w) form) (meta form))
+          :else form)))
+(defn- method-body* [this fields body]
+  (let [m (into {} (keep-indexed (fn [i f] (when (or (:volatile-mutable (meta f)) (:unsynchronized-mutable (meta f)))
+                                             [(with-meta f nil) i]))
+                                 fields))]
+    `(let [~@(field-binds* this fields)]
+       ~@(if (seq m) (map #(mutable-walk* this m %) body) body))))
 (defn- emit-type-impls* [cname fields specs]
   (mapcat (fn [[p fs]]
             (if (protocol-sym?* p)
@@ -1234,8 +1258,7 @@
                                          this (if (= this '_) (gensym "this") this)]
                                      [(keyword (name mname))
                                       `(fn [~this ~@(rest params)]
-                                         (let [~@(field-binds* this fields)]
-                                           ~@body))]))
+                                         ~(method-body* this fields body))]))
                                  fs)))]
               []))
           (parse-impls* specs)))
@@ -1249,8 +1272,7 @@
                                    (let [this (first params)
                                          this (if (= this '_) (gensym "this") this)]
                                      `([~this ~@(rest params)]
-                                       (let [~@(field-binds* this fields)]
-                                         ~@body))))
+                                       ~(method-body* this fields body))))
                                  arities))])
                   (group-by first ms)))))
 (defn- check-impls* [specs]
@@ -1297,10 +1319,11 @@
   (check-impls* specs)
   (check-map-type* specs)
   (let [cname (symbol (str (munge-ns* (ns-name *ns*)) "." tname))
+        mfields fields
         fields (vec (map #(with-meta % nil) fields))]
     `(do
-       (fastbb.impl/def-class* '~tname (fastbb.impl/set-methods* (fastbb.impl/make-record-class* '~cname '~fields false ~(iface-classes* specs)) ~(iface-methods* fields specs)))
-       ~@(emit-type-impls* tname fields specs)
+       (fastbb.impl/def-class* '~tname (fastbb.impl/set-methods* (fastbb.impl/make-record-class* '~cname '~fields false ~(iface-classes* specs)) ~(iface-methods* mfields specs)))
+       ~@(emit-type-impls* tname mfields specs)
        (defn ~(symbol (str "->" tname)) [~@fields] (new ~tname ~@fields))
        ~tname)))
 (defmacro reify [& specs]
