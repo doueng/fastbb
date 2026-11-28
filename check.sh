@@ -39,7 +39,16 @@ if [ -x build/fbb ]; then
       echo 'diff fastbb: results differ when the collector runs often'; exit 1
     fi
     echo 'gc stress: same results with FBB_GC_BUDGET_KB=256, namespace images mapped'
+    # Arena mode (FBB_ARENA=1, heap.zig): nothing collected, the same results.
+    FBB_ARENA=1 bb diff fastbb > /tmp/fastbb-diff-arena.txt
+    if ! diff <(grep -E '^(diff|failing)' /tmp/fastbb-diff.txt) <(grep -E '^(diff|failing)' /tmp/fastbb-diff-arena.txt); then
+      echo 'diff fastbb: results differ in arena mode'; exit 1
+    fi
+    echo 'arena: same results with FBB_ARENA=1'
   fi
+  # Flat values (lib_flat.zig) round-trip, and survive collections.
+  build/fbb test/runtime/flat.clj
+  FBB_GC_BUDGET_KB=256 build/fbb test/runtime/flat.clj
 else
   echo 'diff fastbb: not built (stage 1)'
 fi

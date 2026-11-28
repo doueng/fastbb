@@ -30,4 +30,11 @@
   :invariants ["neverStuck" "oneRunning" "exitWaitsForThreads" "countsNonDaemon" "noLostWakeup"]}
  {:file "fibers.qnt" :main "preemptive"}
  {:file "nsimage.qnt" :main "small" :states 19090
-  :invariants ["noEffectImaged" "closedUnderDeps" "exclusionClosed" "mappedHolds" "roundsBounded" "buildsBounded"]}]
+   :invariants ["noEffectImaged" "closedUnderDeps" "exclusionClosed" "mappedHolds" "roundsBounded" "buildsBounded"]}
+ {:file "heap.qnt" :main "small" :states 273
+  :invariants ["budgetHonest" "noEarlyCollection" "bitsPerObject" "withinHeap"]}
+ {:file "heap.qnt" :main "arenaMode" :states 51
+  :invariants ["arenaNeverCollects" "arenaSetsNoBits" "withinHeap"]}
+ {:file "heap.qnt" :main "unfixed"}
+ {:file "heap.qnt" :main "flat" :states 175
+  :invariants ["copiedOnce" "sameShape" "outMatchesCopied"]}]

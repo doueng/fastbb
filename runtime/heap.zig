@@ -189,12 +189,17 @@ pub fn seal() void {
     top = frontier;
     limit = frontier;
     hole_line = lines_per_block;
+    // The first hole's bytes count from here: left at its old value (0
+    // after an image maps), the first retireHole counted the whole address
+    // and every script collected once at its first 32 KB.
+    hole_start = top;
     allocated_bytes = 0;
     std.debug.assert(coll_lo >= image_end and coll_lo % block_bytes == 0);
 }
 
 /// Bytes the heap has handed out at least once, for FBB_STATS.
 pub fn used() usize {
+    if (arena) return std.mem.alignForward(usize, top, block_bytes) - heap_base;
     return frontier - heap_base;
 }
 
@@ -226,13 +231,31 @@ pub fn bytes(n: usize) err.Error![*]u8 {
     if (size > limit - top) return slowBytes(size);
     const p = top;
     top += size;
-    setBit(start_bits, granuleOf(p));
-    setBit(end_bits, granuleOf(p + size - granule_bytes));
+    if (!arena) {
+        setBit(start_bits, granuleOf(p));
+        setBit(end_bits, granuleOf(p + size - granule_bytes));
+    }
     return @ptrFromInt(p);
+}
+
+/// Arena mode (FBB_ARENA=1, docs/design.html step 17): the heap past the
+/// permanent region is one hole to its end, so allocation is a bump with
+/// no side bits and no block to find, nothing is ever collected, and exit
+/// frees it all. For a short script that knows it allocates less than the
+/// heap (FBB_HEAP_MB); one that runs out ends in OutOfMemoryError.
+pub var arena = false;
+
+/// After seal, instead of gc.enable.
+pub fn enterArena() void {
+    std.debug.assert(!gc.enabled() and top == frontier);
+    arena = true;
+    limit = end;
+    hole_start = top;
 }
 
 /// Out of line, so bytes stays a leaf that saves no registers.
 noinline fn slowBytes(size: usize) err.Error![*]u8 {
+    if (arena) return arenaOut();
     if (size >= large_bytes_min) return large(size);
     var attempt: u32 = 0;
     while (attempt < 3) : (attempt += 1) {
@@ -386,6 +409,18 @@ fn outOfMemory() err.Error {
     }
     std.debug.print("fbb: out of memory: the heap's {d} MB are used (FBB_HEAP_MB sets its size)\n", .{heap_len >> 20});
     std.posix.exit(1);
+}
+
+/// The arena's one hole is spent: its reserve joins the hole once, for
+/// the error's report, as outOfMemory gives it to a collected heap.
+fn arenaOut() err.Error![*]u8 {
+    if (!reserve_spent) {
+        reserve_spent = true;
+        end += reserve_bytes;
+        limit = end;
+        return err.outOfMemory();
+    }
+    return outOfMemory();
 }
 
 /// A new object of type T with extra trailing bytes, header set.

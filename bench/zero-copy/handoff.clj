@@ -1,0 +1,12 @@
+
+(require '[babashka.process :as p] '[clojure.edn :as edn] '[clojure.string :as str])
+(def fbb (first *command-line-args*))
+(defn t [f n] (f) (let [t0 (System/nanoTime)] (dotimes [_ n] (f)) (/ (- (System/nanoTime) t0) 1e6 n)))
+(def child-text "(print (pr-str (fastbb.flat/read \"/tmp/w352-router.flat\")))")
+(def child-flat "(let [v (fastbb.flat/read \"/tmp/w352-router.flat\") f (str \"/dev/shm/w352-\" (System/nanoTime) \".flat\")] (fastbb.flat/write f v) (print f))")
+(def child-none "(do (fastbb.flat/read \"/tmp/w352-router.flat\") (print 1))")
+(defn via-text [] (let [v (edn/read-string (:out (p/shell {:out :string} fbb "-e" child-text)))] (count v)))
+(defn via-flat [] (let [f (:out (p/shell {:out :string} fbb "-e" child-flat)) v (fastbb.flat/read f)] (fs/delete f) (count v)))
+(defn none [] (:out (p/shell {:out :string} fbb "-e" child-none)))
+(assert (= (via-text) (via-flat)))
+(println {:spawn-only (t none 10) :pr-str+pipe+read-string (t via-text 10) :flat-via-dev-shm (t via-flat 10)})

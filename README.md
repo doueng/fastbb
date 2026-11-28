@@ -22,6 +22,7 @@ babashka.process. docs/design.html, step 16, records each stage's numbers.
       fibers.qnt            layer (c): green threads, wakeups and the exit
       generated.qnt         bb model: one test per generated program, bb's answer
       samples.qnt           bb model: TLC over a few of those runs
+      heap.qnt              the collection budget, arena mode, flat values' copy
     corpus/                 programs and bb's golden outcomes
       core.edn              hand-written, one semantic point each
       mined.edn             from SCI's and bb's test suites (bb mine)
@@ -34,11 +35,15 @@ babashka.process. docs/design.html, step 16, records each stage's numbers.
       divergences.edn       where bb differs from JVM Clojure; the runtime follows bb
     usage/usage.edn         built-ins the person's code uses, counted (bb usage)
     bench/                  workloads, runtimes, budgets, bb's baseline, peakrss.c, hw/hw.c
+    bench/zero-copy/        step 17's spikes: flat values, /dev/shm hand-off, a daemon
     runtime/                the runtime (Zig, and Clojure in runtime/clj)
     build.zig               zig build -p build --release: build/fbb
     src/fastbb/             the harness (bb): diff, compat, bench, usage, corpus, model
     test/fastbb/gens/       generators only (test.check)
     test/fastbb/props/      properties only
+    test/runtime/flat.clj   fastbb.flat round trips (check.sh)
+
+FBB_ARENA=1 runs a script with no collection at all (docs/design.html, step 17).
 
 ## Commands
 
