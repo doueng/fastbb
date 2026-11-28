@@ -1,19 +1,118 @@
 ;; Where bb, the oracle, differs from JVM Clojure 1.12.6 (clojure -M on this
-;; machine, 2026-11-27). The new runtime follows bb in each, since the
-;; person's scripts run on bb; the Quint models follow bb too. A case listed
-;; here with :follow :clojure would be excluded from the bb comparison.
-[{:case :core-lazy-throw-ends :follow :bb
-  :bb "a lazy-seq thunk that throws is cached as the end of the seq; f never runs again"
-  :clojure "the thunk runs again, with its locals already cleared (NullPointerException)"
+;; machine, 2026-11-27), or a case tests bb's interpreter rather than the
+;; language. :follow :bb cases stay in the comparison: the new runtime follows
+;; bb there, since the person's scripts run on bb, and the Quint models do too.
+;; :follow :clojure (sci's internals and bugs) and :follow :neither cases are
+;; left out of bb diff's counts (fastbb.compat/report); the person agreed to
+;; this on 2026-11-28 (T249).
+[{:case :core-lazy-throw-ends,
+  :follow :bb,
+  :bb
+  "a lazy-seq thunk that throws is cached as the end of the seq; f never runs again",
+  :clojure
+  "the thunk runs again, with its locals already cleared (NullPointerException)",
   :model "model/quint/lazy.qnt, rules memoOnce and nothingPastEnd"}
- {:case :core-lazy-throw-chunk :follow :bb
-  :bb "a throw inside a chunked map loses the whole chunk: the seq ends where the chunk began"
+ {:case :core-lazy-throw-chunk,
+  :follow :bb,
+  :bb
+  "a throw inside a chunked map loses the whole chunk: the seq ends where the chunk began",
   :model "model/quint/lazy.qnt, chunked instance, throwChunkTest"}
- {:case :core-refer-clash :follow :bb
-  :bb "refer of a name the namespace already owns replaces the mapping silently"
-  :clojure "keeps the namespace's own var and prints REJECTED: attempt to replace interned var"
+ {:case :core-refer-clash,
+  :follow :bb,
+  :bb
+  "refer of a name the namespace already owns replaces the mapping silently",
+  :clojure
+  "keeps the namespace's own var and prints REJECTED: attempt to replace interned var",
   :model "model/quint/vars.qnt, referClashTest"}
- {:case :core-recur-not-tail :follow :bb
-  :bb "recur outside tail position is not refused when analysed; it fails at run time with ClassCastException"
-  :clojure "refused at compile time: Can only recur from tail position"
-  :model "model/quint/eval.qnt keeps recur in tail position (noRecurAcrossTry); the generator never makes the other"}]
+ {:case :core-recur-not-tail,
+  :follow :bb,
+  :bb
+  "recur outside tail position is not refused when analysed; it fails at run time with ClassCastException",
+  :clojure
+  "refused at compile time: Can only recur from tail position",
+  :model
+  "model/quint/eval.qnt keeps recur in tail position (noRecurAcrossTry); the generator never makes the other"}
+ {:case :mined-080e38a3,
+  :follow :clojure,
+  :bb
+  "sci internals: sci calls a record's 5-arity IAtom2 swap with 6 arguments"}
+ {:case :mined-0d401fe0,
+  :follow :clojure,
+  :bb
+  "sci internals: extend-type String Inst returns sci's MultiFn for inst-ms*"}
+ {:case :mined-128c13df,
+  :follow :clojure,
+  :bb
+  "sci internals: clojure.lang/deref is a sci multimethod with sci.impl.protocols/reified methods"}
+ {:case :mined-31615776,
+  :follow :clojure,
+  :bb
+  "sci internals: defmethod on clojure.lang/deref, sci's multimethod"}
+ {:case :mined-3f81034e,
+  :follow :clojure,
+  :bb
+  "sci internals: clojure.core/selector is a sci var visible from user code"}
+ {:case :mined-43894b27,
+  :follow :clojure,
+  :bb
+  "sci internals: inst-ms* is a sci multimethod, so defmethod on it works"}
+ {:case :mined-7748d433,
+  :follow :clojure,
+  :bb
+  "sci internals: sci passes a 5-arity IAtom swap's rest args unspread"}
+ {:case :mined-7d39fa40,
+  :follow :clojure,
+  :bb
+  "sci internals: defmethod on clojure.lang/deref, sci's multimethod"}
+ {:case :mined-995196f2,
+  :follow :clojure,
+  :bb
+  "sci internals: sci calls reify's 5-arity IAtom2 swap with 6 arguments"}
+ {:case :mined-9fd86cad,
+  :follow :clojure,
+  :bb
+  "sci internals: extend with clojure.lang/IDeref, sci's protocol name for the interface"}
+ {:case :mined-c4dc97c7,
+  :follow :clojure,
+  :bb
+  "sci internals: with fn excluded, sci reports No matching clause: fn"}
+ {:case :mined-c9df05e6,
+  :follow :clojure,
+  :bb
+  "sci internals: remove-all-methods on sci.impl.deftype/toString, a sci internal multimethod"}
+ {:case :mined-cfa68ba7,
+  :follow :clojure,
+  :bb
+  "sci internals: the arity error names sci.impl.for-macro/expand-for"}
+ {:case :core-ns-current,
+  :follow :clojure,
+  :bb
+  "sci bug: sci switches *ns* when it analyses the ns form, before the vector's first element runs; Clojure gives [\"user\" \"x.y\"]"}
+ {:case :mined-20a3bc11,
+  :follow :clojure,
+  :bb
+  "sci bug: lazy-seqs made in a recur loop all see the loop's last binding, (3 3 3); Clojure gives (0 1 2)"}
+ {:case :mined-3c5dc3c5,
+  :follow :clojure,
+  :bb
+  "sci bug: recur inside lazy-seq's body recurs to the thunk, so the seq is an Object"}
+ {:case :mined-6b7ebb5e,
+  :follow :clojure,
+  :bb
+  "sci bug: recur inside lazy-seq's body recurs to the thunk, so the seq is an Object"}
+ {:case :mined-728060b7,
+  :follow :clojure,
+  :bb
+  "sci bug: lazy-seqs made in a loop all see the loop's last binding, (3 3 3); Clojure gives (0 1 2)"}
+ {:case :mined-c5c7bcf5,
+  :follow :clojure,
+  :bb
+  "sci bug: recur in lazy-seq is checked against the thunk's arity, so (recur 1) passes analysis"}
+ {:case :mined-d6bb2de7,
+  :follow :clojure,
+  :bb
+  "sci bug: recur in lazy-seq is checked against the enclosing fn's arity"}
+ {:case :mined-b4231634,
+  :follow :neither,
+  :bb
+  "clojure.repl/source-fn finds clojure.core's own source, which fastbb does not carry"}]

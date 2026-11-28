@@ -302,12 +302,12 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case1625214602739884021/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case1996422150356166302/lib\"]",
   :out "",
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case17811953604363131925/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case2992963459280134452/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -344,7 +344,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x46a37164 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x24a9216c \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable

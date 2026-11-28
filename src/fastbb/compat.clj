@@ -57,10 +57,17 @@
     (println "golden:" (count g) "cases," (count (filter :skip (vals g))) "skipped"
              (frequencies (keep :skip (vals g))))))
 
+(defn excluded
+  "The ids corpus/divergences.edn leaves out of the comparison: those that
+  do not follow bb."
+  []
+  (set (keep #(when (not= :bb (:follow %)) (:case %)) (edn/read-string (slurp "corpus/divergences.edn")))))
+
 (defn report
   "Verdict counts and the compatible share per layer."
   [cs golden outcomes]
-  (let [rows (for [c cs :let [g (get golden (:id c))] :when (and g (not (:skip g)))]
+  (let [out (excluded)
+        rows (for [c cs :let [g (get golden (:id c))] :when (and g (not (:skip g)) (not (out (:id c))))]
                {:id (:id c) :layer (:layer c) :verdict (diff/verdict g (get outcomes (:id c)))})]
     {:layers (into (sorted-map)
                    (for [[layer rs] (group-by :layer rows)
