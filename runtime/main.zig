@@ -58,6 +58,7 @@ pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
     .{ .name = "babashka.classpath", .src = @embedFile("clj/babashka_classpath.clj") },
     .{ .name = "fastbb.watch", .src = @embedFile("clj/watch.clj") },
     .{ .name = "org.httpkit.server", .src = @embedFile("clj/httpkit_server.clj") },
+    .{ .name = "org.httpkit.client", .src = @embedFile("clj/httpkit_client.clj") },
     .{ .name = "bencode.core", .src = @embedFile("clj/bencode_core.clj") },
     .{ .name = "babashka.http-client", .src = @embedFile("clj/babashka_http_client.clj") },
     .{ .name = "babashka.http-client.internal", .src = @embedFile("clj/babashka_http_client_internal.clj") },

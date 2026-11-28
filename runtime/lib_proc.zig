@@ -229,6 +229,46 @@ pub fn canServe() bool {
     return watching();
 }
 
+// ---------------------------------------------------------------- signals
+// sun.misc.Signal/handle (clj/jdk.clj): the C handler writes the signal's
+// number to a self-pipe, which the script watches like a socket, so its
+// Clojure handler runs at the next wait, where bb's runs on a thread of its
+// own at once.
+
+var sig_pipe: [2]posix.fd_t = .{ -1, -1 };
+
+fn onSignal(sig: i32) callconv(.c) void {
+    const b = [1]u8{@intCast(sig & 0xff)};
+    _ = std.os.linux.write(sig_pipe[1], &b, 1);
+}
+
+/// (signal-catch* signum) -> the self-pipe's read end, after signum's
+/// handler is set to write to it.
+fn signalCatch(args: []Value) E!Value {
+    try arity(args, 1, "signal-catch*");
+    const sig = try intArg(args[0]);
+    if (sig <= 0 or sig >= 32 or sig == posix.SIG.KILL or sig == posix.SIG.STOP)
+        return err.throwf(.IllegalArgumentException, "Signal already used by VM or OS: {d}", .{sig});
+    if (sig_pipe[0] < 0) {
+        sig_pipe = posix.pipe2(.{ .CLOEXEC = true, .NONBLOCK = true }) catch return err.throwf(.IOException, "pipe failed", .{});
+    }
+    const act = posix.Sigaction{ .handler = .{ .handler = onSignal }, .mask = posix.sigemptyset(), .flags = posix.SA.RESTART };
+    posix.sigaction(@intCast(sig), &act, null);
+    return num.makeLong(sig_pipe[0]);
+}
+
+/// (signal-reset* signum ignore?): signum back to its default action, or
+/// ignored.
+fn signalReset(args: []Value) E!Value {
+    try arity(args, 2, "signal-reset*");
+    const sig = try intArg(args[0]);
+    if (sig <= 0 or sig >= 32 or sig == posix.SIG.KILL or sig == posix.SIG.STOP)
+        return err.throwf(.IllegalArgumentException, "Signal already used by VM or OS: {d}", .{sig});
+    const act = posix.Sigaction{ .handler = .{ .handler = if (args[1].truthy()) posix.SIG.IGN else posix.SIG.DFL }, .mask = posix.sigemptyset(), .flags = 0 };
+    posix.sigaction(@intCast(sig), &act, null);
+    return .nil;
+}
+
 /// (watch-fd* fd) and (unwatch-fd* fd): a server's sockets.
 fn watchFd(args: []Value) E!Value {
     try arity(args, 1, "watch-fd*");
@@ -650,6 +690,8 @@ pub const entries = [_]Entry{
     .{ .name = "pump-capture*", .f = pumpCapture, .internal = true },
     .{ .name = "pump-take*", .f = pumpTake, .internal = true },
     .{ .name = "watch-fd*", .f = watchFd, .internal = true },
+    .{ .name = "signal-catch*", .f = signalCatch, .internal = true },
+    .{ .name = "signal-reset*", .f = signalReset, .internal = true },
     .{ .name = "unwatch-fd*", .f = unwatchFd, .internal = true },
     .{ .name = "set-watch-hook*", .f = setWatchHook, .internal = true },
     .{ .name = "idle*", .f = idleF, .internal = true },

@@ -300,12 +300,12 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case8945963006224294388/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case1625214602739884021/lib\"]",
   :out "",
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case12769633288554628734/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case17811953604363131925/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -342,7 +342,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x77c40e35 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x46a37164 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -470,6 +470,11 @@
   :exit 0},
  :effects-httpkit-bind
  {:value "[:bind-exception :stopped]", :out "", :exit 0},
+ :effects-httpkit-client
+ {:value
+  "[200 \"hello\\n\" \"text/plain\" :get java.net.ConnectException [:cb 404] \"hello\\n\"]",
+  :out "",
+  :exit 0},
  :effects-httpkit-legacy-stop
  {:value "[true true nil]", :out "", :exit 0},
  :effects-httpkit-serve
@@ -599,6 +604,13 @@
  {:value "[\"one\" \"two\" true]", :out "", :exit 0},
  :effects-sequence-inflate
  {:value "[\"hello hello hello\" :zip]", :out "", :exit 0},
+ :effects-signal-external-kill
+ {:value "[\"SIGINT\"]", :out "", :exit 0},
+ :effects-signal-handle-raise
+ {:value "nil",
+  :out
+  "\"SIG_DFL\"\n[[\"USR1\" 10 \"SIGUSR1\"]]\n\"Unknown signal: NOPE\"\ntrue\n\"Unhandled signal: SIGUSR2\"\n\"SIG_IGN\"\n",
+  :exit 0},
  :effects-unix-socket-channel
  {:value "[\"echo:hi\" nil true :refused]", :out "", :exit 0},
  :gen-0000 {:value "#{15 -15}", :out "", :exit 0},

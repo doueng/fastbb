@@ -423,7 +423,8 @@
   [method uri headers body-bytes]
   (let [[status version hs bytes] (fastbb.impl/http-send* method (str uri) (vec (mapcat identity headers)) body-bytes)]
     {:status status
-     :version (java.net.http.HttpClient$Version/valueOf version)
+     ;; Java has no HTTP_1_0 and reports a 1.0 reply as HTTP_1_1.
+     :version (java.net.http.HttpClient$Version/valueOf (if (= version "HTTP_2") version "HTTP_1_1"))
      ;; Names lower-cased, as bb sees them: its HttpClient speaks HTTP/2,
      ;; whose header names are lower case, to the servers scripts call.
      :headers (new* HttpHeaders (headers-map (map (fn [[k v]] [(clojure.string/lower-case k) v]) (partition 2 hs))))

@@ -732,6 +732,8 @@
   f)
 (defn future-cancel [f] (if (future? (as-future* f)) false (.cancel f true)))
 (defn future-cancelled? [f] (if (future? (as-future* f)) false (.isCancelled f)))
+;; No agent threads run here, so there are none to stop.
+(defn shutdown-agents [] nil)
 (defmacro io! [& body] `(do ~@body))
 (defmacro locking [x & body] `(let [lockee# ~x] ~@body))
 (defmacro memfn [name & args] `(fn [target# ~@args] (. target# (~name ~@args))))

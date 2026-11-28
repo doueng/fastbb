@@ -378,3 +378,62 @@
 (def ^:private the-runtime (new* RuntimeImpl))
 
 (fastbb.impl/host-statics!* RuntimeImpl {"getRuntime" (fn [] the-runtime)})
+
+
+;; ---------------------------------------------------------------- signals
+
+(def ^:private signal-numbers
+  {"HUP" 1 "INT" 2 "QUIT" 3 "ILL" 4 "TRAP" 5 "ABRT" 6 "BUS" 7 "FPE" 8 "USR1" 10 "SEGV" 11
+   "USR2" 12 "PIPE" 13 "ALRM" 14 "TERM" 15 "CHLD" 17 "CONT" 18 "TSTP" 20 "TTIN" 21 "TTOU" 22
+   "URG" 23 "XCPU" 24 "XFSZ" 25 "VTALRM" 26 "PROF" 27 "WINCH" 28 "IO" 29 "PWR" 30 "SYS" 31})
+
+(def SignalHandler (fastbb.host/interface* "sun.misc.SignalHandler"))
+
+(defhost NativeSignalHandler "sun.misc.NativeSignalHandler" [ignore?]
+  {:ifaces [SignalHandler]}
+  (handle [_ _] (throw (UnsupportedOperationException. "invoking native signal handle not supported")))
+  (toString [_] (if ignore? "SIG_IGN" "SIG_DFL")))
+
+(def ^:private sig-dfl (new* NativeSignalHandler false))
+(def ^:private sig-ign (new* NativeSignalHandler true))
+(fastbb.impl/host-statics!* SignalHandler {"SIG_DFL" sig-dfl "SIG_IGN" sig-ign})
+
+(defhost Signal "sun.misc.Signal" [nm number]
+  {:new (fn [nm]
+          (let [n (signal-numbers nm)]
+            (when-not n (throw (IllegalArgumentException. (str "Unknown signal: " nm))))
+            (new* Signal nm n)))}
+  (getName [_] nm)
+  (getNumber [_] number)
+  (equals [_ o] (and (instance? Signal o) (= number (.getNumber o))))
+  (hashCode [_] number)
+  (toString [_] (str "SIG" nm)))
+
+;; Each signal's handler. A caught signal's number comes down the
+;; self-pipe of lib_proc.zig, read at the script's next wait.
+(def ^:private signal-handlers (volatile! {}))
+
+(defn- signals-ready! [fd]
+  (let [bs (fastbb.impl/fd-read* fd 64)]
+    (doseq [b (seq bs)
+            :let [n (long b) h (get @signal-handlers n)]
+            :when (and h (not (instance? NativeSignalHandler h)))]
+      (.handle h (new* Signal (some (fn [[k v]] (when (= v n) k)) signal-numbers) n)))))
+
+(defn- handle-signal [sig handler]
+  (let [n (.getNumber sig)
+        old (get @signal-handlers n sig-dfl)]
+    (if (instance? NativeSignalHandler handler)
+      (fastbb.impl/signal-reset* n (fastbb.impl/field* handler 0))
+      ((requiring-resolve 'fastbb.watch/watch!) (fastbb.impl/signal-catch* n) signals-ready!))
+    (vswap! signal-handlers assoc n handler)
+    old))
+
+(fastbb.impl/host-statics!* Signal {"handle" handle-signal
+                                    ;; As Java, only a signal with a handler of its own can be raised.
+                                    "raise" (fn [sig]
+                                              (let [h (get @signal-handlers (.getNumber sig))]
+                                                (when (or (nil? h) (instance? NativeSignalHandler h))
+                                                  (throw (IllegalArgumentException. (str "Unhandled signal: " sig))))
+                                                (fastbb.impl/proc-kill* (first (fastbb.impl/proc-self*)) (.getNumber sig))
+                                                nil))})

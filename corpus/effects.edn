@@ -637,4 +637,19 @@
   :layer :effects,
   :tags #{:io :process},
   :program
-  "(require '[babashka.process :as p] '[clojure.java.io :as io]) (let [pr (p/process [\"bash\" \"-c\" \"echo one; echo two; sleep 5; echo three\"]) r (io/reader (:out pr)) a (.readLine r) b (.readLine r) alive (.isAlive (:proc pr))] (p/destroy-tree pr) [a b alive])"}]
+  "(require '[babashka.process :as p] '[clojure.java.io :as io]) (let [pr (p/process [\"bash\" \"-c\" \"echo one; echo two; sleep 5; echo three\"]) r (io/reader (:out pr)) a (.readLine r) b (.readLine r) alive (.isAlive (:proc pr))] (p/destroy-tree pr) [a b alive])"}
+ {:id :effects-httpkit-client,
+  :layer :effects,
+  :tags #{:process :net},
+  :program
+  "(require '[babashka.process :as p] '[babashka.fs :as fs] '[org.httpkit.client :as c]) (spit \"a.txt\" \"hello\\n\") (let [port 18733 srv (p/process [\"python3\" \"-m\" \"http.server\" (str port) \"--bind\" \"127.0.0.1\"]) url (str \"http://127.0.0.1:\" port)] (loop [i 0] (when (and (< i 300) (:error @(c/get (str url \"/a.txt\") {:timeout 100}))) (Thread/sleep 20) (recur (inc i)))) (try (let [r @(c/get (str url \"/a.txt\") {:timeout 1000 :as :text}) e @(c/get \"http://127.0.0.1:1/\" {:timeout 300}) n @(c/get (str url \"/missing\") {} (fn [r] [:cb (:status r)]))] [(:status r) (:body r) (get-in r [:headers :content-type]) (get-in r [:opts :method]) (class (:error e)) n (String. (:body @(c/get (str url \"/a.txt\") {:as :byte-array})))]) (finally (p/destroy-tree srv))))"}
+ {:id :effects-signal-handle-raise,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(def got (atom [])) (prn (str (sun.misc.Signal/handle (sun.misc.Signal. \"USR1\") (reify sun.misc.SignalHandler (handle [_ s] (swap! got conj [(.getName s) (.getNumber s) (str s)])))))) (sun.misc.Signal/raise (sun.misc.Signal. \"USR1\")) (Thread/sleep 100) (prn @got) (prn (try (sun.misc.Signal. \"NOPE\") (catch IllegalArgumentException e (ex-message e)))) (prn (= sun.misc.SignalHandler/SIG_DFL (sun.misc.Signal/handle (sun.misc.Signal. \"USR2\") sun.misc.SignalHandler/SIG_IGN))) (prn (try (sun.misc.Signal/raise (sun.misc.Signal. \"USR2\")) (catch IllegalArgumentException e (ex-message e)))) (prn (str sun.misc.SignalHandler/SIG_IGN))"}
+ {:id :effects-signal-external-kill,
+  :layer :effects,
+  :tags #{:process},
+  :program
+  "(require '[babashka.process :as p]) (def got (atom [])) (sun.misc.Signal/handle (sun.misc.Signal. \"INT\") (reify sun.misc.SignalHandler (handle [_ s] (swap! got conj (str s))))) (let [pid (.pid (java.lang.ProcessHandle/current))] (p/shell \"kill\" \"-INT\" (str pid)) (loop [i 0] (when (and (< i 100) (empty? @got)) (Thread/sleep 20) (recur (inc i)))) @got)"}]
