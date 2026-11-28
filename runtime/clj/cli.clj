@@ -17,6 +17,16 @@
       (fastbb.impl/add-classpath* (str (java.io.File. dir ^String p))))
     cfg))
 
+(def ^:private input-form
+  (delay (edn/read {:eof nil} (java.io.PushbackReader. *in*))))
+
+(defn input
+  "bb's *input*: the first EDN form on stdin, read once, when first used."
+  []
+  @input-form)
+
+(intern 'user '*input* nil)
+
 (defn main!
   "bb -m: requires ns and applies its -main, or the fn ns/f names, to args."
   [target args]

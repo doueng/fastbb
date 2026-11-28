@@ -767,11 +767,23 @@
   (isOpen [_] (not (:closed @st)))
   (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil))
 
+;; A Unix domain socket's address: its path (Java 16).
+(defhost UnixDomainSocketAddress "java.net.UnixDomainSocketAddress" [path]
+  {:statics {"of" (fn [p] (new* UnixDomainSocketAddress (if (string? p) (java.nio.file.Paths/get p (into-array String [])) p)))}}
+  (getPath [_] path)
+  (equals [_ o] (and (instance? UnixDomainSocketAddress o) (= (str path) (str (.getPath o)))))
+  (hashCode [_] (hash (str path)))
+  (toString [_] (str path)))
+
 (defhost SocketChannelImpl "sun.nio.ch.SocketChannelImpl" [st]
   {:ifaces [java.io.Closeable]}
   (configureBlocking [this b] (vswap! st assoc :blocking b) this)
   (isBlocking [_] (:blocking @st true))
-  (connect [_ addr] (let [[h p] (endpoint addr)] (socket-connect! st h p 0) true))
+  (connect [_ addr]
+    (if (instance? UnixDomainSocketAddress addr)
+      (vswap! st assoc :fd (fastbb.impl/sock-connect-unix* (str (.getPath addr))) :unix (str (.getPath addr)))
+      (let [[h p] (endpoint addr)] (socket-connect! st h p 0)))
+    true)
   (finishConnect [_] true)
   (isConnected [_] (some? (:fd @st)))
   (setOption [this _ _] this)
@@ -793,6 +805,11 @@
   (getRemoteAddress [_] (InetSocketAddress. "127.0.0.1" (fastbb.impl/sock-port* (fd! st) false)))
   (isOpen [_] (not (:closed @st)))
   (close [_] (when-let [fd (:fd @st)] (fastbb.impl/sock-close* fd)) (vswap! st assoc :fd nil :closed true) nil))
+
+;; Streams over a channel: its socket's (blocking reads and writes).
+(def Channels (fastbb.impl/host-class* "java.nio.channels.Channels" nil [] [] {}))
+(fastbb.impl/host-statics!* Channels {"newInputStream" (fn [ch] (new* SocketInputStream (fastbb.impl/field* ch 0)))
+                                      "newOutputStream" (fn [ch] (new* SocketOutputStream (fastbb.impl/field* ch 0)))})
 
 (def ServerSocketChannel (fastbb.host/interface* "java.nio.channels.ServerSocketChannel"))
 (fastbb.impl/host-statics!* ServerSocketChannel {"open" (fn [] (new* ServerSocketChannelImpl (volatile! {:blocking true})))})

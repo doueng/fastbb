@@ -339,6 +339,24 @@ fn sockClose(args: []Value) E!Value {
     return .nil;
 }
 
+/// (sock-connect-unix* path) -> a descriptor connected to the Unix domain
+/// socket at path, blocking; SocketException when nothing listens there.
+fn sockConnectUnix(args: []Value) E!Value {
+    try arity(args, 1, "sock-connect-unix*");
+    const path = try strArg(args[0], "path");
+    const addr = std.net.Address.initUnix(path) catch return err.throwf(.SocketException, "Unix domain path too long", .{});
+    const fd = posix.socket(posix.AF.UNIX, posix.SOCK.STREAM | posix.SOCK.CLOEXEC, 0) catch
+        return err.throwf(.SocketException, "socket failed", .{});
+    errdefer posix.close(fd);
+    posix.connect(fd, &addr.any, addr.getOsSockLen()) catch |e| return err.throwf(.SocketException, "{s}", .{switch (e) {
+        error.FileNotFound => "No such file or directory",
+        error.ConnectionRefused => "Connection refused",
+        error.AccessDenied, error.PermissionDenied => "Permission denied",
+        else => @errorName(e),
+    }});
+    return num.makeLong(fd);
+}
+
 /// (sock-listen* host port backlog) -> a listening descriptor, with
 /// SO_REUSEADDR as Java's ServerSocket sets it.
 fn sockListen(args: []Value) E!Value {
@@ -422,6 +440,7 @@ pub const entries = [_]Entry{
     .{ .name = "sock-write*", .f = sockWrite, .internal = true },
     .{ .name = "sock-close*", .f = sockClose, .internal = true },
     .{ .name = "sock-listen*", .f = sockListen, .internal = true },
+    .{ .name = "sock-connect-unix*", .f = sockConnectUnix, .internal = true },
     .{ .name = "sock-port*", .f = sockPort, .internal = true },
     .{ .name = "sock-accept*", .f = sockAccept, .internal = true },
     .{ .name = "sock-ready*", .f = sockReady, .internal = true },

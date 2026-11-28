@@ -17,6 +17,7 @@ const eval = @import("eval.zig");
 const reader = @import("reader.zig");
 const classes = @import("classes.zig");
 const lib_host = @import("lib_host.zig");
+const lib_str = @import("lib_str.zig");
 const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
@@ -43,22 +44,31 @@ fn alloc(id: classes.Id, nfields: u32) E!*value.Record {
 }
 
 /// A source reader over text (a string), or over stdin when text is nil.
+/// Its fields: the text read in so far, the position in it, where more
+/// comes from (nil when the text is whole, 0 for stdin, else an
+/// InputStream written in Clojure), and the lines dropped with the text
+/// already read. A line or a character pulls only what it needs, so a
+/// reader over a socket or a pipe answers before the far end closes.
 pub fn source(id: classes.Id, body: Value) E!Value {
-    const r = try alloc(id, 2);
-    r.fields()[0] = body;
+    const r = try alloc(id, 4);
+    r.fields()[0] = if (body == .nil) try str.fromBytes("") else body;
     r.fields()[1] = Value.makeFix(0);
+    r.fields()[2] = if (body == .nil) Value.makeFix(0) else .nil;
+    r.fields()[3] = Value.makeFix(0);
     return Value.fromObj(r);
+}
+
+fn streamSource(id: classes.Id, stream: Value) E!Value {
+    const v = try source(id, try str.fromBytes(""));
+    v.as(value.Record).fields()[2] = stream;
+    return v;
 }
 
 /// A wrapper of class id around another reader.
 pub fn wrap(id: classes.Id, inner: Value) E!Value {
-    // An InputStream written in Clojure (clj/jdk.clj): read it all, as UTF-8.
-    if (!isReader(inner)) if (try rt.objMethod(inner, "readAllBytes")) |f| {
-        const bytes = try rt.callObjMethod(f, inner, &.{});
-        var b = str.Builder{};
-        for (bytes.as(value.Array).items()) |x| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(@import("num.zig").longOf(x)))))});
-        return source(id, try str.fromBytes(b.slice()));
-    };
+    // An InputStream written in Clojure (clj/jdk.clj), read as UTF-8 as
+    // the reader needs it.
+    if (!isReader(inner)) if (try rt.objMethod(inner, "readAllBytes")) |_| return streamSource(id, inner);
     if (!isReader(inner)) return err.throwf(.IllegalArgumentException, "No matching ctor found for class {s}", .{classes.get(id).name.as(value.Str).bytes()});
     const r = try alloc(id, 1);
     r.fields()[0] = inner;
@@ -73,20 +83,75 @@ fn src(v: Value) E!*value.Record {
         if (depth > 64) return err.throwf(.IllegalStateException, "reader wrapped too deep", .{});
         x = x.as(value.Record).fields()[0];
     }
-    const r = x.as(value.Record);
-    if (r.fields()[0] == .nil) r.fields()[0] = try readStdin();
-    return r;
+    return x.as(value.Record);
 }
 
-fn readStdin() E!Value {
+fn bytesOfArray(arr: Value, n: usize, b: *str.Builder) E!void {
+    for (arr.as(value.Array).items()[0..n]) |x| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(@import("num.zig").longOf(x)))))});
+}
+
+/// Pull more text into source r: one chunk, or everything left when all.
+/// A chunk drops the text before the position, so a long stream read line
+/// by line stays small; false once nothing more will come.
+fn pull(r: *value.Record, all: bool) E!bool {
+    const more = r.fields()[2];
+    if (more == .nil) return false;
+    const t = text(r);
+    const p = pos(r);
     var b = str.Builder{};
-    var buf: [65536]u8 = undefined;
-    while (true) {
-        const n = std.posix.read(0, &buf) catch break;
-        if (n == 0) break;
-        try b.append(buf[0..n]);
+    if (all) try b.append(t) else try b.append(t[p..]);
+    var got = false;
+    if (more.isFix()) {
+        var buf: [65536]u8 = undefined;
+        while (true) {
+            const n = std.posix.read(0, &buf) catch 0;
+            if (n == 0) {
+                r.fields()[2] = .nil;
+                break;
+            }
+            try b.append(buf[0..n]);
+            got = true;
+            if (!all) break;
+        }
+    } else if (all) {
+        const f = (try rt.objMethod(more, "readAllBytes")).?;
+        const bytes = try rt.callObjMethod(f, more, &.{});
+        try bytesOfArray(bytes, bytes.as(value.Array).items().len, &b);
+        r.fields()[2] = .nil;
+        got = true;
+    } else {
+        const f = (try rt.objMethod(more, "read")) orelse return err.throwf(.IllegalStateException, "stream has no read", .{});
+        const zeros = [_]u8{0} ** 8192;
+        const arr = try lib_str.byteArray(&zeros);
+        const n = @import("num.zig").longOf(try rt.callObjMethod(f, more, &.{arr}));
+        if (n < 0) {
+            r.fields()[2] = .nil;
+        } else {
+            try bytesOfArray(arr, @intCast(@min(n, 8192)), &b);
+            got = true;
+        }
     }
-    return b.toValue();
+    if (!all) {
+        r.fields()[3] = Value.makeFix(r.fields()[3].fix() + @as(i64, @intCast(std.mem.count(u8, t[0..p], "\n"))));
+        setPos(r, 0);
+    }
+    r.fields()[0] = try b.toValue();
+    return got or r.fields()[2] != .nil;
+}
+
+/// Source r with at least n bytes past its position, or all there is.
+fn need(r: *value.Record, n: usize) E!void {
+    while (text(r).len < pos(r) + n) if (!try pull(r, false)) return;
+}
+
+/// Source r with a newline past its position, or all there is.
+fn needLine(r: *value.Record) E!void {
+    while (std.mem.indexOfScalarPos(u8, text(r), pos(r), '\n') == null) if (!try pull(r, false)) return;
+}
+
+/// Source r with all its text read in.
+fn needAll(r: *value.Record) E!void {
+    while (try pull(r, true)) {}
 }
 
 fn text(r: *value.Record) []const u8 {
@@ -104,6 +169,7 @@ fn setPos(r: *value.Record, p: usize) void {
 /// The next line without its terminator, or nil at the end.
 pub fn readLine(v: Value) E!Value {
     const r = try src(v);
+    try needLine(r);
     const t = text(r);
     const p = pos(r);
     if (p >= t.len) return .nil;
@@ -117,9 +183,11 @@ pub fn readLine(v: Value) E!Value {
 /// The next character's code, or -1 at the end.
 fn readChar(v: Value) E!Value {
     const r = try src(v);
+    try need(r, 1);
+    if (pos(r) >= text(r).len) return Value.makeFix(-1);
+    try need(r, std.unicode.utf8ByteSequenceLength(text(r)[pos(r)]) catch 1);
     const t = text(r);
     const p = pos(r);
-    if (p >= t.len) return Value.makeFix(-1);
     const n = std.unicode.utf8ByteSequenceLength(t[p]) catch 1;
     const end = @min(t.len, p + n);
     const cp = std.unicode.utf8Decode(t[p..end]) catch t[p];
@@ -146,6 +214,7 @@ fn readForm(v: Value, eof: Value, features: Value, preserve: bool) E!Value {
 fn readFormWith(v: Value, eof: Value, cfg: reader.Reader) E!Value {
     if (!isReader(v)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.io.PushbackReader", .{"value"});
     const r = try src(v);
+    try needAll(r);
     const t = text(r);
     const p = pos(r);
     var rd = cfg;
@@ -174,12 +243,16 @@ pub fn method(target: Value, name: []const u8, args: []Value) E!?Value {
         const t = text(r);
         const p = pos(r);
         // readLine also counts a last line that ends the text.
-        const tail: usize = if (p > 0 and p == t.len and t[p - 1] != '\n') 1 else 0;
-        return Value.makeFix(@intCast(std.mem.count(u8, t[0..p], "\n") + tail));
+        const tail: usize = if (p > 0 and p == t.len and t[p - 1] != '\n' and r.fields()[2] == .nil) 1 else 0;
+        return Value.makeFix(@as(i64, @intCast(std.mem.count(u8, t[0..p], "\n") + tail)) + r.fields()[3].fix());
     }
     if (eqs(u8, name, "ready") and args.len == 0) {
         const r = try src(target);
-        return Value.bool_(pos(r) < text(r).len);
+        if (pos(r) < text(r).len) return Value.bool_(true);
+        const more = r.fields()[2];
+        if (more == .nil or more.isFix()) return Value.bool_(false);
+        const f = (try rt.objMethod(more, "available")) orelse return Value.bool_(false);
+        return Value.bool_(@import("num.zig").longOf(try rt.callObjMethod(f, more, &.{})) > 0);
     }
     return null;
 }
@@ -279,6 +352,7 @@ fn readerRest(args: []Value) E!Value {
     try arity(args, 1, 1, "reader-rest*");
     if (!isReader(args[0])) return err.throwf(.IllegalArgumentException, "Cannot open <{s}> as a Reader.", .{"value"});
     const r = try src(args[0]);
+    try needAll(r);
     const t = text(r);
     const p = pos(r);
     setPos(r, t.len);

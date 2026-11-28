@@ -627,4 +627,14 @@
   :layer :effects,
   :tags #{:streams},
   :program
-  "(let [bs (.getBytes \"hello hello hello\") o (java.io.ByteArrayOutputStream.) d (java.util.zip.DeflaterOutputStream. o)] (.write d bs) (.close d) (let [z (.toByteArray o)] [(String. (.readAllBytes (java.util.zip.InflaterInputStream. (java.io.SequenceInputStream. (java.io.ByteArrayInputStream. (java.util.Arrays/copyOfRange z 0 5)) (java.io.ByteArrayInputStream. (java.util.Arrays/copyOfRange z 5 (alength z))))))) (try (.read (java.util.zip.InflaterInputStream. (java.io.ByteArrayInputStream. (byte-array [1 2 3])))) (catch java.util.zip.ZipException _ :zip))]))"}]
+  "(let [bs (.getBytes \"hello hello hello\") o (java.io.ByteArrayOutputStream.) d (java.util.zip.DeflaterOutputStream. o)] (.write d bs) (.close d) (let [z (.toByteArray o)] [(String. (.readAllBytes (java.util.zip.InflaterInputStream. (java.io.SequenceInputStream. (java.io.ByteArrayInputStream. (java.util.Arrays/copyOfRange z 0 5)) (java.io.ByteArrayInputStream. (java.util.Arrays/copyOfRange z 5 (alength z))))))) (try (.read (java.util.zip.InflaterInputStream. (java.io.ByteArrayInputStream. (byte-array [1 2 3])))) (catch java.util.zip.ZipException _ :zip))]))"}
+ {:id :effects-unix-socket-channel,
+  :layer :effects,
+  :tags #{:process :net},
+  :program
+  "(require '[babashka.process :as p] '[babashka.fs :as fs]) (let [sock (str (fs/absolutize \"s.sock\")) srv (p/process [\"python3\" \"-c\" (str \"import socket\\ns=socket.socket(socket.AF_UNIX)\\ns.bind('\" sock \"')\\ns.listen(1)\\nc,_=s.accept()\\nd=c.recv(100)\\nc.sendall(b'echo:'+d)\\nc.close()\")])] (loop [i 0] (when (and (< i 300) (not (fs/exists? sock))) (Thread/sleep 10) (recur (inc i)))) (with-open [ch (java.nio.channels.SocketChannel/open (java.net.UnixDomainSocketAddress/of sock))] (let [out (java.nio.channels.Channels/newOutputStream ch) in (java.io.BufferedReader. (java.io.InputStreamReader. (java.nio.channels.Channels/newInputStream ch) \"UTF-8\"))] (.write out (.getBytes \"hi\\n\" \"UTF-8\")) [(.readLine in) (.readLine in) (= (str (java.net.UnixDomainSocketAddress/of sock)) sock) (try (java.nio.channels.SocketChannel/open (java.net.UnixDomainSocketAddress/of \"nothing.sock\")) (catch java.io.IOException e :refused))])))"}
+ {:id :effects-reader-streams-child-lines,
+  :layer :effects,
+  :tags #{:io :process},
+  :program
+  "(require '[babashka.process :as p] '[clojure.java.io :as io]) (let [pr (p/process [\"bash\" \"-c\" \"echo one; echo two; sleep 5; echo three\"]) r (io/reader (:out pr)) a (.readLine r) b (.readLine r) alive (.isAlive (:proc pr))] (p/destroy-tree pr) [a b alive])"}]

@@ -284,6 +284,13 @@ fn analyzeSymbol(form: Value, ctx: *FnCtx) E!*Node {
         if (v.root != .unbound and v.meta != .nil and v.meta.isObj()) {
             if (try coll.mapFind(v.meta, try ns.kw("const"))) |c| if (c.*.truthy()) return constant(v.root);
         }
+        // bb's user/*input*: stdin read as EDN when first evaluated
+        // (fastbb.cli/input), so a script that never names it reads nothing.
+        if (std.mem.eql(u8, ns.symName(Value.fromObj(v.sym)), "*input*") and std.mem.eql(u8, ns.nsName(v.ns), "user")) {
+            if (ns.findNs(try ns.intern(null, "fastbb.cli"))) |cli| if (ns.lookup(cli, try ns.intern(null, "input"))) |f| if (f.is(.var_)) {
+                return node(.{ .invoke = .{ .f = try node(.{ .var_ref = f.as(value.Var) }), .args = &.{} } });
+            };
+        }
         return node(.{ .var_ref = v });
     }
     return constant(g);

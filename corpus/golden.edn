@@ -300,12 +300,12 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case7516841160018794857/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case8945963006224294388/lib\"]",
   :out "",
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case16162701070142271017/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case12769633288554628734/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -342,7 +342,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x6bcb3ac1 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x77c40e35 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -595,8 +595,12 @@
   :exit 0},
  :effects-proc-shutdown-hook
  {:value ":ok", :out "main\nhook ran\n", :exit 0},
+ :effects-reader-streams-child-lines
+ {:value "[\"one\" \"two\" true]", :out "", :exit 0},
  :effects-sequence-inflate
  {:value "[\"hello hello hello\" :zip]", :out "", :exit 0},
+ :effects-unix-socket-channel
+ {:value "[\"echo:hi\" nil true :refused]", :out "", :exit 0},
  :gen-0000 {:value "#{15 -15}", :out "", :exit 0},
  :gen-0001 {:value "1.5", :out "", :exit 0},
  :gen-0002 {:value "12", :out "", :exit 0},
