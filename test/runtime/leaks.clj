@@ -1,8 +1,10 @@
 ;; What a long-running fbb must give back (check.sh runs this with a small
 ;; collection budget, FBB_GC_BUDGET_KB=4096). fbb has no finalizers, and the
 ;; bbh controller grew by 150 MB an hour on fastbb (83 MB flat on bb):
-;;  - a compiled regex's PCRE2 code and match data were never freed; a
-;;    re-matches on a fresh pattern held 22 KB, an fs/glob 65 KB;
+;;  - a compiled regex's PCRE2 code and match data are never freed (freeing
+;;    the unmarked ones crashed bbh's suite), so they are kept small: one
+;;    match data for all (a pattern's own held 20 KB of frames) and one
+;;    compile per source and flags;
 ;;  - a child's stdin pipe stayed open after it exited (p/sh: one descriptor
 ;;    per call), and so did a stdout or stderr nobody read;
 ;;  - /proc/self/pagemap was opened without close-on-exec, so each child
@@ -29,11 +31,24 @@
 (dorun (map #(re-matches % "k1") kept))
 
 (let [before (rss-mb)]
-  (dotimes [i 20000] (re-matches (re-pattern (str "a" i "b")) "xa1b"))
-  (dotimes [i 2000] (load-string "(re-matches #\"a\\d+b\" \"a1b\")"))
+  (dotimes [i 40000] (re-matches (re-pattern (str "a" (mod i 7) "b")) "xa1b"))
   (let [grew (- (rss-mb) before)]
-    ;; Before the fix: 22000 patterns of about 22 KB each, over 400 MB.
-    (check "dead regexes are freed" (< grew 120) (str "RSS grew " grew " MB"))))
+    ;; Before: 40000 patterns of about 22 KB each, over 800 MB.
+    (check "a repeated pattern shares its compiled code" (< grew 30) (str "RSS grew " grew " MB"))))
+
+(let [before (rss-mb)]
+  (dotimes [i 20000] (re-matches (re-pattern (str "a" i "b")) "xa1b"))
+  (let [grew (- (rss-mb) before)]
+    ;; About 1 KB each now; 22 KB with a match data of their own.
+    (check "a distinct pattern costs its code alone" (< grew 60) (str "RSS grew " grew " MB"))))
+
+(check "patterns share one match data safely"
+       ;; The last: a replacement fn that matches again, inside the outer match.
+       (= [["ac" "a" nil "c"] ["1" "22" "333"] "aXbX" ["a" "b" "" "c"] "x1[\"1\" \"1\"]y2[\"2\" \"2\"]"]
+          [(re-matches #"(a)(b)?(c)" "ac") (re-seq #"\d+" "a1b22c333") (str/replace "a1b2" #"\d" "X")
+           (str/split "a,b,,c" #",")
+           (str/replace "x1y2" #"(\d)" (fn [[_ d]] (str (re-find #"\d" d) (re-find #"(\d)" (str d d)))))])
+       "a match clobbered another's groups")
 
 (check "live regexes still match"
        (and (= ["k7" ""] (re-matches (nth kept 7) "k7"))

@@ -369,7 +369,7 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case15724188398231962967/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case15411810734733913912/lib\"]",
   :out "",
   :exit 0},
  :effects-cli-system-property
@@ -442,7 +442,7 @@
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case15714676134165472133/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case10021053210630799146/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -479,7 +479,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x45b4c148 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0xf069215 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -819,6 +819,11 @@
  {:value "[:io \"broken\"]", :out "", :exit 0},
  :effects-reader-streams-child-lines
  {:value "[\"one\" \"two\" true]", :out "", :exit 0},
+ :effects-regex-shared-match-data
+ {:value
+  "[[\"ac\" \"a\" nil \"c\"] (\"1\" \"22\" \"333\") \"x1[\\\"1\\\" \\\"1\\\"]y2[\\\"2\\\" \\\"2\\\"]\" [[\"0\" \"0\"] [\"1\" \"1\"] [\"2\" \"2\"] [\"0\" \"0\"] [\"1\" \"1\"] [\"2\" \"2\"]]]",
+  :out "",
+  :exit 0},
  :effects-scheduled-executor
  {:value "[true true 1 0 true]", :out "", :exit 0},
  :effects-sci-context-var-prints-as-sci
@@ -838,6 +843,11 @@
   :exit 0},
  :effects-slurp-malformed-utf8
  {:value "[5 [104 65533 105 65533 10] \"i�\" 1]", :out "", :exit 0},
+ :effects-str-of-collections-is-readable
+ {:value
+  "[\"[\\\"a\\\" \\\\b]\" \"(\\\"a\\\")\" \"{:a \\\"b\\\"}\" \"[\\\"a\\\"]\" \"#{\\\"a\\\"}\" \":kx12.5true\" \"[a]\" \"[1 2 3]\" \"{:a/b 1}\"]",
+  :out "",
+  :exit 0},
  :effects-system-in-bytes
  {:value "\"[\\\"fir\\\" [-1 0 7]]\\n\"", :out "", :exit 0},
  :effects-test-check-seeded

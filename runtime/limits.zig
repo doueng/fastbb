@@ -148,6 +148,11 @@ pub const regex_match_steps_max: u32 = 10_000_000;
 /// Capture groups of one pattern.
 pub const regex_groups_max: u32 = 255;
 
+/// Distinct patterns (source and flags) whose compiled code is shared by
+/// every Regex of that pattern (regex.zig, interned); past it, a pattern is
+/// compiled for itself.
+pub const regex_interned_max: u32 = 65_536;
+
 /// Split pieces trimmed on the stack before falling back to conj.
 pub const regex_split_inline: u32 = 256;
 

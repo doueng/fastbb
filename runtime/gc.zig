@@ -114,8 +114,6 @@ pub noinline fn collect() void {
     scanRange(sp, stack_hi);
     scanRoots();
     drain();
-    // Before the sweep turns this mark into the allocation bits.
-    @import("regex.zig").freeDead(&marked);
     const live = sweep();
     heap.budget_bytes = @max(budget_min, live);
     collections += 1;

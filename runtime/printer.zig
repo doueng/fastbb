@@ -129,7 +129,9 @@ pub fn strOf(b: *B, v: Value) E!void {
         const h = try @import("eq.zig").hasheq(v);
         return b.print("{x}", .{h});
     }
-    var ctx = Ctx{ .readably = false, .length = null, .level = null };
+    // A collection's toString prints readably, whatever the print vars say,
+    // as bb's: (str ["a"]) is ["a"], strings inside quoted.
+    var ctx = Ctx{ .readably = @import("builtins.zig").isColl(v), .length = null, .level = null };
     return pr(b, v, &ctx);
 }
 

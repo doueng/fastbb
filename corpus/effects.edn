@@ -1055,4 +1055,14 @@
   :layer :effects,
   :tags #{:threads},
   :program
-  "(let [p (java.util.concurrent.Executors/newFixedThreadPool 2) live (atom 0) peak (atom 0)\n      fs (mapv (fn [i] (.submit p ^Callable (fn [] (swap! live inc) (swap! peak max @live) (Thread/sleep 2) (swap! live dec) i))) (range 300))\n      s (java.util.concurrent.Executors/newSingleThreadExecutor) order (atom [])\n      gs (mapv (fn [i] (.submit s ^Callable (fn [] (Thread/sleep (rand-int 2)) (swap! order conj i)))) (range 50))]\n  (run! #(.get %) gs)\n  (.shutdown p) (.shutdown s)\n  [(reduce + (map #(.get %) fs)) @peak (= @order (range 50)) (.awaitTermination p 5 java.util.concurrent.TimeUnit/SECONDS) (.isTerminated s)])"}]
+  "(let [p (java.util.concurrent.Executors/newFixedThreadPool 2) live (atom 0) peak (atom 0)\n      fs (mapv (fn [i] (.submit p ^Callable (fn [] (swap! live inc) (swap! peak max @live) (Thread/sleep 2) (swap! live dec) i))) (range 300))\n      s (java.util.concurrent.Executors/newSingleThreadExecutor) order (atom [])\n      gs (mapv (fn [i] (.submit s ^Callable (fn [] (Thread/sleep (rand-int 2)) (swap! order conj i)))) (range 50))]\n  (run! #(.get %) gs)\n  (.shutdown p) (.shutdown s)\n  [(reduce + (map #(.get %) fs)) @peak (= @order (range 50)) (.awaitTermination p 5 java.util.concurrent.TimeUnit/SECONDS) (.isTerminated s)])"}
+ {:id :effects-str-of-collections-is-readable,
+  :layer :effects,
+  :tags #{:print},
+  :program
+  "(binding [*print-readably* nil] [(str [\"a\" \\b]) (str '(\"a\")) (str {:a \"b\"}) (.toString [\"a\"]) (str #{\"a\"}) (str :k 'x 1 2.5 nil true) (str (java.util.ArrayList. [\"a\"])) (binding [*print-length* 1] (str [1 2 3])) (binding [*print-namespace-maps* true] (str {:a/b 1}))])"}
+ {:id :effects-regex-shared-match-data,
+  :layer :effects,
+  :tags #{:regex},
+  :program
+  "(require '[clojure.string :as str]) [(re-matches #\"(a)(b)?(c)\" \"ac\") (re-seq #\"\\d+\" \"a1b22c333\") (str/replace \"x1y2\" #\"(\\d)\" (fn [[_ d]] (str (re-find #\"\\d\" d) (re-find #\"(\\d)\" (str d d))))) (mapv #(re-find (re-pattern (str \"(\" (mod % 3) \")\")) \"012\") (range 6))]"}]

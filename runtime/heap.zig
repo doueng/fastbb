@@ -264,12 +264,6 @@ noinline fn slowBytes(size: usize) err.Error![*]u8 {
     return outOfMemory();
 }
 
-/// Memory outside the heap that only a collection gives back (a compiled
-/// regex's PCRE2 code) counts against the budget like heap bytes.
-pub fn chargeExternal(n: usize) void {
-    allocated_bytes +|= n;
-}
-
 /// Count what the current hole handed out against the collection budget.
 pub fn retireHole() void {
     std.debug.assert(top >= hole_start and top <= limit);
