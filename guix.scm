@@ -6,6 +6,12 @@
 ;; nothing calls it in place of bb.
 (use-modules (guix packages)
              (guix gexp)
+             (guix monads)
+             (guix store)
+             (guix platform)
+             (guix search-paths)
+             (guix build-system)
+             (guix build-system gnu)
              (guix build-system zig)
              ((guix licenses) #:prefix license:)
              (gnu packages compression)
@@ -15,6 +21,66 @@
              (ice-9 match))
 
 (define %source-dir (dirname (current-filename)))
+
+;; zig-build-system, but built here, never offloaded: the build runs fbb to
+;; dump its core image, and fbb is compiled for the M1 (-Dcpu=apple_m1), so
+;; on the Neoverse offload builder it dies of an illegal instruction.
+;; zig-build of (guix build-system zig) with #:local-build? #t, which the
+;; daemon honours as preferLocalBuild.
+(define* (local-zig-build name inputs
+                          #:key source (tests? #t) (test-target #f)
+                          (parallel-build? #t) (parallel-tests? #t)
+                          (install-source? #t) (skip-build? #f)
+                          (zig-build-target #f) (zig-build-flags ''())
+                          (zig-test-flags ''()) (zig-release-type #f)
+                          (phases '%standard-phases) (outputs '("out"))
+                          (search-paths '()) (system (%current-system))
+                          (guile #f)
+                          (imported-modules `((guix build zig-build-system)
+                                              (guix build zig-utils)
+                                              ,@%default-gnu-imported-modules))
+                          (modules '((guix build zig-build-system)
+                                     (guix build utils))))
+  (define builder
+    (with-imported-modules imported-modules
+      #~(begin
+          (use-modules #$@(sexp->gexp modules))
+          (zig-build #:name #$name
+                     #:source #+source
+                     #:system #$system
+                     #:test-target #$test-target
+                     #:parallel-build? #$parallel-build?
+                     #:parallel-tests? #$parallel-tests?
+                     #:install-source? #$install-source?
+                     #:skip-build? #$skip-build?
+                     #:zig-build-flags #$zig-build-flags
+                     #:zig-build-target
+                     (or #$zig-build-target
+                         #$(platform-target (lookup-platform-by-system system)))
+                     #:zig-test-flags #$zig-test-flags
+                     #:zig-release-type #$zig-release-type
+                     #:tests? #$(and tests? (not skip-build?))
+                     #:phases #$phases
+                     #:outputs #$(outputs->gexp outputs)
+                     #:search-paths '#$(sexp->gexp
+                                        (map search-path-specification->sexp
+                                             search-paths))
+                     #:inputs #$(input-tuples->gexp inputs)))))
+  (mlet %store-monad ((guile (package->derivation
+                              (or guile (@* (gnu packages commencement) guile-final))
+                              system #:graft? #f)))
+    (gexp->derivation name builder
+                      #:system system
+                      #:local-build? #t
+                      #:guile-for-build guile)))
+
+(define local-zig-build-system
+  (build-system
+    (inherit zig-build-system)
+    (name 'local-zig)
+    (lower (lambda args
+             (let ((b (apply (build-system-lower zig-build-system) args)))
+               (and b (bag (inherit b) (build local-zig-build))))))))
 
 (define (source-file? file stat)
   ;; The checkout without build products, caches or VCS state.
@@ -27,7 +93,7 @@
     (source (local-file %source-dir "fastbb-checkout"
                         #:recursive? #t
                         #:select? source-file?))
-    (build-system zig-build-system)
+    (build-system local-zig-build-system)
     (arguments
      (list
       #:zig zig-0.15
