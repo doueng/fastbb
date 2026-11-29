@@ -9,6 +9,20 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# The oracle is Babashka: bb's answers are the golden ones. Where the
+# profile's bb is fastbb (T256), FASTBB_ORACLE names Babashka: bb-real when
+# installed, else built from the guix checkout (engstrand packages babashka).
+if [ -z "${FASTBB_ORACLE:-}" ] && bb -e "(System/exit (if (find-ns 'fastbb.impl) 0 1))"; then
+  if command -v bb-real >/dev/null; then
+    FASTBB_ORACLE=$(command -v bb-real)
+  else
+    FASTBB_ORACLE=$(guix build -L "${GUIX_DIR:-$HOME/guix}/modules" \
+      -e '(@ (engstrand packages babashka) babashka)')/bin/bb
+  fi
+fi
+export FASTBB_ORACLE
+echo "== oracle: ${FASTBB_ORACLE:-bb}"
+
 mkdir -p bench/bin
 if [ ! bench/bin/peakrss -nt bench/peakrss.c ]; then
   gcc -O2 -Wall -Wextra -Werror -o bench/bin/peakrss bench/peakrss.c

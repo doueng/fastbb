@@ -852,10 +852,46 @@
 (def Executor (fastbb.host/interface* "java.util.concurrent.Executor"))
 (def ExecutorServiceIface (fastbb.host/interface* "java.util.concurrent.ExecutorService"))
 
-;; Each task runs in a fiber of its own, so a pool's size bounds nothing.
+;; A pool without :max runs each task in a fiber of its own. One with :max
+;; (newFixedThreadPool, newSingleThreadExecutor) queues its tasks and runs at
+;; most :max at once, in submission order, as Java's workers take them from
+;; their queue (a vector: fastbb's PersistentQueue/EMPTY is the empty list):
+;; a fixed pool of 4 given 2000 tasks runs 4 children at a time,
+;; not 2000 fibers, and a single thread runs its tasks one after another.
+(defn- pool-take! [st]
+  (let [q (:queue @st)]
+    (when (seq q)
+      (vswap! st assoc :queue (subvec q 1))
+      (nth q 0))))
+
+(defn- pool-worker [st]
+  (fastbb.impl/fiber-spawn*
+   (fn []
+     (try (loop []
+            (when-let [t (pool-take! st)]
+              (try (run-task! t) (finally (vswap! st update :live dec) (wake! st)))
+              (recur)))
+          (finally (vswap! st update :workers dec))))
+   true false))
+
 (defn- pool-task [st f]
   (vswap! st update :live (fnil inc 0))
-  (async-task FutureTask f (fn [] (vswap! st update :live dec) (wake! st))))
+  (if-let [mx (:max @st)]
+    (let [t (volatile! {:task f})]
+      (vswap! st update :queue (fnil conj []) t)
+      (when (< (:workers @st 0) mx)
+        (vswap! st update :workers (fnil inc 0))
+        (pool-worker st))
+      (new* FutureTask t))
+    (async-task FutureTask f (fn [] (vswap! st update :live dec) (wake! st)))))
+
+(defn- pool-drop!
+  "shutdownNow: the queued tasks, which will not run, as a list."
+  [st]
+  (let [q (:queue @st)]
+    (vswap! st #(-> % (assoc :queue []) (update :live - (count q))))
+    (doseq [t q] (vreset! t {:cancelled true}) (wake! t))
+    (java.util.ArrayList. ^java.util.Collection (vec q))))
 
 (defn- delayed
   "schedule: task after delay, in a fiber of its own; a cancel meanwhile
@@ -910,7 +946,7 @@
   (scheduleAtFixedRate [_ task delay period unit] (periodic st task delay period unit))
   (scheduleWithFixedDelay [_ task delay period unit] (periodic st task delay period unit))
   (shutdown [_] (vswap! st assoc :shutdown true) (wake! st) nil)
-  (shutdownNow [_] (vswap! st assoc :shutdown true) (wake! st) (java.util.ArrayList.))
+  (shutdownNow [_] (vswap! st assoc :shutdown true) (let [l (pool-drop! st)] (wake! st) l))
   (isShutdown [_] (boolean (:shutdown @st)))
   (isTerminated [_] (boolean (and (:shutdown @st) (zero? (:live @st 0)))))
   (awaitTermination [_ timeout unit] (await! st #(and (:shutdown @st) (zero? (:live @st 0))) (time-unit-ms unit timeout)))
@@ -927,11 +963,12 @@
 (defexecutor ScheduledThreadPoolExecutor "java.util.concurrent.ScheduledThreadPoolExecutor")
 
 (defn- executor [& _] (new* ExecutorService (volatile! {:live 0})))
+(defn- bounded-executor [n & _] (new* ExecutorService (volatile! {:live 0 :max (max 1 (long n))})))
 
 (defhost Executors "java.util.concurrent.Executors" []
   {:statics {"newCachedThreadPool" executor
-             "newFixedThreadPool" executor
-             "newSingleThreadExecutor" executor
+             "newFixedThreadPool" bounded-executor
+             "newSingleThreadExecutor" (fn [& _] (bounded-executor 1))
              "newWorkStealingPool" executor
              "newVirtualThreadPerTaskExecutor" executor
              "newThreadPerTaskExecutor" executor

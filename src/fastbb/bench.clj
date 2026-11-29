@@ -13,7 +13,16 @@
 
 (defn read-edn [path] (edn/read-string (slurp path)))
 
-(defn runtimes [] (read-edn "bench/runtimes.edn"))
+(defn runtimes
+  "bench/runtimes.edn, with the oracle's bb, there and in :mutant, replaced
+  by FASTBB_ORACLE when it is set: where bb is fastbb, it names Babashka."
+  []
+  (let [rs (read-edn "bench/runtimes.edn")
+        oracle (System/getenv "FASTBB_ORACLE")]
+    (if (str/blank? oracle)
+      rs
+      (reduce (fn [rs id] (-> rs (assoc-in [id :cmd 0] oracle) (assoc-in [id :bin] oracle)))
+              rs [:bb :mutant]))))
 
 (defn available?
   [{:keys [bin]}]
@@ -133,7 +142,7 @@
   hardly slows; fib is CPU-bound, so it shows when the performance cores are
   taken."
   [baseline]
-  (let [ratio (fn [id file] (/ (:median-ms (wall-ms ["bb" file] "." 10)) (get-in baseline [id :median-ms])))]
+  (let [ratio (fn [id file] (/ (:median-ms (wall-ms [(first (:cmd (:bb (runtimes)))) file] "." 10)) (get-in baseline [id :median-ms])))]
     (max 1.0 (ratio :hello "bench/programs/hello.clj") (ratio :fib "bench/programs/fib.clj"))))
 
 (defn check-budgets
@@ -162,7 +171,7 @@
       (let [res (measure :bb workloads {:runs 15})]
         (spit "bench/baseline-bb.edn"
               (str ";; bb's numbers on this machine, from bb bench baseline. Times in ms, memory in MB.\n"
-                   (with-out-str (clojure.pprint/pprint (into (sorted-map) (assoc res :measured-at (str (java.time.LocalDate/now)) :bb-version (str/trim (:out (p/shell {:out :string} "bb" "--version")))))))))
+                   (with-out-str (clojure.pprint/pprint (into (sorted-map) (assoc res :measured-at (str (java.time.LocalDate/now)) :bb-version (str/trim (:out (p/shell {:out :string} (first (:cmd (:bb (runtimes)))) "--version")))))))))
         (println "wrote bench/baseline-bb.edn"))
 
       "check"

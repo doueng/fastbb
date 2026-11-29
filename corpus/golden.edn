@@ -369,7 +369,7 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case2782846850432908390/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case15724188398231962967/lib\"]",
   :out "",
   :exit 0},
  :effects-cli-system-property
@@ -409,6 +409,8 @@
   "[clojure.lang.Iterate clojure.lang.Iterate clojure.lang.LongRange true true false false (0 1 2) 10]",
   :out "",
   :exit 0},
+ :effects-executor-pool-size
+ {:value "[44850 2 true true true]", :out "", :exit 0},
  :effects-ffi-errors
  {:value
   "[\"babashka.ffi: the pointer at address 4096 has size 0; give it a size with reinterpret\" \"Already closed\" \"babashka.ffi: expected a pointer (a MemorySegment), got 5. Wrap a raw address with (ffi/segment addr)\" \"babashka.ffi: abs expects 1 args, got 2\" \"babashka.ffi: alloc takes an integer alignment, got :x\" \"babashka.ffi: :void is not an argument type: [:void]\"]",
@@ -440,7 +442,7 @@
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case9091578060881631954/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case15714676134165472133/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -477,7 +479,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x3232cec1 \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x45b4c148 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
