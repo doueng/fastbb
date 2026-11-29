@@ -1,6 +1,7 @@
 ;; fastbb for Guix: guix build -f guix.scm  builds build/fbb from this
 ;; checkout as the package fastbb, installed as bin/fbb. It is a static
-;; aarch64 musl binary for the M1 (-Dcpu=apple_m1), with PCRE2, SQLite and
+;; aarch64 musl binary for Neoverse N1's instruction set (-Dcpu=neoverse_n1),
+;; which the M1 and the Neoverse offload builder both run, with PCRE2, SQLite and
 ;; zlib's compressor compiled in from Guix's own pcre2, sqlite-next and zlib
 ;; sources, the versions build.zig expects. Installing it puts fbb on PATH;
 ;; nothing calls it in place of bb.
@@ -23,8 +24,11 @@
 (define %source-dir (dirname (current-filename)))
 
 ;; zig-build-system, but built here, never offloaded: the build runs fbb to
-;; dump its core image, and fbb is compiled for the M1 (-Dcpu=apple_m1), so
-;; on the Neoverse offload builder it dies of an illegal instruction.
+;; dump its core image, and an fbb compiled for the M1 (-Dcpu=apple_m1) died
+;; of an illegal instruction on the Neoverse offload builder. The binary is
+;; now compiled for neoverse_n1, which both run (as fast as apple_m1 here:
+;; fib, loop-sum, maps, lazy, json within noise), so packages whose builds
+;; run bb, such as cljsh's tests, may offload; fastbb itself stays local.
 ;; zig-build of (guix build-system zig) with #:local-build? #t, which the
 ;; daemon honours as preferLocalBuild.
 (define* (local-zig-build name inputs
@@ -101,7 +105,7 @@
       #:zig-release-type "safe"
       #:install-source? #f
       #:zig-build-flags
-      #~(list "-Dcpu=apple_m1" "-Dstrip=true" "-Dpcre2=/tmp/pcre2-src/pcre2-10.47"
+      #~(list "-Dcpu=neoverse_n1" "-Dstrip=true" "-Dpcre2=/tmp/pcre2-src/pcre2-10.47"
               "-Dsqlite=/tmp/sqlite-src" "-Dzlib=/tmp/zlib-src")
       ;; build.zig's test step: the runtime's structure invariants.
       #:zig-test-flags
