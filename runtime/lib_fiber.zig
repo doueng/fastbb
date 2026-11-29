@@ -326,12 +326,26 @@ pub fn releaseSlice(s: i64) void {
     slice_start = s;
 }
 
+/// An embedder's limit on the code now running, as a millisecond
+/// timestamp (Tern stops a config hook after 50 ms): past it, the next
+/// preempt throws InterruptedException with the message "deadline", once,
+/// and clears it. Zero: no limit. preempt runs every 4096 calls and loop
+/// turns, so the limit costs nothing until it is set.
+pub var deadline_ms: i64 = 0;
+
+fn checkDeadline() E!void {
+    if (std.time.milliTimestamp() <= deadline_ms) return;
+    deadline_ms = 0;
+    return err.throwf(.InterruptedException, "deadline", .{});
+}
+
 /// The evaluator calls this now and then (eval.tick). Once the running
 /// fiber has had limits.fiber_slice_ms, a poll that does not wait wakes the
 /// fibers whose descriptor or deadline is done, and the ready ones run
 /// before this one goes on. Never within analysis, and nothing to do while
 /// the main fiber is the only one there has been.
 pub fn preempt() E!void {
+    if (deadline_ms != 0) try checkDeadline();
     if (high <= 1 or analyze.expanding > 0) return;
     const now = std.time.milliTimestamp();
     if (now - slice_start < limits.fiber_slice_ms) return;

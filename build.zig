@@ -61,6 +61,19 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&install.step);
     }
 
+    // The runtime as a module, for a program that embeds it (runtime/main.zig,
+    // Embed): b.dependency("fastbb", .{ .target, .optimize }).module("fastbb").
+    const embed_mod = b.addModule("fastbb", .{
+        .root_source_file = b.path("runtime/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .stack_protector = false,
+    });
+    addPcre2(b, embed_mod, pcre2_dir);
+    addSqlite(b, embed_mod, sqlite_dir);
+    addZlib(b, embed_mod, zlib_dir);
+
     const tests = b.addTest(.{ .root_module = mod });
     const run_tests = b.addRunArtifact(tests);
     b.step("test", "structure invariants of the runtime").dependOn(&run_tests.step);

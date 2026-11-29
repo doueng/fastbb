@@ -41,7 +41,42 @@ fn lib(comptime path: []const u8) []const u8 {
     }.data;
 }
 
-pub const embedded_libs = [_]struct { name: []const u8, src: []const u8 }{
+/// A namespace's source that require finds without the classpath.
+pub const Lib = struct { name: []const u8, src: []const u8 };
+
+/// A program that embeds the runtime, such as Tern (the editor in
+/// /home/engstrand/projects/editor): its main sets embed, then calls this
+/// file's main. init runs at the end of a boot from source, so the core
+/// image keeps the natives it defines and the namespaces it loads; main
+/// runs on the evaluator thread instead of fbb's command line, with the
+/// arguments after the program name. --dump-image still saves the image.
+pub const Embed = struct {
+    init: *const fn () anyerror!void,
+    main: *const fn (args: []const [:0]const u8) anyerror!void,
+    libs: []const Lib = &.{},
+};
+pub var embed: ?Embed = null;
+
+/// The runtime's modules, for an embedder's natives.
+pub const api = struct {
+    pub const value = @import("value.zig");
+    pub const heap = @import("heap.zig");
+    pub const gc = @import("gc.zig");
+    pub const err = @import("err.zig");
+    pub const coll = @import("coll.zig");
+    pub const ns = @import("ns.zig");
+    pub const str = @import("str.zig");
+    pub const rt = @import("rt.zig");
+    pub const eval = @import("eval.zig");
+    pub const builtins = @import("builtins.zig");
+    pub const printer = @import("printer.zig");
+    pub const fiber = @import("lib_fiber.zig");
+    pub const lib_str = @import("lib_str.zig");
+    pub const seq = @import("seq.zig");
+    pub const limits = @import("limits.zig");
+};
+
+pub const embedded_libs = [_]Lib{
     .{ .name = "clojure.set", .src = lib("clj/set.clj") },
     .{ .name = "clojure.walk", .src = lib("clj/walk.clj") },
     .{ .name = "clojure.edn", .src = lib("clj/edn.clj") },
@@ -200,10 +235,15 @@ fn boot() !void {
         const target = ns.findNs(try ns.intern(null, a[1])) orelse continue;
         try ns.data(ns.user).aliases.put(try ns.intern(null, a[0]), Value.fromObj(target));
     }
+    if (embed) |e| {
+        for (e.libs) |l| _ = try ns.findOrCreateNs(try ns.intern(null, l.name));
+        try e.init();
+    }
 }
 
 pub fn embeddedSource(name: []const u8) ?[]const u8 {
     for (embedded_libs) |l| if (std.mem.eql(u8, l.name, name)) return l.src;
+    if (embed) |e| for (e.libs) |l| if (std.mem.eql(u8, l.name, name)) return l.src;
     return null;
 }
 
@@ -337,6 +377,13 @@ fn runChecked() !void {
     }
     stats("boot");
     defer stats("exit");
+    if (embed) |e| {
+        if (dumping) {
+            if (argv.len < 3) usage();
+            return @import("image.zig").save(argv[2]);
+        }
+        return e.main(argv[1..]);
+    }
     defer nsi.request();
     var i: usize = if (nsi.building) 2 else 1;
     var expr: ?[]const u8 = null;
