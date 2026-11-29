@@ -369,7 +369,7 @@
   :out "",
   :exit 0},
  :effects-classpath-add
- {:value "[42 \"/tmp/fastbb-case5239644012739471242/lib\"]",
+ {:value "[42 \"/tmp/fastbb-case2782846850432908390/lib\"]",
   :out "",
   :exit 0},
  :effects-cli-system-property
@@ -440,7 +440,7 @@
   :exit 0},
  :effects-fs-absolute
  {:value
-  "[true false true \"/tmp/fastbb-case11137814336713286021/x/y\" false]",
+  "[true false true \"/tmp/fastbb-case9091578060881631954/x/y\" false]",
   :out "",
   :exit 0},
  :effects-fs-attrs
@@ -477,7 +477,7 @@
   :exit 0},
  :effects-fs-delete-on-exit {:value "\"doe\"", :out "", :exit 0},
  :effects-fs-delete-tree
- {:value "[#object[sun.nio.fs.UnixPath 0x6581ffaa \"t\"] false nil]",
+ {:value "[#object[sun.nio.fs.UnixPath 0x3232cec1 \"t\"] false nil]",
   :out "",
   :exit 0},
  :effects-fs-executable
@@ -887,6 +887,11 @@
  {:value "[true true true true]", :out "", :exit 0},
  :effects-user-home-is-the-passwd-home
  {:value "[true true]", :out "", :exit 0},
+ :effects-websocket-client
+ {:value
+  "[:open [\"echo:5:hello\" true] [\"echo:70000:zzzzz\" true] [[:binary [3 2 1] true] true] [:close 1000]]",
+  :out "",
+  :exit 0},
  :effects-zip-crc32
  {:value "[394252414 3421780262 \"cbf43926\"]", :out "", :exit 0},
  :gen-0000 {:value "#{15 -15}", :out "", :exit 0},

@@ -536,28 +536,226 @@
   "newHttpClient" (fn [] (.build (new-builder)))})
 
 ;; ---------------------------------------------------------------- WebSocket
-;; There is no WebSocket client: the builder connects to see whether the
-;; server is there, so an absent one fails as Java's does.
+;; java.net.http's WebSocket client (RFC 6455) over a plain socket: ws:// only,
+;; no TLS. buildAsync connects, sends the upgrade with a random key and checks
+;; the server's Sec-WebSocket-Accept; a fiber then reads frames and calls the
+;; listener: onText and onBinary with each whole message (last true), onPing
+;; after the pong Java sends by itself, onClose after echoing the close.
+;; Frames sent are masked, as a client's must be. request(n) is accepted and
+;; not counted: messages are delivered as they come.
 
-(defhost WebSocketBuilder "jdk.internal.net.http.websocket.BuilderImpl" []
+(def WebSocket (fastbb.host/interface* "java.net.http.WebSocket"))
+(fastbb.impl/host-statics!* WebSocket {"NORMAL_CLOSURE" 1000})
+
+(def ^:private ws-guid "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+
+(defn- ws-read-fully
+  "N bytes from FD, or nil at the end of the stream."
+  [fd n]
+  (let [out (byte-array n)]
+    (loop [got 0]
+      (if (= got n)
+        out
+        (when-let [b (fastbb.impl/sock-read* fd (- n got) 0)]
+          (System/arraycopy b 0 out got (alength b))
+          (recur (+ got (alength b))))))))
+
+(defn- ws-head
+  "The upgrade response's head, up to its blank line, read a byte at a time
+  so no frame byte is taken with it."
+  [fd]
+  (let [sb (StringBuilder.)]
+    (loop [n 0]
+      (cond (.endsWith (str sb) "\r\n\r\n") (str sb)
+            (> n 65536) (throw (java.io.IOException. "WebSocket upgrade response too long"))
+            :else (if-let [b (fastbb.impl/sock-read* fd 1 0)]
+                    (do (.append sb (char (bit-and (aget b 0) 0xff))) (recur (inc n)))
+                    (throw (java.io.IOException. "WebSocket closed during the upgrade")))))))
+
+(defn- ws-frame
+  "A masked client frame: FIN set when FIN?, OPCODE, PAYLOAD bytes."
+  [fin? opcode ^bytes payload]
+  (let [n (alength payload)
+        mask (byte-array (repeatedly 4 #(unchecked-byte (rand-int 256))))
+        head (cond (< n 126) [(bit-or 0x80 n)]
+                   (< n 65536) [(bit-or 0x80 126) (bit-shift-right n 8) (bit-and n 0xff)]
+                   :else (into [(bit-or 0x80 127)] (map #(bit-and (bit-shift-right n (* 8 %)) 0xff) (range 7 -1 -1))))
+        out (java.io.ByteArrayOutputStream. (+ n 14))]
+    (.write out (int (bit-or (if fin? 0x80 0) opcode)))
+    (doseq [b head] (.write out (int b)))
+    (.write out mask 0 4)
+    (let [masked (byte-array n)]
+      (dotimes [i n] (aset masked i (unchecked-byte (bit-xor (aget payload i) (aget mask (bit-and i 3))))))
+      (.write out masked 0 n))
+    (.toByteArray out)))
+
+(defn- buffer-bytes ^bytes [bb]
+  (let [a (byte-array (.remaining bb))] (.get bb a) a))
+
+(declare ws-send!)
+
+(defhost WebSocketImpl "jdk.internal.net.http.websocket.WebSocketImpl" [st]
+  {:ifaces [WebSocket]}
+  (sendText [this data last?]
+    (let [op (if (:continuing @st) 0 1)]
+      (vswap! st assoc :continuing (not last?))
+      (ws-send! this (ws-frame last? op (.getBytes (str data) "UTF-8")))))
+  (sendBinary [this bb last?]
+    (let [op (if (:continuing @st) 0 2)]
+      (vswap! st assoc :continuing (not last?))
+      (ws-send! this (ws-frame last? op (buffer-bytes bb)))))
+  (sendPing [this bb] (ws-send! this (ws-frame true 9 (buffer-bytes bb))))
+  (sendPong [this bb] (ws-send! this (ws-frame true 10 (buffer-bytes bb))))
+  (sendClose [this code reason]
+    (if (:output-closed @st)
+      (java.util.concurrent.CompletableFuture/completedFuture this)
+      (let [r (.getBytes (str reason) "UTF-8")
+            p (byte-array (+ 2 (alength r)))]
+        (aset p 0 (unchecked-byte (bit-shift-right code 8)))
+        (aset p 1 (unchecked-byte (bit-and code 0xff)))
+        (System/arraycopy r 0 p 2 (alength r))
+        (let [f (ws-send! this (ws-frame true 8 p))]
+          (vswap! st assoc :output-closed true)
+          f))))
+  (request [_ _] nil)
+  (getSubprotocol [_] (or (:subprotocol @st) ""))
+  (isOutputClosed [_] (boolean (:output-closed @st)))
+  (isInputClosed [_] (boolean (:input-closed @st)))
+  (abort [_]
+    (when-let [fd (:fd @st)] (vswap! st assoc :fd nil :input-closed true :output-closed true) (fastbb.impl/sock-close* fd))
+    nil))
+
+(defn- ws-send! [ws ^bytes frame]
+  (let [st (fastbb.impl/field* ws 0)]
+    (try (when (:output-closed @st) (throw (java.io.IOException. "Output closed")))
+         (fastbb.impl/sock-write* (or (:fd @st) (throw (java.io.IOException. "Output closed"))) frame)
+         (java.util.concurrent.CompletableFuture/completedFuture ws)
+         (catch Throwable e (doto (java.util.concurrent.CompletableFuture.) (.completeExceptionally e))))))
+
+(defn- ws-frame-in
+  "The next frame from FD as [fin? opcode payload], or nil at the end."
+  [fd]
+  (when-let [h (ws-read-fully fd 2)]
+    (let [b0 (bit-and (aget h 0) 0xff)
+          b1 (bit-and (aget h 1) 0xff)
+          n7 (bit-and b1 0x7f)
+          n (case (int n7)
+              126 (let [e (ws-read-fully fd 2)]
+                    (bit-or (bit-shift-left (bit-and (aget e 0) 0xff) 8) (bit-and (aget e 1) 0xff)))
+              127 (reduce (fn [acc b] (bit-or (bit-shift-left acc 8) (bit-and b 0xff))) 0 (ws-read-fully fd 8))
+              n7)
+          mask (when (pos? (bit-and b1 0x80)) (ws-read-fully fd 4))
+          p (if (pos? n) (ws-read-fully fd n) (byte-array 0))]
+      (when p
+        (when mask
+          (dotimes [i n] (aset p i (unchecked-byte (bit-xor (aget p i) (aget mask (bit-and i 3)))))))
+        [(pos? (bit-and b0 0x80)) (bit-and b0 0x0f) p]))))
+
+(defn- ws-bytes [parts]
+  (let [out (java.io.ByteArrayOutputStream.)]
+    (doseq [x parts] (.write out ^bytes x 0 (alength ^bytes x)))
+    (.toByteArray out)))
+
+(defn- ws-ended! [ws listener code]
+  (let [st (fastbb.impl/field* ws 0)]
+    (when-not (:input-closed @st)
+      (vswap! st assoc :input-closed true)
+      (.abort ws)
+      (.onClose listener ws (int code) ""))))
+
+(defn- ws-read-loop
+  "Reads frames from WS until the close or the end, calling LISTENER."
+  [ws listener]
+  (let [st (fastbb.impl/field* ws 0)
+        fd (:fd @st)]
+    (try
+      (loop [op nil parts []]
+        (if-let [[fin? opcode p] (ws-frame-in fd)]
+          (cond
+            (#{0 1 2} opcode)
+            (let [op (if (zero? opcode) op opcode)
+                  parts (conj parts p)]
+              (cond (not fin?) (recur op parts)
+                    (= 1 op) (do (.onText listener ws (String. (ws-bytes parts) "UTF-8") true) (recur nil []))
+                    :else (do (.onBinary listener ws (.asReadOnlyBuffer (java.nio.ByteBuffer/wrap (ws-bytes parts))) true) (recur nil []))))
+            (= 9 opcode)
+            (do (ws-send! ws (ws-frame true 10 p))
+                (.onPing listener ws (java.nio.ByteBuffer/wrap p))
+                (recur op parts))
+            (= 10 opcode)
+            (do (.onPong listener ws (java.nio.ByteBuffer/wrap p)) (recur op parts))
+            (= 8 opcode)
+            (let [code (if (>= (alength p) 2)
+                         (bit-or (bit-shift-left (bit-and (aget p 0) 0xff) 8) (bit-and (aget p 1) 0xff))
+                         1005)
+                  reason (if (> (alength p) 2) (String. p 2 (- (alength p) 2) "UTF-8") "")]
+              (vswap! st assoc :input-closed true)
+              (.sendClose ws (if (= 1005 code) 1000 code) "")
+              (.abort ws)
+              (.onClose listener ws (int code) reason))
+            :else (recur op parts))
+          (ws-ended! ws listener 1006)))
+      (catch Throwable e
+        (when-not (:input-closed @st)
+          (vswap! st assoc :input-closed true)
+          (.abort ws)
+          (.onError listener ws e))))))
+
+(defn- ws-request
+  "The upgrade request for URI, with KEY and the builder's state B."
+  [b uri port key]
+  (str "GET " (let [p (.getRawPath uri)] (if (empty? p) "/" p)) (some->> (.getRawQuery uri) (str "?"))
+       " HTTP/1.1\r\nHost: " (.getHost uri) (when (pos? (.getPort uri)) (str ":" port))
+       "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " key
+       "\r\nSec-WebSocket-Version: 13\r\n"
+       (when (seq (:protocols b)) (str "Sec-WebSocket-Protocol: " (clojure.string/join ", " (:protocols b)) "\r\n"))
+       (apply str (for [[k v] (:headers b)] (str k ": " v "\r\n")))
+       "\r\n"))
+
+(defn- ws-fields [head]
+  (into {} (keep (fn [l] (when-let [[_ k v] (re-matches #"([^:]+):\s*(.*)" l)]
+                           [(clojure.string/lower-case k) (clojure.string/trim v)])))
+        (rest (clojure.string/split-lines head))))
+
+(defn- ws-connect
+  "Connects to URI with the builder's state B, upgrades, and starts the reader."
+  [b uri listener]
+  (when (= "wss" (.getScheme uri))
+    (throw (UnsupportedOperationException. "fastbb's WebSocket client speaks ws:// only, not wss://")))
+  (let [port (let [p (.getPort uri)] (if (neg? p) 80 p))
+        fd (fastbb.impl/sock-connect* (.getHost uri) port (or (:timeout b) 10000))
+        key (.encodeToString (java.util.Base64/getEncoder) (byte-array (repeatedly 16 #(unchecked-byte (rand-int 256)))))]
+    (try
+      (fastbb.impl/sock-write* fd (.getBytes (ws-request b uri port key) "UTF-8"))
+      (let [head (ws-head fd)
+            fields (ws-fields head)
+            want (.encodeToString (java.util.Base64/getEncoder)
+                                  (.digest (java.security.MessageDigest/getInstance "SHA-1")
+                                           (.getBytes (str key ws-guid) "ISO-8859-1")))]
+        (when-not (re-find #"^HTTP/1\.1 101" head)
+          (throw (java.io.IOException. (str "WebSocket upgrade refused: " (first (clojure.string/split-lines head))))))
+        (when-not (= want (fields "sec-websocket-accept"))
+          (throw (java.io.IOException. "WebSocket upgrade: wrong Sec-WebSocket-Accept")))
+        (let [ws (new* WebSocketImpl (volatile! {:fd fd :subprotocol (fields "sec-websocket-protocol")}))]
+          (.onOpen listener ws)
+          (future (ws-read-loop ws listener))
+          ws))
+      (catch Throwable e (fastbb.impl/sock-close* fd) (throw e)))))
+
+(defhost WebSocketBuilder "jdk.internal.net.http.websocket.BuilderImpl" [st]
   {}
-  (header [this _ _] this)
-  (connectTimeout [this _] this)
-  (subprotocols [this & _] this)
-  (buildAsync [_ uri _listener]
-    (let [f (java.util.concurrent.CompletableFuture.)
-          port (let [p (.getPort uri)] (if (neg? p) (if (= "wss" (.getScheme uri)) 443 80) p))]
-      (try (fastbb.impl/sock-close* (fastbb.impl/sock-connect* (.getHost uri) port 10000))
-           (.completeExceptionally f (UnsupportedOperationException. "fastbb has no WebSocket client"))
-           (catch java.net.ConnectException _ (.completeExceptionally f (java.net.ConnectException.)))
+  (header [this k v] (vswap! st update :headers (fnil conj []) [k v]) this)
+  (connectTimeout [this d] (vswap! st assoc :timeout (.toMillis d)) this)
+  (subprotocols [this p & more]
+    (vswap! st assoc :protocols (into [p] (mapcat #(if (string? %) [%] (seq %)) more)))
+    this)
+  (buildAsync [_ uri listener]
+    (let [f (java.util.concurrent.CompletableFuture.)]
+      (try (.complete f (ws-connect @st uri listener))
            (catch Throwable e (.completeExceptionally f e)))
       f)))
 
-(defn- websocket-builder [] (new* WebSocketBuilder))
-
-;; The interface, for its constant (babashka.http-client.websocket's close!).
-(def WebSocket (fastbb.host/interface* "java.net.http.WebSocket"))
-(fastbb.impl/host-statics!* WebSocket {"NORMAL_CLOSURE" 1000})
+(defn- websocket-builder [] (new* WebSocketBuilder (volatile! {})))
 
 ;; ---------------------------------------------------------------- sockets
 ;; java.net.Socket and ServerSocket, and the java.nio channels and Selector
