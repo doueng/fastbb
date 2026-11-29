@@ -23,11 +23,12 @@ const limits = @import("limits.zig");
 const value = @import("value.zig");
 const err = @import("err.zig");
 const gc = @import("gc.zig");
+const memcap = @import("memcap.zig");
 
 pub const heap_base: usize = 0x1000_0000_0000;
 pub const code_base: usize = 0x1100_0000_0000;
 
-pub const block_bytes: usize = 32 << 10;
+pub const block_bytes: usize = limits.heap_block_bytes;
 pub const line_bytes: usize = 128;
 pub const lines_per_block: usize = block_bytes / line_bytes;
 const granule_bytes: usize = 8;
@@ -110,24 +111,18 @@ pub fn noHugePages(p: [*]align(std.heap.page_size_min) u8, len: usize) void {
     std.posix.madvise(p, len, std.posix.MADV.NOHUGEPAGE) catch {};
 }
 
-/// The heap's size: limits.heap_bytes_max, or FBB_HEAP_MB when set (as
-/// bb takes -Xmx), so a runaway script ends in OutOfMemoryError, not swap.
-fn heapBytes() usize {
-    const cs = std.c.getenv("FBB_HEAP_MB") orelse return limits.heap_bytes_max;
-    const s = std.mem.span(cs);
-    const mb = std.fmt.parseInt(usize, s, 10) catch return limits.heap_bytes_max;
-    const capped: usize = @min(@max(mb, 16), 1 << 20);
-    return capped << 20;
-}
-
 /// The heap past its first huge_from bytes may use transparent huge pages:
 /// a script that allocates that much saves a page fault per 16K (about a
 /// third of the maps benchmark's time) for at most one part-used 32 MB page.
 const huge_from: usize = 32 << 20;
 
+/// The heap's size is memcap's: limits.heap_bytes_max, less under a memory
+/// cap, or FBB_HEAP_MB when set (as bb takes -Xmx), so a runaway script
+/// ends in OutOfMemoryError, not swap.
 pub fn init() !void {
-    const len = heapBytes();
+    const len = memcap.sizes.heap;
     std.debug.assert(len % block_bytes == 0 and len > 2 * reserve_bytes);
+    std.debug.assert(heap_len == 0);
     try reserveAt(heap_base, len);
     if (len > huge_from) {
         const p: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(heap_base + huge_from);
@@ -160,7 +155,8 @@ pub fn blocksCount() usize {
 /// Map an image's heap (used bytes at file offset off of fd) over the start
 /// of the reserved heap, copy on write; the rest stays fresh.
 pub fn mapImage(fd: std.posix.fd_t, off: u64, heap_used: usize, code_off: u64, code_used: usize) !void {
-    if (heap_used > end - heap_base or code_used > limits.code_bytes_max) return error.ImageTooBig;
+    std.debug.assert(heap_len > 0 and code_len > 0);
+    if (heap_used > end - heap_base or code_used > code_len) return error.ImageTooBig;
     if (heap_used > 0) _ = try std.posix.mmap(@ptrFromInt(heap_base), heap_used, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .FIXED = true }, fd, off);
     if (code_used > 0) _ = try std.posix.mmap(@ptrFromInt(code_base), code_used, std.posix.PROT.READ | std.posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .FIXED = true }, fd, code_off);
     if (heap_used > 0) std.posix.madvise(@ptrFromInt(heap_base), heap_used, std.posix.MADV.RANDOM) catch {};
@@ -402,6 +398,10 @@ fn frontierRun(n: usize) ?usize {
 /// process says so on stderr and exits, as the JVM does past its last
 /// reserve.
 fn outOfMemory() err.Error {
+    // Only a heap that init reserved runs out: before it, end is 0 and the
+    // reserve would make room at address 0 (this was the integer overflow
+    // after a failed start under ulimit -v).
+    std.debug.assert(heap_len > 0 and end > heap_base);
     if (!reserve_spent) {
         reserve_spent = true;
         end += reserve_bytes;
@@ -435,7 +435,9 @@ pub fn alloc(comptime T: type, extra: usize) err.Error!*T {
 /// pages, the rest whole.
 pub var code_top: usize = 0;
 pub var code_image_end: usize = code_base;
-const code_end: usize = code_base + limits.code_bytes_max;
+/// The code arena's size, memcap's; 0 until initCode.
+pub var code_len: usize = 0;
+var code_end: usize = code_base;
 
 pub fn codeUsed() usize {
     return code_top - code_base;
@@ -447,7 +449,11 @@ pub fn codeSlice() []const u8 {
 }
 
 pub fn initCode() !void {
-    try reserveAt(code_base, limits.code_bytes_max);
+    const len = memcap.sizes.code;
+    std.debug.assert(code_len == 0 and len % std.heap.page_size_max == 0);
+    try reserveAt(code_base, len);
+    code_len = len;
+    code_end = code_base + len;
     code_top = code_base;
 }
 

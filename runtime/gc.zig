@@ -21,6 +21,7 @@ const builtin = @import("builtin");
 const heap = @import("heap.zig");
 const limits = @import("limits.zig");
 const eval = @import("eval.zig");
+const memcap = @import("memcap.zig");
 
 pub var collections: u32 = 0;
 pub var collect_ns: u64 = 0;
@@ -33,11 +34,16 @@ var budget_min: usize = limits.gc_budget_bytes_min;
 /// The top of the evaluator thread's stack, set where that thread starts.
 pub var stack_hi: usize = 0;
 
-/// Objects marked and not yet scanned. Each is pushed once and is at least
-/// one granule, so a heap's granule count bounds it.
+/// Objects marked and not yet scanned, memcap.markSlots of them: fewer
+/// than a heap can hold, so a full stack drops the push and sets
+/// mark_overflowed, and drain then rescans every marked object until none
+/// is left unscanned (FBB_GC_MARK_SLOTS shrinks it, for the tests).
 var mark_stack: [*]usize = undefined;
 var mark_cap: usize = 0;
 var mark_len: usize = 0;
+var mark_overflowed = false;
+/// Rescans of the marked objects after the mark stack filled, for FBB_STATS.
+pub var mark_rescans: u64 = 0;
 
 const Range = struct { lo: usize, hi: usize };
 /// The binary's writable segments, found once.
@@ -46,7 +52,11 @@ var segments_len: u32 = 0;
 var pagemap_fd: ?std.posix.fd_t = null;
 
 pub fn init(heap_len: usize) !void {
-    mark_cap = heap_len / 8;
+    mark_cap = memcap.markSlots(heap_len);
+    if (std.c.getenv("FBB_GC_MARK_SLOTS")) |s| {
+        const n = std.fmt.parseInt(usize, std.mem.span(s), 10) catch mark_cap;
+        mark_cap = std.math.clamp(n, 1, mark_cap);
+    }
     mark_stack = try heap.reserveTable(usize, mark_cap);
     std.debug.assert(mark_cap > 0 and mark_len == 0);
 }
@@ -337,21 +347,60 @@ fn markWord(w: usize) void {
         std.debug.assert(l1 - l0 < heap.lines_per_block);
         @memset(heap.line_marks[l0 .. l1 + 1], 1);
     }
+    // Full: the object stays marked and unscanned; drain finds it again.
+    if (mark_len == mark_cap) {
+        mark_overflowed = true;
+        return;
+    }
     std.debug.assert(mark_len < mark_cap);
     mark_stack[mark_len] = f.start;
     mark_len += 1;
 }
 
-/// Scan marked objects until none is left; each is scanned once.
+/// Scan marked objects until none is left unscanned. Each rescan follows
+/// one that marked something new, so they end within the heap's granules.
 fn drain() void {
+    drainStack();
+    var rescans: usize = 0;
+    while (mark_overflowed) : (rescans += 1) {
+        std.debug.assert(rescans <= heap.granuleOf(heap.frontier));
+        mark_overflowed = false;
+        mark_rescans += 1;
+        rescanMarked();
+    }
+    std.debug.assert(mark_len == 0);
+}
+
+fn drainStack() void {
     var scanned: usize = 0;
     while (mark_len > 0) : (scanned += 1) {
-        std.debug.assert(scanned < mark_cap);
+        std.debug.assert(scanned <= heap.granuleOf(heap.frontier));
         mark_len -= 1;
         const s = mark_stack[mark_len];
         const f = find(s) orelse unreachable;
         std.debug.assert(f.start == s);
         scanRange(s, f.last + 8);
+    }
+}
+
+/// Scan every marked object again, draining after each: what a full stack
+/// dropped is marked, so its children are found from it here.
+fn rescanMarked() void {
+    const lo = heap.granuleOf(heap.coll_lo);
+    const hi = heap.granuleOf(heap.frontier);
+    std.debug.assert(lo % 64 == 0 and hi % 64 == 0);
+    var wi = lo / 64;
+    while (wi < hi / 64) : (wi += 1) {
+        var m = heap.mark_bits[wi];
+        while (m != 0) {
+            const g = wi * 64 + @ctz(m);
+            m &= m - 1;
+            const s = heap.heap_base + g * 8;
+            const f = find(s) orelse unreachable;
+            std.debug.assert(f.start == s);
+            scanRange(s, f.last + 8);
+            drainStack();
+        }
     }
 }
 

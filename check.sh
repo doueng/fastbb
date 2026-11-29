@@ -31,6 +31,14 @@ if [ -x build/fbb ]; then
   trap 'rm -rf "$FBB_NS_IMAGE_DIR"' EXIT
   bb diff fastbb | tee /tmp/fastbb-diff.txt
   echo "ns images: $(find "$FBB_NS_IMAGE_DIR" -name 'ns-*.img' | wc -l) built"
+  # Under address-space caps (runtime/memcap.zig): emacs-throwaway's 2 GB and
+  # 512 MB give fastbb's results but for corpus/capped.edn's cases; fbb
+  # starts, runs bbh-like work and fails cleanly under 2 GB, 512 MB, 128 MB.
+  for rt in fastbb-2g fastbb-512m; do
+    bb diff "$rt" > "/tmp/fastbb-diff-$rt.txt"
+    bb capped "$rt"
+  done
+  test/runtime/memcap.sh
   # The collector under pressure: a 256 KB budget collects thousands of
   # times a run, so a root it misses shows as a case that fails only here.
   if [ "${FAST:-}" != 1 ]; then

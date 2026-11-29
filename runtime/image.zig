@@ -100,6 +100,10 @@ pub fn save(path: []const u8) !void {
     const g = globalsLen();
     const heap_bytes = heap.heapSlice();
     const code_bytes = heap.codeSlice();
+    // Every start must map it, the smallest heap memcap gives included,
+    // with room left to run: past this, raise limits.heap_bytes_min.
+    if (heap_bytes.len + (32 << 20) > @import("limits.zig").heap_bytes_min) return error.ImageTooBig;
+    if (code_bytes.len + (8 << 20) > @import("limits.zig").code_bytes_min) return error.ImageTooBig;
     const heap_off = alignUp(@sizeOf(Header) + g);
     const code_off = alignUp(heap_off + heap_bytes.len);
     const end = alignUp(code_off + code_bytes.len);

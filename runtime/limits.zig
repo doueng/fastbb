@@ -10,6 +10,43 @@ pub const heap_bytes_max: usize = 4 << 30;
 /// amount of source loaded, about 40 bytes of node per byte of source.
 pub const code_bytes_max: usize = 1 << 30;
 
+// Under a memory cap (memcap.zig) the four regions above and below are
+// sized to fit it, down to these floors; a cap that cannot hold them is
+// refused at start with a message naming the cap.
+
+/// The smallest heap: the core image's permanent part (80 MB, image.zig
+/// refuses to save a bigger one) and 48 MB to run in.
+pub const heap_bytes_min: usize = 128 << 20;
+/// The heap's block, here so memcap can size the heap's tables (heap.zig).
+pub const heap_block_bytes: usize = 32 << 10;
+/// The collector's mark stack has one entry per this many heap bytes; a
+/// full one is not an error (gc.zig rescans), so it covers 1/8 of the
+/// heap's address space instead of all of it.
+pub const mark_stack_bytes_per_slot: usize = 64;
+/// The smallest code arena: the image's 15 MB and a script's analysis.
+pub const code_bytes_min: usize = 32 << 20;
+/// The smallest native stacks, evaluator's and each fiber's: deep Clojure
+/// recursion ends in StackOverflowError at stack_guard_bytes from the end,
+/// so a small stack costs call depth (about 8 KB a call), never a crash.
+pub const eval_stack_bytes_min: usize = 16 << 20;
+pub const fiber_stack_bytes_min: usize = 4 << 20;
+/// Native stack below the evaluator's stack check, for what runs between
+/// two calls: the printer, reader and equality at their own depth bounds.
+pub const stack_guard_bytes: usize = 1 << 20;
+/// Address space fbb maps besides the sized regions: the binary (8 MB),
+/// libc, PCRE2's JIT, the value and binding stacks (8 MB), the threads of
+/// lib_net. An idle script measured 18 MB.
+pub const as_overhead_bytes: usize = 48 << 20;
+/// Under an address-space cap, the part of it kept for fibers' stacks,
+/// reserved as they start: 1/3. Each fiber's native stack is 1/512 of the
+/// cap, at least fiber_stack_bytes_min, and its value stack 1/8 of that:
+/// under 2 GB a fiber takes 4.6 MB and runs about 700 calls deep, and 140
+/// run at once (pmap over 120 shells, 50 futures on a latch: corpus/effects.edn).
+pub const as_fiber_share: usize = 3;
+pub const as_fiber_stack_part: usize = 512;
+/// Levels of cgroup read for memory.max, from the process's own up.
+pub const cgroup_depth_max: u32 = 64;
+
 /// Clojure call depth before StackOverflowError. JVM Clojure overflows near
 /// 10k frames of simple recursion with a 1 MB stack; bb near 6k to 15k.
 pub const call_depth_max: u32 = 20_000;

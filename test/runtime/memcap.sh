@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# fbb under memory caps (runtime/memcap.zig). An address-space cap is what
+# emacs-throwaway puts on Emacs and everything it starts (prlimit --as,
+# 2048 MB by default); fbb reserved about 10 GB up front, so under one it
+# said OutOfMemory and then panicked on an integer overflow. A cgroup's
+# memory.max is read from FBB_CGROUP_ROOT's fake tree here, since making a
+# real cgroup needs root.
+#   test/runtime/memcap.sh [FBB]     FBB defaults to build/fbb
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+fbb=${1:-build/fbb}
+fails=0
+tmp=$(mktemp -d /tmp/fbb-memcap.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+
+# run NAME AS_MB EXPECT_EXIT EXPECT_TEXT ARGS...: fbb ARGS under prlimit
+# --as, soft and hard, as emacs-throwaway sets it (2048 MB there).
+run() {
+  local name=$1 as_mb=$2 want_exit=$3 want=$4
+  shift 4
+  local out code
+  out=$(prlimit --as=$((as_mb << 20)) "$fbb" "$@" 2>&1)
+  code=$?
+  if [ "$code" != "$want_exit" ] || ! grep -qF -- "$want" <<<"$out" || grep -qE 'panic|integer overflow|SystemResources' <<<"$out"; then
+    echo "FAIL $name (as $as_mb MB): exit $code, wanted $want_exit and '$want'"
+    sed 's/^/    /' <<<"$out" | tail -15
+    fails=$((fails + 1))
+  else
+    echo "ok   $name (as $as_mb MB)"
+  fi
+}
+
+for mb in 2048 512; do
+  run hello "$mb" 0 ':hi' -e '(println :hi)'
+  run workload "$mb" 0 ':ok' test/runtime/memcap_workload.clj
+  # A mark stack of 64 entries fills on every collection: the rescan path.
+  FBB_GC_MARK_SLOTS=64 FBB_GC_BUDGET_KB=1024 run flat-small-mark-stack "$mb" 0 'round-trip' test/runtime/flat.clj
+  FBB_GC_MARK_SLOTS=64 FBB_GC_BUDGET_KB=4096 run workload-small-mark-stack "$mb" 0 ':ok' test/runtime/memcap_workload.clj
+done
+# Too small to start in: a message that names the cap, exit 1.
+run hello 128 1 'address-space limit (ulimit -v) is 128 MB' -e '(println :hi)'
+run hello 256 1 'needs at least' -e '(println :hi)'
+
+# memory.max: the heap is kept to 3/4 of it, not under the 128 MB floor.
+cg=$(sed -n 's/^0:://p' /proc/self/cgroup)
+mkdir -p "$tmp/cg$cg"
+echo 536870912 > "$tmp/cg$cg/memory.max"
+echo max > "$tmp/cg/memory.max"
+out=$(FBB_STATS=1 FBB_CGROUP_ROOT="$tmp/cg" "$fbb" -e '(println :hi)' 2>&1)
+if grep -q 'fbb sizes: heap 384 MB' <<<"$out" && grep -q 'memory.max 512 MB' <<<"$out"; then
+  echo 'ok   memory.max 512 MB: heap 384 MB'
+else
+  echo "FAIL memory.max 512 MB: $out"; fails=$((fails + 1))
+fi
+echo 134217728 > "$tmp/cg$cg/memory.max"
+out=$(FBB_STATS=1 FBB_CGROUP_ROOT="$tmp/cg" "$fbb" test/runtime/memcap_workload.clj 2>&1)
+if grep -q 'fbb sizes: heap 128 MB' <<<"$out" && grep -q ':ok' <<<"$out"; then
+  echo 'ok   memory.max 128 MB: heap 128 MB, workload'
+else
+  echo "FAIL memory.max 128 MB: $out" | tail -15; fails=$((fails + 1))
+fi
+
+if [ "$fails" != 0 ]; then echo "memcap: $fails failed"; exit 1; fi
+echo 'memcap: all hold'

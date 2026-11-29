@@ -343,7 +343,7 @@
                 (throw (java.io.FileNotFoundException. (str path " (No such file or directory)")))))
             (new* RandomAccessFile path writable (volatile! 0))))}
   (getChannel [_] (new* FileChannelImpl path writable pos (volatile! nil)))
-  (length [_] (alength (file-bytes path)))
+  (length [_] (or (second (fastbb.impl/file-stat* path true)) 0))
   (getFilePointer [_] @pos)
   (seek [_ n] (vreset! pos n) nil)
   (read [_]
@@ -370,8 +370,9 @@
       (vswap! pos + n)
       nil))
   (setLength [_ n]
-    (let [a (file-bytes path) out (byte-array n)]
-      (System/arraycopy a 0 out 0 (min n (alength a)))
-      (fastbb.impl/file-write-bytes* path out false)
-      nil))
+    (when-not writable (throw (java.io.IOException. "Bad file descriptor")))
+    ;; In place, as Java's: no array of the file's new length.
+    (fastbb.impl/file-truncate* path n)
+    (when (> @pos n) (vreset! pos n))
+    nil)
   (close [_] nil))

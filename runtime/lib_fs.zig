@@ -276,6 +276,21 @@ fn writeBytesF(args: []Value) E!Value {
     return .true;
 }
 
+/// (file-truncate* path len) -> true; creates the file. RandomAccessFile's
+/// setLength: a sparse 200 MB file costs no 200 MB array (1.6 GB of heap,
+/// 8 bytes an element), which no capped heap holds (memcap.zig).
+fn truncateF(args: []Value) E!Value {
+    try arity(args, 2, "file-truncate*");
+    var buf: [posix.PATH_MAX + 1]u8 = undefined;
+    const p = try cpath(args[0], &buf);
+    const len = try num.toLong(args[1]);
+    if (len < 0) return err.throwf(.IOException, "Negative seek offset", .{});
+    const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .CLOEXEC = true }, 0o644) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
+    defer posix.close(fd);
+    posix.ftruncate(fd, @intCast(len)) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
+    return .true;
+}
+
 /// (file-symlink* target link) -> nil, or the errno name when it failed.
 fn symlinkF(args: []Value) E!Value {
     try arity(args, 2, "file-symlink*");
@@ -407,6 +422,7 @@ pub const entries = [_]Entry{
     .{ .name = "file-readlink*", .f = readlinkF, .internal = true },
     .{ .name = "file-read-bytes*", .f = readBytesF, .internal = true },
     .{ .name = "file-write-bytes*", .f = writeBytesF, .internal = true },
+    .{ .name = "file-truncate*", .f = truncateF, .internal = true },
     .{ .name = "file-stat*", .f = statF, .internal = true },
     .{ .name = "file-access*", .f = accessF, .internal = true },
     .{ .name = "file-list*", .f = listF, .internal = true },

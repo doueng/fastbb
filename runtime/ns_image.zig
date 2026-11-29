@@ -513,7 +513,7 @@ fn loadSlow() linksection(".text.nsimage") void {
     runs_n = h.runs_n;
     for (runs[0..runs_n]) |r| {
         const inside = (r.addr >= heap.heap_base and r.addr + r.len <= heap.heap_base + heap.blocksCount() * heap.block_bytes) or
-            (r.addr >= heap.code_base and r.addr + r.len <= heap.code_base + @import("limits.zig").code_bytes_max);
+            (r.addr >= heap.code_base and r.addr + r.len <= heap.code_base + heap.code_len);
         if (!inside or r.off + r.len > size or r.off % h.page != 0 or r.addr % h.page != 0) return;
     }
     // From here the core image is overwritten: a failure cannot go back.

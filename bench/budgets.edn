@@ -37,5 +37,9 @@
            ;; 3.42 MB before namespace images, 3.55 after (T249): the start-up
            ;; code's layout, as above, not work at start, since a start with no
            ;; bb.edn or -cp runs nothing of ns_image.zig past its first check.
-           ;; The design's target is 4 MB.
-           :idle {:max-private-mb 3.7}}}}
+           ;; 3.67 to 3.69 before memcap, 3.77 to 3.78 after (T249, W357): the
+           ;; bss touches one 16 KB page more and the core image's start pages
+           ;; five more (its layout moved with file-truncate* and nio.clj),
+           ;; again layout, not work; the start does one getrlimit more. The
+           ;; design's target is 4 MB.
+           :idle {:max-private-mb 3.85}}}}

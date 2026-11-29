@@ -20,6 +20,7 @@ const analyze = @import("analyze.zig");
 const num = @import("num.zig");
 const gc = @import("gc.zig");
 const heap = @import("heap.zig");
+const memcap = @import("memcap.zig");
 const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
@@ -78,9 +79,12 @@ var nondaemon: u32 = 0;
 /// Parked on by the main fiber at the script's end (awaitNonDaemon).
 var nondaemon_obj: u8 = 0;
 
-/// The main fiber is the evaluator thread itself; gc.stack_hi is its top.
-pub fn init() void {
-    fibers[0] = .{ .status = .running, .daemon = false, .gen = 1, .stack_hi = gc.stack_hi, .bindings = &main_saved };
+/// The main fiber is the evaluator thread itself; gc.stack_hi is its top
+/// and stack_lo the bottom of its memcap.sizes.eval_stack bytes.
+pub fn init(stack_lo: usize) void {
+    std.debug.assert(stack_lo < gc.stack_hi and stack_lo + limits.stack_guard_bytes < gc.stack_hi);
+    fibers[0] = .{ .status = .running, .daemon = false, .gen = 1, .stack_lo = stack_lo, .stack_hi = gc.stack_hi, .bindings = &main_saved };
+    eval.native_floor = stack_lo + limits.stack_guard_bytes;
     started = true;
 }
 
@@ -160,6 +164,7 @@ fn switchTo(next: usize) void {
     analyze.loadState(to.an);
     err.thrown = to.thrown;
     gc.stack_hi = to.stack_hi;
+    eval.native_floor = to.stack_lo + limits.stack_guard_bytes;
     to.status = .running;
     slice_start = std.time.milliTimestamp();
     fbb_swap_context(&from.sp, to.sp);
@@ -192,16 +197,18 @@ fn mapStacks(f: *Fiber) E!void {
     if (f.mapped) return;
     const prot = posix.PROT.READ | posix.PROT.WRITE;
     const flags: posix.MAP = .{ .TYPE = .PRIVATE, .ANONYMOUS = true, .NORESERVE = true };
-    const native = posix.mmap(null, limits.fiber_stack_bytes, prot, flags, -1, 0) catch return err.throwf(.OutOfMemoryError, "no memory for a thread's stack", .{});
+    const stack_len = memcap.sizes.fiber_stack;
+    std.debug.assert(stack_len > limits.stack_guard_bytes);
+    const native = posix.mmap(null, stack_len, prot, flags, -1, 0) catch return err.throwf(.OutOfMemoryError, "no memory for a thread's stack", .{});
     // The lowest page stays unmapped: a fiber that overflows faults.
     posix.mprotect(native[0..std.heap.pageSize()], posix.PROT.NONE) catch {};
-    const vlen = @as(usize, limits.value_stack_slots) * 8;
+    const vlen = @as(usize, memcap.sizes.fiber_value_slots) * 8;
     const vs = posix.mmap(null, vlen, prot, flags, -1, 0) catch return err.throwf(.OutOfMemoryError, "no memory for a thread's stack", .{});
     heap.noHugePages(vs.ptr, vlen);
     const blen = @as(usize, limits.binding_stack_max) * @sizeOf(eval.Binding);
     const bs = posix.mmap(null, blen, prot, flags, -1, 0) catch return err.throwf(.OutOfMemoryError, "no memory for a thread's stack", .{});
     f.stack_lo = @intFromPtr(native.ptr);
-    f.stack_hi = f.stack_lo + limits.fiber_stack_bytes;
+    f.stack_hi = f.stack_lo + stack_len;
     f.vstack = @ptrCast(@alignCast(vs.ptr));
     f.bindings = @ptrCast(@alignCast(bs.ptr));
     f.mapped = true;
@@ -221,7 +228,7 @@ pub fn spawn(kind: Kind, arg: Value, daemon: bool, convey: bool) E!i64 {
     high = @max(high, i + 1);
     const gen = f.gen +% 1;
     f.* = .{ .status = .ready, .daemon = daemon, .kind = kind, .arg = arg, .gen = gen, .stack_lo = f.stack_lo, .stack_hi = f.stack_hi, .vstack = f.vstack, .bindings = f.bindings, .mapped = true };
-    f.ev = eval.freshState(f.vstack, f.bindings, convey);
+    f.ev = eval.freshState(f.vstack, memcap.sizes.fiber_value_slots, f.bindings, convey);
     f.an = .{ .top = 0, .line = .nil, .col = .nil };
     // The first switch pops this frame: x19 the slot, x20 fiberMain, x30
     // the trampoline, x29 zero so a backtrace stops.
@@ -241,8 +248,8 @@ pub fn spawn(kind: Kind, arg: Value, daemon: bool, convey: bool) E!i64 {
 fn reap() void {
     for (fibers[1..high], 1..) |*f, i| {
         if (f.status != .done or i == cur) continue;
-        _ = std.c.madvise(@ptrFromInt(f.stack_lo + std.heap.pageSize()), limits.fiber_stack_bytes - std.heap.pageSize(), posix.MADV.DONTNEED);
-        _ = std.c.madvise(@ptrCast(@alignCast(f.vstack)), @as(usize, limits.value_stack_slots) * 8, posix.MADV.DONTNEED);
+        _ = std.c.madvise(@ptrFromInt(f.stack_lo + std.heap.pageSize()), f.stack_hi - f.stack_lo - std.heap.pageSize(), posix.MADV.DONTNEED);
+        _ = std.c.madvise(@ptrCast(@alignCast(f.vstack)), @as(usize, memcap.sizes.fiber_value_slots) * 8, posix.MADV.DONTNEED);
         f.status = .free;
     }
 }
@@ -500,7 +507,7 @@ pub fn scanParked(scan: *const fn (usize, usize) void) void {
     for (fibers[0..high], 0..) |*f, i| {
         if (i == cur or !(f.status == .ready or f.status == .parked)) continue;
         if (i != 0 or f.sp != 0) scan(f.sp, f.stack_hi);
-        const slots = @min(@as(usize, f.ev.top) + limits.gc_stack_margin_slots, limits.value_stack_slots);
+        const slots = @min(@as(usize, f.ev.top) + limits.gc_stack_margin_slots, f.ev.slots);
         scan(@intFromPtr(f.ev.stack), @intFromPtr(f.ev.stack + slots));
         scan(@intFromPtr(f.ev.bindings), @intFromPtr(f.ev.bindings + f.ev.blen));
     }

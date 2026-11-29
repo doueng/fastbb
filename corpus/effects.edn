@@ -1040,4 +1040,9 @@
   :layer :effects,
   :tags #{:files :processes},
   :program
-  "(require '[babashka.process :as p] '[babashka.fs :as fs] '[clojure.string :as str])\n(let [self (str (fs/read-link \"/proc/self/exe\"))\n      dir (str (fs/create-temp-dir))\n      _ (spit (str (fs/path dir \"main.clj\")) \"(prn (= *file* (System/getProperty \\\"babashka.file\\\")) (fs/absolute? *file*))\")\n      run (fn [path] (str/trim (:out (p/sh {:dir dir} self path))))]\n  (try [(run \"main.clj\") (run \"./main.clj\")] (finally (fs/delete-tree dir))))"}]
+  "(require '[babashka.process :as p] '[babashka.fs :as fs] '[clojure.string :as str])\n(let [self (str (fs/read-link \"/proc/self/exe\"))\n      dir (str (fs/create-temp-dir))\n      _ (spit (str (fs/path dir \"main.clj\")) \"(prn (= *file* (System/getProperty \\\"babashka.file\\\")) (fs/absolute? *file*))\")\n      run (fn [path] (str/trim (:out (p/sh {:dir dir} self path))))]\n  (try [(run \"main.clj\") (run \"./main.clj\")] (finally (fs/delete-tree dir))))"}
+ {:id :effects-random-access-file-set-length,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(let [f (str (babashka.fs/create-temp-file))] (spit f \"0123456789\") (try (with-open [r (java.io.RandomAccessFile. f \"rw\")] (.seek r 8) (let [a [(.length r) (.getFilePointer r)] _ (.setLength r 4) b [(.length r) (.getFilePointer r) (slurp f)] _ (.setLength r (* 300 1024 1024)) c [(.length r) (babashka.fs/size f)] _ (.setLength r 6) d [(.length r) (count (slurp f))]] [a b c d])) (finally (babashka.fs/delete f))))"}]

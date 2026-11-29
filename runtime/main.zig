@@ -18,6 +18,7 @@ const builtins = @import("builtins.zig");
 const printer = @import("printer.zig");
 const lib_str = @import("lib_str.zig");
 const limits = @import("limits.zig");
+const memcap = @import("memcap.zig");
 const Value = value.Value;
 
 const core_src = @embedFile("core.clj");
@@ -138,6 +139,7 @@ pub fn commandLine() []const [:0]const u8 {
 }
 
 fn boot() !void {
+    try memcap.initMem();
     try heap.init();
     try heap.initCode();
     try eval.init();
@@ -247,22 +249,32 @@ fn reportUncaught() u8 {
     return 1;
 }
 
+/// Set once boot has reserved and filled the heap: before that nothing of
+/// the runtime may run, not even the shutdown hooks.
+var booted = false;
+
 fn run() void {
     // Frames above this one hold no values: the collector's stack ends here.
     gc.stack_hi = @frameAddress() + 16 * 8;
-    @import("lib_fiber.zig").init();
+    // The thread's stack is the eval_stack bytes below its top, which is a
+    // little above this frame: the estimate errs low, inside the guard.
+    const stack_lo = @frameAddress() - memcap.sizes.eval_stack + (256 << 10);
+    @import("lib_fiber.zig").init(stack_lo);
     if (runChecked()) |_| {
         // As the JVM, the script ends when its non-daemon Threads have.
         @import("lib_fiber.zig").awaitNonDaemon();
     } else |e| {
         if (e == error.Thrown) {
             exit_code = reportUncaught();
+        } else if (!booted and (e == error.OutOfMemory or e == error.CapTooSmall or e == error.Overflow)) {
+            memcap.reportTooSmall("reserving the heap");
+            exit_code = 1;
         } else {
             std.debug.print("fbb: {s}\n", .{@errorName(e)});
             exit_code = 1;
         }
     }
-    rt.runShutdownHooks();
+    if (booted) rt.runShutdownHooks();
     lib_str.flushStdout();
 }
 
@@ -280,7 +292,11 @@ fn usage() noreturn {
 /// FBB_STATS=1: heap and code use on stderr, after boot and at exit.
 fn stats(when: []const u8) void {
     if (std.c.getenv("FBB_STATS") == null) return;
-    std.debug.print("fbb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms, {d} KB released\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms, gc.released_bytes >> 10 });
+    std.debug.print("fbb {s}: heap {d} KB, code {d} KB, {d} collections in {d} ms, {d} KB released, {d} mark rescans\n", .{ when, heap.used() >> 10, heap.codeUsed() >> 10, gc.collections, gc.collect_ns / std.time.ns_per_ms, gc.released_bytes >> 10, gc.mark_rescans });
+    if (std.mem.eql(u8, when, "boot")) {
+        const s = memcap.sizes;
+        std.debug.print("fbb sizes: heap {d} MB, code {d} MB, eval stack {d} MB, fiber stack {d} MB; caps: address space {?d} MB, memory.max {?d} MB\n", .{ s.heap >> 20, s.code >> 20, s.eval_stack >> 20, s.fiber_stack >> 20, if (memcap.caps.as_bytes) |a| a >> 20 else null, if (memcap.caps.mem_bytes) |m| m >> 20 else null });
+    }
 }
 
 var config_buf: [std.fs.max_path_bytes]u8 = undefined;
@@ -310,6 +326,7 @@ fn runChecked() !void {
     // A builder saves compiled regexes uncompiled, as --dump-image does.
     @import("regex.zig").tracking = dumping or nsi.building;
     try boot();
+    booted = true;
     if (!dumping) {
         // Booting from source: what it allocated is permanent, like an image.
         if (heap.coll_lo == heap.heap_base) heap.seal();
@@ -455,8 +472,18 @@ fn noFaultAround() void {
 pub fn main() !void {
     thpOnlyAdvised();
     noFaultAround();
-    argv = try std.process.argsAlloc(std.heap.page_allocator);
-    const t = try std.Thread.spawn(.{ .stack_size = limits.eval_stack_bytes }, run, .{});
+    memcap.init() catch {
+        memcap.reportTooSmall("sizing the heap");
+        std.posix.exit(1);
+    };
+    argv = std.process.argsAlloc(std.heap.page_allocator) catch {
+        memcap.reportTooSmall("reading the arguments");
+        std.posix.exit(1);
+    };
+    const t = std.Thread.spawn(.{ .stack_size = memcap.sizes.eval_stack }, run, .{}) catch {
+        memcap.reportTooSmall("starting the evaluator's thread");
+        std.posix.exit(1);
+    };
     t.join();
     std.posix.exit(exit_code);
 }
@@ -464,4 +491,5 @@ pub fn main() !void {
 test {
     _ = @import("hash.zig");
     _ = @import("value.zig");
+    _ = @import("memcap.zig");
 }

@@ -8,6 +8,9 @@
          model {:doc "Generate core programs, bb's answers, and model/quint/generated.qnt"
                 :requires ([fastbb.model.agree])
                 :task (apply fastbb.model.agree/-main *command-line-args*)}
+         capped {:doc "After bb diff fastbb and bb diff CAPPED: CAPPED's results are fastbb's but for corpus/capped.edn"
+                 :requires ([fastbb.compat])
+                 :task (apply fastbb.compat/-main "capped" *command-line-args*)}
          golden {:doc "Record bb's outcome for every corpus case into corpus/golden.edn"
                  :requires ([fastbb.compat])
                  :task (apply fastbb.compat/-main "golden" *command-line-args*)}

@@ -179,8 +179,16 @@ pub const prims = [_]Prim{
 // ---------------------------------------------------------------- stacks
 
 var stack: [*]Value = undefined;
+/// The running value stack's capacity: the main one's value_stack_slots,
+/// a fiber's memcap.sizes.fiber_value_slots.
+pub var stack_slots: u32 = limits.value_stack_slots;
 pub var stack_top: u32 = 0;
 var depth: u32 = 0;
+/// The lowest native stack address a call may start at: the running
+/// stack's low end plus limits.stack_guard_bytes. A deeper call is a
+/// StackOverflowError, so a stack sized down under a memory cap (memcap.zig)
+/// costs depth, not a fault. lib_fiber sets it as it switches stacks.
+pub var native_floor: usize = 0;
 
 pub const Binding = struct { v: *value.Var, val: Value, frame: u32 };
 var bindings: [limits.binding_stack_max]Binding = undefined;
@@ -191,15 +199,17 @@ var binding_frame: u32 = 0;
 /// call depth and dynamic bindings. The running fiber's bindings live in
 /// the one static array, which the hot paths index directly; a switch
 /// copies the live ones out to the fiber's own buffer and back.
-pub const State = struct { stack: [*]Value, top: u32, depth: u32, bindings: [*]Binding, blen: u32, bframe: u32 };
+pub const State = struct { stack: [*]Value, slots: u32, top: u32, depth: u32, bindings: [*]Binding, blen: u32, bframe: u32 };
 
 pub fn saveState(buf: [*]Binding) State {
     @memcpy(buf[0..bindings_len], bindings[0..bindings_len]);
-    return .{ .stack = stack, .top = stack_top, .depth = depth, .bindings = buf, .blen = bindings_len, .bframe = binding_frame };
+    return .{ .stack = stack, .slots = stack_slots, .top = stack_top, .depth = depth, .bindings = buf, .blen = bindings_len, .bframe = binding_frame };
 }
 
 pub fn loadState(s: State) void {
+    std.debug.assert(s.top <= s.slots);
     stack = s.stack;
+    stack_slots = s.slots;
     stack_top = s.top;
     depth = s.depth;
     @memcpy(bindings[0..s.blen], s.bindings[0..s.blen]);
@@ -210,7 +220,8 @@ pub fn loadState(s: State) void {
 /// A new fiber's state over its own stacks, with the current bindings
 /// when convey (a future's, as Clojure's binding conveyance), each var
 /// counted as bound once more.
-pub fn freshState(vstack: [*]Value, bs: [*]Binding, convey: bool) State {
+pub fn freshState(vstack: [*]Value, slots: u32, bs: [*]Binding, convey: bool) State {
+    std.debug.assert(slots > limits.gc_stack_margin_slots);
     var n: u32 = 0;
     if (convey) {
         // Innermost binding of each var only, in one frame.
@@ -228,7 +239,7 @@ pub fn freshState(vstack: [*]Value, bs: [*]Binding, convey: bool) State {
             n += 1;
         }
     }
-    return .{ .stack = vstack, .top = 0, .depth = 0, .bindings = bs, .blen = n, .bframe = if (n > 0) 1 else 0 };
+    return .{ .stack = vstack, .slots = slots, .top = 0, .depth = 0, .bindings = bs, .blen = n, .bframe = if (n > 0) 1 else 0 };
 }
 
 /// Drops every binding of the current fiber, as it ends.
@@ -889,7 +900,7 @@ noinline fn invokeNode(fnode: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn
     };
     const base = stack_top;
     defer stack_top = base;
-    if (base + args.len + 1 >= limits.value_stack_slots) return overflow();
+    if (base + args.len + 1 >= stack_slots) return overflow();
     for (args, 0..) |a, i| {
         stack_top = base + @as(u32, @intCast(i));
         try argInto(a, fr, cl, &stack[base + i]);
@@ -940,10 +951,13 @@ fn invokeFn(f: *value.Fn, base: u32, n: u32) E!Value {
 }
 
 fn runArity(f: *value.Fn, ar: *Arity, base: u32) E!Value {
-    if (base + ar.frame_size >= limits.value_stack_slots) return overflow();
+    if (base + ar.frame_size >= stack_slots) return overflow();
     depth += 1;
     defer depth -= 1;
     if (depth > limits.call_depth_max) return overflow();
+    // Every 32nd level: 32 calls take well under the 1 MB guard below the
+    // floor, and the test rides on depth, already in a register.
+    if (depth % 32 == 0 and @frameAddress() < native_floor) return overflow();
     stack_top = base + ar.frame_size;
     const fr = stack + base;
     if (ar.self_slot) |s| fr[s] = Value.fromObj(f);
@@ -959,7 +973,7 @@ fn runArity(f: *value.Fn, ar: *Arity, base: u32) E!Value {
 pub fn call(f: Value, args: []const Value) E!Value {
     const base = stack_top;
     defer stack_top = base;
-    if (base + args.len + 1 >= limits.value_stack_slots) return overflow();
+    if (base + args.len + 1 >= stack_slots) return overflow();
     @memcpy(stack[base .. base + args.len], args);
     stack_top = base + @as(u32, @intCast(args.len));
     return callAt(f, base, @intCast(args.len));
@@ -988,7 +1002,7 @@ pub fn apply(f: Value, fixed: []const Value, more: Value) E!Value {
             const need = @max(v.nparams, max_fixed + 1);
             const base = stack_top;
             defer stack_top = base;
-            if (base + need + fixed.len + 2 >= limits.value_stack_slots) return overflow();
+            if (base + need + fixed.len + 2 >= stack_slots) return overflow();
             @memcpy(stack[base .. base + fixed.len], fixed);
             var n: u32 = @intCast(fixed.len);
             // The slots below stack_top are the collector's roots, so each
@@ -1019,7 +1033,7 @@ pub fn apply(f: Value, fixed: []const Value, more: Value) E!Value {
     if (total > limits.call_args_max and f.is(.native)) return applyNativeWide(f, fixed, items);
     const base = stack_top;
     defer stack_top = base;
-    if (total > limits.call_args_max or base + total + 1 >= limits.value_stack_slots) return overflow();
+    if (total > limits.call_args_max or base + total + 1 >= stack_slots) return overflow();
     @memcpy(stack[base .. base + fixed.len], fixed);
     @memcpy(stack[base + fixed.len .. base + total], items);
     stack_top = base + @as(u32, @intCast(total));
@@ -1030,7 +1044,7 @@ pub fn apply(f: Value, fixed: []const Value, more: Value) E!Value {
 pub fn evalTop(n: *Node, frame_size: u32) E!Value {
     const base = stack_top;
     defer stack_top = base;
-    if (base + frame_size + 1 >= limits.value_stack_slots) return overflow();
+    if (base + frame_size + 1 >= stack_slots) return overflow();
     stack_top = base + frame_size;
     const r = try ev(n, stack + base, null);
     std.debug.assert(r != .recur);
@@ -1039,7 +1053,7 @@ pub fn evalTop(n: *Node, frame_size: u32) E!Value {
 
 /// The value stack's live slots and a margin past them, for the collector.
 pub fn liveSlots() []const Value {
-    const n = @min(@as(usize, stack_top) + limits.gc_stack_margin_slots, limits.value_stack_slots);
+    const n = @min(@as(usize, stack_top) + limits.gc_stack_margin_slots, stack_slots);
     return stack[0..n];
 }
 

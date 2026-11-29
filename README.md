@@ -42,8 +42,16 @@ babashka.process. docs/design.html, step 16, records each stage's numbers.
     test/fastbb/gens/       generators only (test.check)
     test/fastbb/props/      properties only
     test/runtime/flat.clj   fastbb.flat round trips (check.sh)
+    test/runtime/memcap.sh  fbb under address-space caps and memory.max (check.sh)
 
 FBB_ARENA=1 runs a script with no collection at all (docs/design.html, step 17).
+
+Under a memory cap fbb sizes what it reserves to fit (runtime/memcap.zig):
+RLIMIT_AS (ulimit -v, prlimit --as; emacs-throwaway's 2 GB) bounds the heap,
+code arena and stacks together, and a cgroup's memory.max holds the heap to
+3/4 of it. Unbounded it reserves about 10 GB. It needs 400 MB of address
+space to start; under less it says so and exits 1. FBB_STATS=1 prints the
+sizes it chose.
 
 ## Commands
 
@@ -51,6 +59,7 @@ FBB_ARENA=1 runs a script with no collection at all (docs/design.html, step 17).
     FAST=1 ./check.sh       without TLC and benchmarks
     bb verify [--quick]     Quint: typecheck, tests, seeded run, TLC with state counts
     bb diff [bb|fastbb]     a runtime against the golden outcomes, per layer
+    bb capped fastbb-2g     after bb diff fastbb and bb diff fastbb-2g: the same, but corpus/capped.edn
     bb golden               re-record bb's outcomes (after bb changes)
     bb model [N]            regenerate the model programs and generated.qnt
     bb gen [N]              regenerate corpus/generated.edn
