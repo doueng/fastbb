@@ -262,6 +262,16 @@ pub fn others() bool {
     return false;
 }
 
+/// Whether a fiber besides the running one waits on descriptor fd, or has
+/// woken for it and not yet run (lib_proc's fd-drain* leaves fd to it).
+pub fn waitsOn(fd: posix.fd_t) bool {
+    for (fibers[0..high], 0..) |f, i| {
+        if (i == cur or f.fd != fd) continue;
+        if (f.status == .parked or (f.status == .ready and f.woke == .fd)) return true;
+    }
+    return false;
+}
+
 /// Wakes every fiber parked on obj; how many.
 pub fn unpark(obj: usize) u32 {
     var n: u32 = 0;

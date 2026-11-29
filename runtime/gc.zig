@@ -70,7 +70,9 @@ pub fn enable() void {
         budget_min = @max(kb, 1) << 10;
         heap.budget_bytes = budget_min;
     }
-    pagemap_fd = std.posix.open("/proc/self/pagemap", .{ .ACCMODE = .RDONLY }, 0) catch null;
+    // Close on exec: a child that inherited it would read its own pagemap
+    // with it only by chance, and each generation of fbb kept one more.
+    pagemap_fd = std.posix.open("/proc/self/pagemap", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0) catch null;
     on = true;
 }
 
@@ -112,6 +114,8 @@ pub noinline fn collect() void {
     scanRange(sp, stack_hi);
     scanRoots();
     drain();
+    // Before the sweep turns this mark into the allocation bits.
+    @import("regex.zig").freeDead(&marked);
     const live = sweep();
     heap.budget_bytes = @max(budget_min, live);
     collections += 1;
@@ -119,6 +123,11 @@ pub noinline fn collect() void {
         collect_ns += t1.since(t);
     };
     std.mem.doNotOptimizeAway(&regs);
+}
+
+/// Whether the object starting at a was marked by the collection under way.
+fn marked(a: usize) bool {
+    return heap.testBit(heap.mark_bits, heap.granuleOf(a));
 }
 
 /// Before a long wait (lib_fiber): collect when enough was allocated since

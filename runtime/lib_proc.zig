@@ -443,6 +443,31 @@ fn fdWriter(args: []Value) E!Value {
     return lib_str.makeWriter(@intCast(fd));
 }
 
+/// (fd-drain* fd) -> what a pipe holds now, as a byte[], with fd closed,
+/// as Java's reaper drains a child's unread stdout and stderr when it
+/// exits (ProcessPipeInputStream.processExited). Reads only what FIONREAD
+/// reports, so it never waits. nil, and fd left open, while another fiber
+/// waits on fd or has woken for it: its read comes first.
+fn fdDrain(args: []Value) E!Value {
+    try arity(args, 1, "fd-drain*");
+    const fd = try fdArg(args[0]);
+    if (@import("lib_fiber.zig").waitsOn(fd)) return .nil;
+    var data: std.ArrayListUnmanaged(u8) = .empty;
+    defer data.deinit(gpa);
+    var buf: [1 << 16]u8 = undefined;
+    var rounds: usize = 0;
+    while (rounds < limits.capture_bytes_max / buf.len) : (rounds += 1) {
+        var n: c_int = 0;
+        if (linux.ioctl(fd, linux.T.FIONREAD, @intFromPtr(&n)) != 0 or n <= 0) break;
+        const want: usize = @min(buf.len, @as(usize, @intCast(n)));
+        const got = posix.read(fd, buf[0..want]) catch break;
+        if (got == 0) break;
+        data.appendSlice(gpa, buf[0..got]) catch return err.throwf(.OutOfMemoryError, "no memory to drain a pipe", .{});
+    }
+    @import("rt.zig").closeFd(fd);
+    return lib_str.byteArray(data.items);
+}
+
 fn fdClose(args: []Value) E!Value {
     try arity(args, 1, "fd-close*");
     const n = try num.toLong(args[0]);
@@ -811,6 +836,7 @@ pub const entries = [_]Entry{
     .{ .name = "idle*", .f = idleF, .internal = true },
     .{ .name = "fd-read*", .f = fdRead, .internal = true },
     .{ .name = "fd-available*", .f = fdAvailable, .internal = true },
+    .{ .name = "fd-drain*", .f = fdDrain, .internal = true },
     .{ .name = "fd-write*", .f = fdWrite, .internal = true },
     .{ .name = "fd-close*", .f = fdClose, .internal = true },
     .{ .name = "fd-writer*", .f = fdWriter, .internal = true },

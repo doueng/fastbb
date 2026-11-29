@@ -47,6 +47,49 @@ pub const flag = struct {
 /// Patterns compiled to C memory; the core image needs none at save.
 pub var compiled_count: u32 = 0;
 
+/// The compiled patterns that may die: fbb has no finalizers, so after each
+/// collection's mark freeDead gives back the PCRE2 code and match data of
+/// every one left unmarked (a re-matches on a fresh pattern holds about
+/// 22 KB of it, an fs/glob 65 KB). In C memory, which the collector does not
+/// scan, so the list keeps none of them alive.
+var owned: std.ArrayListUnmanaged(*Regex) = .empty;
+
+/// The backtracking frames PCRE2's interpreter gives a match data at its
+/// first match (START_FRAMES_SIZE in pcre2_match.c): re-matches and
+/// lookingAt run there, since the JIT takes no anchoring at match time.
+const heapframes_bytes: usize = 20 << 10;
+
+fn release(rx: *Regex) void {
+    if (rx.md) |md| c.pcre2_match_data_free_8(@ptrCast(md));
+    if (rx.prog) |p| c.pcre2_code_free_8(@ptrCast(p));
+    rx.md = null;
+    rx.prog = null;
+    rx.groups = 0;
+    compiled_count -= 1;
+}
+
+/// After the mark (gc.collect): free each owned pattern the mark did not
+/// reach. One in the permanent region (below heap.coll_lo) lives for good
+/// and leaves the list. marked tells whether an object's start was marked.
+pub fn freeDead(marked: *const fn (usize) bool) void {
+    var i: usize = 0;
+    while (i < owned.items.len) {
+        const rx = owned.items[i];
+        const a = @intFromPtr(rx);
+        if (a >= heap.coll_lo and marked(a)) {
+            i += 1;
+            continue;
+        }
+        if (a >= heap.coll_lo) release(rx);
+        _ = owned.swapRemove(i);
+    }
+}
+
+/// Patterns freed by freeDead, and those it holds, for FBB_STATS and tests.
+pub fn ownedCount() usize {
+    return owned.items.len;
+}
+
 pub var mcontext: ?*c.pcre2_match_context_8 = null;
 var jit_stack: ?*c.pcre2_jit_stack_8 = null;
 
@@ -60,14 +103,7 @@ var tracked: [1024]*Regex = undefined;
 var tracked_len: usize = 0;
 
 pub fn releaseForImage() void {
-    for (tracked[0..tracked_len]) |rx| {
-        if (rx.md) |md| c.pcre2_match_data_free_8(@ptrCast(md));
-        if (rx.prog) |p| c.pcre2_code_free_8(@ptrCast(p));
-        rx.md = null;
-        rx.prog = null;
-        rx.groups = 0;
-        compiled_count -= 1;
-    }
+    for (tracked[0..tracked_len]) |rx| release(rx);
     tracked_len = 0;
     if (mcontext) |m| {
         if (jit_stack) |s| c.pcre2_jit_stack_free_8(s);
@@ -290,12 +326,25 @@ pub fn compiled(rx: *Regex) E!void {
     const md = c.pcre2_match_data_create_from_pattern_8(p, null) orelse return err.outOfMemory();
     rx.prog = p;
     compiled_count += 1;
-    if (tracking and tracked_len < tracked.len) {
-        tracked[tracked_len] = rx;
-        tracked_len += 1;
-    }
     rx.md = md;
     rx.groups = ngroups;
+    // The C memory counts toward the next collection, as if allocated on
+    // the heap: else a script that makes patterns and little else never
+    // reaches the budget, and they pile up uncollected.
+    var size: usize = 0;
+    var jit_size: usize = 0;
+    _ = c.pcre2_pattern_info_8(p, c.PCRE2_INFO_SIZE, &size);
+    _ = c.pcre2_pattern_info_8(p, c.PCRE2_INFO_JITSIZE, &jit_size);
+    heap.chargeExternal(size + jit_size + c.pcre2_get_match_data_size_8(md) + heapframes_bytes);
+    if (tracking) {
+        if (tracked_len < tracked.len) {
+            tracked[tracked_len] = rx;
+            tracked_len += 1;
+        }
+    } else {
+        // Out of C memory for the list: the pattern lives on, as before.
+        owned.append(std.heap.c_allocator, rx) catch {};
+    }
 }
 
 pub fn regexArg(v: Value, who: []const u8) E!*Regex {

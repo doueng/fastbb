@@ -3158,7 +3158,7 @@
   :exit 0},
  :real-bbh-ns-bbh-super-notify
  {:value
-  "(\"click!\" \"close!\" \"current?\" \"default-policy\" \"desktop\" \"desktop-env\" \"due\" \"exec-dispatch\" \"final-wait-ms\" \"focus-dispatch\" \"goto-form\" \"manual-check!\" \"new-notifier\" \"notify-send-args\" \"override-file\" \"overrides\" \"plan\" \"replay-grace-ms\" \"resume!\" \"show!\" \"stale\" \"stop!\" \"tick!\" \"timer\" \"toggle-dnd!\" \"unnotified\" \"waiting\" \"window-pid\" \"with-final\")",
+  "(\"click!\" \"close!\" \"current?\" \"default-policy\" \"desktop\" \"desktop-env\" \"due\" \"emacs-click!\" \"exec-dispatch\" \"final-wait-ms\" \"focus-dispatch\" \"goto-form\" \"manual-check!\" \"new-notifier\" \"notify-send-args\" \"override-file\" \"overrides\" \"plan\" \"replay-grace-ms\" \"resume!\" \"show!\" \"stale\" \"stop!\" \"tern-click!\" \"tick!\" \"timer\" \"toggle-dnd!\" \"unnotified\" \"waiting\" \"window-pid\" \"with-final\")",
   :out "",
   :exit 0},
  :real-bbh-ns-bbh-super-pane
@@ -3213,7 +3213,7 @@
   :exit 0},
  :real-bbh-ns-bbh-web
  {:value
-  "(\"-main\" \"agents\" \"handler\" \"page\" \"prompt-text\" \"serve!\")",
+  "(\"-main\" \"agents\" \"handler\" \"jj-repos\" \"page\" \"prompt-text\" \"serve!\")",
   :out "",
   :exit 0},
  :real-bbh-ns-bbh-web-conversation

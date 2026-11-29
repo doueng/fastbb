@@ -100,14 +100,16 @@
   (if (and (zero? off) (= len (alength arr))) arr (java.util.Arrays/copyOfRange arr off (+ off len))))
 
 ;; A child's stdout or stderr. Reading past what has come waits, running
-;; the pumps; readAllBytes reads to the end through one.
-(defhost PipeInputStream "java.lang.ProcessImpl$ProcessPipeInputStream" [fd]
+;; the pumps; readAllBytes reads to the end through one. BUF holds what
+;; the pipe held when the child exited, once drain! closed it.
+(defhost PipeInputStream "java.lang.ProcessImpl$ProcessPipeInputStream" [fd buf]
   {:super java.io.InputStream
    :ifaces [java.io.Closeable]}
   (read [this] (let [a (byte-array 1) n (.read this a 0 1)] (if (pos? n) (bit-and (aget a 0) 0xff) -1)))
   (read [this arr] (.read this arr 0 (alength arr)))
   (read [_ arr off len]
     (cond (zero? len) 0
+          @buf (.read ^java.io.InputStream @buf arr off len)
           (neg? @fd) -1
           :else (loop [tries 0]
                   (let [c (fastbb.impl/fd-read* @fd len)]
@@ -115,14 +117,26 @@
                           (and (zero? (alength c)) (< tries 1000000)) (recur (inc tries))
                           :else (do (System/arraycopy c 0 arr off (alength c)) (alength c)))))))
   (readAllBytes [_]
-    (if (neg? @fd)
-      (byte-array 0)
-      (let [id (fastbb.impl/pump-capture* @fd)]
-        (vreset! fd -1)
-        (fastbb.impl/pump-take* id))))
-  (available [_] (if (neg? @fd) 0 (fastbb.impl/fd-available* @fd)))
+    (cond @buf (.readAllBytes ^java.io.InputStream @buf)
+          (neg? @fd) (byte-array 0)
+          :else (let [id (fastbb.impl/pump-capture* @fd)]
+                  (vreset! fd -1)
+                  (fastbb.impl/pump-take* id))))
+  (available [_] (cond @buf (.available ^java.io.InputStream @buf) (neg? @fd) 0 :else (fastbb.impl/fd-available* @fd)))
   (transferTo [this out] (let [b (.readAllBytes this)] (.write out b) (alength b)))
-  (close [_] (when-not (neg? @fd) (fastbb.impl/fd-close* @fd) (vreset! fd -1)) nil))
+  (close [_] (vreset! buf nil) (when-not (neg? @fd) (fastbb.impl/fd-close* @fd) (vreset! fd -1)) nil))
+
+(defn- drain!
+  "At the child's exit, as Java's reaper: an unread stdout or stderr keeps
+  what the pipe holds and lets the pipe go, so a child whose output nobody
+  reads costs no descriptor. A pipe a fiber is reading stays as it is."
+  [s]
+  (when (instance? PipeInputStream s)
+    (let [fd (fastbb.impl/field* s 0)]
+      (when-not (neg? @fd)
+        (when-let [bs (fastbb.impl/fd-drain* @fd)]
+          (vreset! fd -1)
+          (vreset! (fastbb.impl/field* s 1) (java.io.ByteArrayInputStream. bs)))))))
 
 ;; A child's stdin, unbuffered: each write goes to the pipe.
 (defhost PipeOutputStream "java.lang.ProcessImpl$ProcessPipeOutputStream" [fd]
@@ -176,11 +190,17 @@
 (declare ProcessImpl)
 
 (defn- exited!
-  "Records a child's exit code, once, and runs what waited on its exit."
+  "Records a child's exit code, once, and runs what waited on its exit.
+  Its stdin pipe closes and unread output is drained, as Java's
+  ProcessImpl does when its reaper sees the exit."
   [p code]
   (let [exit (fastbb.impl/field* p 5) hooks (fastbb.impl/field* p 6)]
     (when (nil? @exit)
       (vreset! exit code)
+      (let [in (fastbb.impl/field* p 2)]
+        (when (instance? PipeOutputStream in) (.close ^java.io.Closeable in)))
+      (drain! (fastbb.impl/field* p 3))
+      (drain! (fastbb.impl/field* p 4))
       (let [hs @hooks]
         (vreset! hooks [])
         (run! #(% p) hs))))
@@ -294,8 +314,8 @@
         [pid i o e pidfd] res]
     (new* ProcessImpl pid pidfd
           (if (neg? i) null-out (new* PipeOutputStream (volatile! i)))
-          (if (neg? o) null-in (new* PipeInputStream (volatile! o)))
-          (if (neg? e) null-in (new* PipeInputStream (volatile! e)))
+          (if (neg? o) null-in (new* PipeInputStream (volatile! o) (volatile! nil)))
+          (if (neg? e) null-in (new* PipeInputStream (volatile! e) (volatile! nil)))
           (volatile! nil) (volatile! []))))
 
 (defn- as-redirect [x out?]

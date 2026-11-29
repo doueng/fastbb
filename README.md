@@ -43,6 +43,7 @@ babashka.process. docs/design.html, step 16, records each stage's numbers.
     test/fastbb/props/      properties only
     test/runtime/flat.clj   fastbb.flat round trips (check.sh)
     test/runtime/memcap.sh  fbb under address-space caps and memory.max (check.sh)
+    test/runtime/leaks.clj  dead regexes freed, children's pipes closed at exit (check.sh)
 
 FBB_ARENA=1 runs a script with no collection at all (docs/design.html, step 17).
 
