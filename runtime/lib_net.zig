@@ -336,7 +336,12 @@ fn waitFd(fd: posix.fd_t, events: i16, ms: i32) E!bool {
         const n = posix.poll(&fds, 0) catch return err.throwf(.SocketException, "poll failed", .{});
         return n > 0;
     }
-    return (try @import("lib_fiber.zig").park(0, fd, events, ms)) == .fd;
+    const rt = @import("rt.zig");
+    const gen = rt.fdGen(fd);
+    const woke = (try @import("lib_fiber.zig").park(0, fd, events, ms)) == .fd;
+    // Closed while this fiber waited: the number may name another socket now.
+    if (rt.fdGen(fd) != gen) return err.throwf(.SocketException, "Socket closed", .{});
+    return woke;
 }
 
 /// (sock-connect* host port timeout-ms) -> a connected descriptor, IPv4
@@ -405,8 +410,9 @@ fn sockRead(args: []Value) E!Value {
     const ms = try msArg(args[2]);
     if (!(try waitFd(fd, posix.POLL.IN, ms))) return err.throwf(.SocketTimeoutException, "Read timed out", .{});
     var buf: [1 << 16]u8 = undefined;
-    const got = posix.read(fd, buf[0..@min(max, buf.len)]) catch |e| switch (e) {
+    const got = @import("rt.zig").readFd(fd, buf[0..@min(max, buf.len)]) catch |e| switch (e) {
         error.ConnectionResetByPeer => return err.throwf(.SocketException, "Connection reset", .{}),
+        error.Closed => return err.throwf(.SocketException, "Socket closed", .{}),
         else => return err.throwf(.SocketException, "{s}", .{@errorName(e)}),
     };
     if (got == 0) return .nil;
@@ -433,7 +439,7 @@ fn sockWrite(args: []Value) E!Value {
 
 fn sockClose(args: []Value) E!Value {
     try arity(args, 1, "sock-close*");
-    posix.close(try fdArg(args[0]));
+    @import("rt.zig").closeFd(try fdArg(args[0]));
     return .nil;
 }
 

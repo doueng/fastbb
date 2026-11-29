@@ -323,14 +323,24 @@
   (connect [_ out] (vreset! src (fastbb.impl/field* out 0)) nil))
 
 ;; Files: a regular file's input stream holds its bytes from when it
-;; opened, and its output stream writes through, as Java's unbuffered one
+;; opened (up to whole-file-max; a larger one reads through its
+;; descriptor), and its output stream writes through, as Java's unbuffered one
 ;; does. Anything else, a pipe, a FIFO, a device or /proc/self/fd/N, is
 ;; opened once and read or written through that descriptor, as Java does
 ;; every file: a stream that never ends reads in part, and the stream
 ;; outlives the name it was opened by.
 (defn- path-of-file [f] (if (string? f) f (.getPath f)))
 
+(def ^:private whole-file-max
+  "A regular file larger than this is read through its descriptor, as a
+  special file is, not held whole: bbh lists a 200 MB page from its head."
+  (* 4 1024 1024))
+
 (defn- special-file? [abs] (= :other (first (fastbb.impl/file-stat* abs true))))
+
+(defn- read-by-fd? [abs]
+  (let [[kind size] (fastbb.impl/file-stat* abs true)]
+    (or (= :other kind) (and (= :file kind) (> size whole-file-max)))))
 
 ;; An fd field: the descriptor, -2 once readAllBytes has read it to its end
 ;; (and the pump closed it), -1 once closed.
@@ -370,7 +380,7 @@
                 (fastbb.impl/pump-take* id))))
 
 (defn- fd-close [fd]
-  (when (>= @fd 0) (fastbb.impl/fd-close* @fd))
+  (when (and @fd (>= @fd 0)) (fastbb.impl/fd-close* @fd))
   (vreset! fd -1)
   nil)
 
@@ -391,7 +401,11 @@
       :ifaces [java.io.Closeable]
       :new (fn [f#] (new-file-input f#))}
      ~@(for [[nm args body] (input-methods 'bs)]
-         `(~nm ~args (if @~'fd ~(fd-input-bodies [nm (count args)]) ~body)))))
+         (if (= 'close nm)
+           ;; A closed file's reads throw, as Java's do: fd -1 sends them
+           ;; to the descriptor reads, which say Stream Closed.
+           `(~nm ~args (fd-close ~'fd))
+           `(~nm ~args (if @~'fd ~(fd-input-bodies [nm (count args)]) ~body))))))
 
 (declare new-file-input)
 
@@ -400,7 +414,7 @@
 (defn- new-file-input [f]
   (let [p (path-of-file f)
         abs (fastbb.host/absolute* p)]
-    (if (special-file? abs)
+    (if (read-by-fd? abs)
       (new* FileInputStream [] (volatile! 0) p (volatile! (fastbb.impl/fd-open* abs 0)))
       (let [b (when-not (.isDirectory (java.io.File. p)) (fastbb.impl/file-read-bytes* abs))]
         (when-not b

@@ -117,7 +117,7 @@ fn service(p: *Pump) void {
         if (p.off >= p.data.items.len) finish(p);
     } else {
         var buf: [1 << 16]u8 = undefined;
-        const n = posix.read(p.fd, &buf) catch |e| switch (e) {
+        const n = @import("rt.zig").readFd(p.fd, &buf) catch |e| switch (e) {
             error.WouldBlock => return,
             else => return finish(p),
         };
@@ -394,8 +394,9 @@ fn fdRead(args: []Value) E!Value {
     const max: usize = @intCast(@max(1, @min(try num.toLong(args[1]), 1 << 16)));
     _ = try drive(.{ .fd = fd, .events = posix.POLL.IN, .revents = 0 }, -1);
     var buf: [1 << 16]u8 = undefined;
-    const got = posix.read(fd, buf[0..max]) catch |e| switch (e) {
+    const got = @import("rt.zig").readFd(fd, buf[0..max]) catch |e| switch (e) {
         error.WouldBlock => return lib_str.byteArray(""),
+        error.Closed => return err.throwf(.IOException, "Stream Closed", .{}),
         else => return err.throwf(.IOException, "{s}", .{@errorName(e)}),
     };
     if (got == 0) return .nil;
@@ -445,7 +446,7 @@ fn fdWriter(args: []Value) E!Value {
 fn fdClose(args: []Value) E!Value {
     try arity(args, 1, "fd-close*");
     const n = try num.toLong(args[0]);
-    if (n >= 0) posix.close(@intCast(n));
+    if (n >= 0) @import("rt.zig").closeFd(@intCast(n));
     return .nil;
 }
 

@@ -421,7 +421,10 @@ fn runChecked() !void {
             if (try cli("task!", &.{ try str.fromBytes(f), try @import("seq.zig").seq(rest) }) == .true) return;
         }
         lr.script_file = absolute(&file_buf, f);
-        _ = try rt.loadFile(f);
+        // *file* is the absolute path, as bb's, so the script's own
+        // (= *file* (System/getProperty "babashka.file")) holds when it is
+        // run by a relative path.
+        _ = try rt.loadFile(lr.script_file orelse f);
         return;
     }
     usage();

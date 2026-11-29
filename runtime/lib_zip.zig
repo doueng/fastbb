@@ -1,7 +1,7 @@
 //! java.util.zip's streams (clj/jdk.clj) on whole byte arrays: inflate with
-//! Zig's flate decompressor; deflate as stored blocks, since Zig 0.15 has
-//! no compressor yet, so the output is valid gzip, zlib or raw deflate that
-//! any reader inflates, only not smaller.
+//! Zig's flate decompressor; deflate with zlib (build.zig, addZlib), since
+//! Zig 0.15 has no compressor, at Java's default level, so the bytes are
+//! the ones Java's Deflater and GZIPOutputStream write.
 const std = @import("std");
 const value = @import("value.zig");
 const err = @import("err.zig");
@@ -12,6 +12,7 @@ const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
 const flate = std.compress.flate;
+const z = @cImport(@cInclude("zlib.h"));
 
 const gpa = std.heap.page_allocator;
 
@@ -53,8 +54,27 @@ fn inflate(args: []Value) E!Value {
     return lib_str.byteArray(out);
 }
 
-/// (zip-deflate* bytes container) -> the bytes in stored deflate blocks,
-/// framed as gzip, zlib or raw.
+/// Raw deflate of input (zlib framing too when zlib_frame), as Java's
+/// Deflater at DEFAULT_COMPRESSION.
+fn zdeflate(input: []const u8, zlib_frame: bool, out: *std.ArrayList(u8)) E!void {
+    var s = std.mem.zeroes(z.z_stream);
+    const bits: c_int = if (zlib_frame) 15 else -15;
+    if (z.deflateInit2(&s, z.Z_DEFAULT_COMPRESSION, z.Z_DEFLATED, bits, 8, z.Z_DEFAULT_STRATEGY) != z.Z_OK)
+        return err.throwf(.OutOfMemoryError, "deflate", .{});
+    defer _ = z.deflateEnd(&s);
+    const bound = z.deflateBound(&s, @intCast(input.len));
+    const start = out.items.len;
+    out.ensureUnusedCapacity(gpa, bound) catch return err.throwf(.OutOfMemoryError, "deflate", .{});
+    s.next_in = @constCast(input.ptr);
+    s.avail_in = @intCast(input.len);
+    s.next_out = out.unusedCapacitySlice().ptr;
+    s.avail_out = @intCast(bound);
+    if (z.deflate(&s, z.Z_FINISH) != z.Z_STREAM_END) return err.throwf(.ZipException, "deflate did not finish", .{});
+    out.items.len = start + s.total_out;
+}
+
+/// (zip-deflate* bytes container) -> the bytes deflated, framed as gzip,
+/// zlib or raw.
 fn deflate(args: []Value) E!Value {
     try arity(args, 2, "zip-deflate*");
     const input = try lib_str.bytesArg(args[0]);
@@ -68,19 +88,11 @@ fn deflate(args: []Value) E!Value {
         }
     }.f;
     switch (c) {
+        // GZIPOutputStream's header: no name, no mtime, OS 255 (unknown).
         .gzip => try put(a, &.{ 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff }),
-        .zlib => try put(a, &.{ 0x78, 0x01 }),
-        .raw => {},
+        .zlib, .raw => {},
     }
-    var off: usize = 0;
-    var blocks: usize = 0;
-    while (blocks == 0 or off < input.len) : (blocks += 1) {
-        const n: u16 = @intCast(@min(input.len - off, 65535));
-        const last: u8 = if (off + n == input.len) 1 else 0;
-        try put(a, &.{ last, @truncate(n), @truncate(n >> 8), @truncate(~n), @truncate(~n >> 8) });
-        try put(a, input[off .. off + n]);
-        off += n;
-    }
+    try zdeflate(input, c == .zlib, a);
     switch (c) {
         .gzip => {
             var t: [8]u8 = undefined;
@@ -88,12 +100,7 @@ fn deflate(args: []Value) E!Value {
             std.mem.writeInt(u32, t[4..8], @truncate(input.len), .little);
             try put(a, &t);
         },
-        .zlib => {
-            var t: [4]u8 = undefined;
-            std.mem.writeInt(u32, &t, std.hash.Adler32.hash(input), .big);
-            try put(a, &t);
-        },
-        .raw => {},
+        .zlib, .raw => {},
     }
     return lib_str.byteArray(out.items);
 }

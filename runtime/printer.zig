@@ -328,7 +328,7 @@ pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
         .var_ => {
             const x = v.as(value.Var);
             try b.append("#'");
-            try b.append(ns.nsName(x.ns));
+            try b.append(sciName(ns.nsName(x.ns)));
             try b.byte('/');
             return b.append(x.sym.name.as(value.Str).bytes());
         },
@@ -441,6 +441,17 @@ fn prException(b: *B, v: Value, ctx: *Ctx) E!void {
         try pr(b, e.data, ctx);
     }
     try b.append("}]\n :trace\n []}");
+}
+
+/// A namespace's name as code in its sci.core context knows it: a
+/// context's namespaces are host namespaces named sci.c<n>.<name>
+/// (clj/sci_core.clj), and SCI prints their vars as #'<name>/x.
+fn sciName(n: []const u8) []const u8 {
+    if (!std.mem.startsWith(u8, n, "sci.c")) return n;
+    var i: usize = 5;
+    while (i < n.len and std.ascii.isDigit(n[i])) : (i += 1) {}
+    if (i == 5 or i + 1 >= n.len or n[i] != '.') return n;
+    return n[i + 1 ..];
 }
 
 fn levelExceeded(b: *B, ctx: *Ctx) E!bool {

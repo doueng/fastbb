@@ -11,7 +11,10 @@ const std = @import("std");
 // source (`guix build --source sqlite`), by default
 // ~/.cache/fastbb/src/sqlite-autoconf-3530400. -Dpcre2=DIR names the unpacked
 // pcre2 source; the default is where `guix build --source pcre2` was
-// unpacked for development, ~/.cache/fastbb/src/pcre2-10.47.
+// unpacked for development, ~/.cache/fastbb/src/pcre2-10.47. -Dzlib=DIR names
+// the unpacked zlib source (`guix build --source zlib`), by default
+// ~/.cache/fastbb/src/zlib-1.3.1; fbb deflates with it (runtime/lib_zip.zig),
+// as Java's java.util.zip does.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{ .default_target = .{ .abi = .musl, .cpu_model = .native } });
     const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .ReleaseSafe });
@@ -20,6 +23,8 @@ pub fn build(b: *std.Build) void {
         b.pathJoin(&.{ home, ".cache/fastbb/src/pcre2-10.47" });
     const sqlite_dir = b.option([]const u8, "sqlite", "unpacked sqlite-autoconf source directory") orelse
         b.pathJoin(&.{ home, ".cache/fastbb/src/sqlite-autoconf-3530400" });
+    const zlib_dir = b.option([]const u8, "zlib", "unpacked zlib source directory") orelse
+        b.pathJoin(&.{ home, ".cache/fastbb/src/zlib-1.3.1" });
 
     const mod = b.createModule(.{
         .root_source_file = b.path("runtime/main.zig"),
@@ -35,6 +40,7 @@ pub fn build(b: *std.Build) void {
     });
     addPcre2(b, mod, pcre2_dir);
     addSqlite(b, mod, sqlite_dir);
+    addZlib(b, mod, zlib_dir);
     const exe = b.addExecutable(.{ .name = "fbb", .root_module = mod, .linkage = .static });
     // build/fbb is the runtime with its core image appended (runtime/image.zig):
     // the raw binary boots from core.clj and saves the image, which then
@@ -88,6 +94,16 @@ fn addSqlite(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
         "-fno-sanitize=undefined",
     };
     mod.addCSourceFile(.{ .file = .{ .cwd_relative = b.pathJoin(&.{ dir, "sqlite3.c" }) }, .flags = &flags });
+}
+
+/// zlib's compressor only: fbb inflates with Zig's own flate.
+const zlib_sources = [_][]const u8{ "adler32.c", "crc32.c", "deflate.c", "trees.c", "zutil.c" };
+
+fn addZlib(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {
+    _ = b;
+    mod.addIncludePath(.{ .cwd_relative = dir });
+    const flags = [_][]const u8{ "-DHAVE_UNISTD_H", "-fno-sanitize=undefined" };
+    mod.addCSourceFiles(.{ .root = .{ .cwd_relative = dir }, .files = &zlib_sources, .flags = &flags });
 }
 
 fn addPcre2(b: *std.Build, mod: *std.Build.Module, dir: []const u8) void {

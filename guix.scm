@@ -1,13 +1,14 @@
 ;; fastbb for Guix: guix build -f guix.scm  builds build/fbb from this
 ;; checkout as the package fastbb, installed as bin/fbb. It is a static
-;; aarch64 musl binary for the M1 (-Dcpu=apple_m1), with PCRE2 and SQLite
-;; compiled in from Guix's own pcre2 and sqlite-next sources, the versions
-;; build.zig expects. Installing it
-;; puts fbb on PATH; nothing calls it in place of bb.
+;; aarch64 musl binary for the M1 (-Dcpu=apple_m1), with PCRE2, SQLite and
+;; zlib's compressor compiled in from Guix's own pcre2, sqlite-next and zlib
+;; sources, the versions build.zig expects. Installing it puts fbb on PATH;
+;; nothing calls it in place of bb.
 (use-modules (guix packages)
              (guix gexp)
              (guix build-system zig)
              ((guix licenses) #:prefix license:)
+             (gnu packages compression)
              (gnu packages pcre)
              (gnu packages sqlite)
              (gnu packages zig)
@@ -35,16 +36,21 @@
       #:install-source? #f
       #:zig-build-flags
       #~(list "-Dcpu=apple_m1" "-Dstrip=true" "-Dpcre2=/tmp/pcre2-src/pcre2-10.47"
-              "-Dsqlite=/tmp/sqlite-src")
+              "-Dsqlite=/tmp/sqlite-src" "-Dzlib=/tmp/zlib-src")
       ;; build.zig's test step: the runtime's structure invariants.
       #:zig-test-flags
-      #~(list "-Dpcre2=/tmp/pcre2-src/pcre2-10.47" "-Dsqlite=/tmp/sqlite-src")
+      #~(list "-Dpcre2=/tmp/pcre2-src/pcre2-10.47" "-Dsqlite=/tmp/sqlite-src" "-Dzlib=/tmp/zlib-src")
       #:phases
       #~(modify-phases %standard-phases
           (add-after 'unpack 'unpack-pcre2
             (lambda _
               (mkdir-p "/tmp/pcre2-src")
               (invoke "tar" "xf" #$(package-source pcre2) "-C" "/tmp/pcre2-src")))
+          (add-after 'unpack 'unpack-zlib
+            (lambda _
+              (mkdir-p "/tmp/zlib-src")
+              (invoke "tar" "xf" #$(package-source zlib) "-C" "/tmp/zlib-src"
+                      "--strip-components=1")))
           (add-after 'unpack 'unpack-sqlite
             (lambda _
               (mkdir-p "/tmp/sqlite-src")

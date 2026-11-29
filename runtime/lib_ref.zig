@@ -969,6 +969,34 @@ fn sysExit(args: []Value) E!Value {
     const code: u8 = if (args.len > 0) @truncate(@as(u64, @bitCast(try num.toLong(args[0])))) else 0;
     std.posix.exit(code);
 }
+/// Field i of this process's uid's line in /etc/passwd (0 the name, 5
+/// the home directory), or null.
+fn passwdField(i: usize) ?[]const u8 {
+    const uid = std.os.linux.getuid();
+    const text = rt.readFile("/etc/passwd") orelse return null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var n: u32 = 0;
+    while (lines.next()) |line| : (n += 1) {
+        if (n > 1 << 20) break;
+        var f = std.mem.splitScalar(u8, line, ':');
+        var fields: [7][]const u8 = undefined;
+        var k: usize = 0;
+        while (k < 7) : (k += 1) fields[k] = f.next() orelse break;
+        if (k < 6) continue;
+        const id = std.fmt.parseInt(u32, fields[2], 10) catch continue;
+        if (id == uid) return fields[i];
+    }
+    return null;
+}
+
+/// user.home as Java has it: the home directory of this process's uid in
+/// /etc/passwd, not HOME, else HOME. Tests that point HOME at a temp root
+/// still see the person's skills and configs through user.home, as on bb.
+fn userHome() E!Value {
+    if (passwdField(5)) |h| if (h.len > 0) return str.fromBytes(h);
+    return if (std.posix.getenv("HOME")) |h| str.fromBytes(h) else .nil;
+}
+
 /// user.name as Java has it: the name of this process's uid in
 /// /etc/passwd, else USER.
 fn userName() E!Value {
@@ -1004,7 +1032,7 @@ fn sysProperty(args: []Value) E!Value {
     if (std.mem.eql(u8, k, "user.dir")) nsi.inputCwd();
     if (std.mem.eql(u8, k, "user.name")) nsi.inputEnv("USER");
     if (std.mem.eql(u8, k, "babashka.file")) nsi.effect();
-    if (std.mem.eql(u8, k, "user.home")) return if (std.posix.getenv("HOME")) |h| str.fromBytes(h) else .nil;
+    if (std.mem.eql(u8, k, "user.home")) return userHome();
     if (std.mem.eql(u8, k, "user.dir")) {
         const d = @import("lib_fs.zig").userDir() orelse return .nil;
         return str.fromBytes(d);

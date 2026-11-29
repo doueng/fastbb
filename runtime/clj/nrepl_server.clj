@@ -1,8 +1,10 @@
 ;; babashka.nrepl.server for fastbb's one thread: the listening socket and
 ;; each connection are watched descriptors (fastbb.watch), so requests are
 ;; answered while the script waits, as the bootstrap of bbh.repl does in
-;; its (Thread/sleep 500) loop. One message runs to its end before the
-;; next, and an eval's own waits serve no other connection. Ops: clone,
+;; its (Thread/sleep 500) loop. An eval runs in a fiber of its own, after
+;; the session's eval before it, as bb's server runs each on a thread: while
+;; it waits (a sleep, a process, a socket) the server answers the other
+;; sessions, as bbh's interrupt needs to stop the sh an eval runs. Ops: clone,
 ;; close, describe, eval, load-file, ls-sessions, interrupt (which finds
 ;; nothing to stop), completions and complete, lookup, info and eldoc.
 ;; Each session has its own *ns*, *1, *2, *3 and *e, as in bb.
@@ -135,6 +137,14 @@
   #{"clone" "close" "describe" "eval" "load-file" "ls-sessions" "interrupt"
     "complete" "completions" "lookup" "info" "eldoc" "ns-list"})
 
+(defn- spawn-eval!
+  "Run F in a fiber after the session's eval in flight, if any, ends."
+  [state f]
+  (let [prev (:running @state)
+        run (future (when prev (try @prev (catch Throwable _ nil))) (f))]
+    (swap! state assoc :running run)
+    nil))
+
 (defn- handle! [server conn req]
   (let [op (get req "op")
         sessions (:sessions server)
@@ -142,7 +152,7 @@
     (case op
       "clone" (let [id (str (random-uuid))
                     from (get @sessions (get req "session"))]
-                (swap! sessions assoc id (atom (if from @from {:ns (find-ns 'user)})))
+                (swap! sessions assoc id (atom (if from (dissoc @from :running) {:ns (find-ns 'user)})))
                 (send! conn req {"new-session" id "status" ["done"]}))
       "close" (do (swap! sessions dissoc (get req "session"))
                   (send! conn req {"status" ["done" "session-closed"]}))
@@ -154,8 +164,8 @@
                                                "babashka" (System/getProperty "babashka.version")}
                                    "aux" {"current-ns" (str (ns-name (:ns @state)))}
                                    "status" ["done"]})
-      "eval" (eval-op conn req state false)
-      "load-file" (eval-op conn req state true)
+      "eval" (spawn-eval! state #(eval-op conn req state false))
+      "load-file" (spawn-eval! state #(eval-op conn req state true))
       "ls-sessions" (send! conn req {"sessions" (vec (keys @sessions)) "status" ["done"]})
       "interrupt" (send! conn req {"status" ["done" "session-idle"]})
       ("complete" "completions") (completions-op conn req)
@@ -167,6 +177,17 @@
   (watch/unwatch! (:fd conn))
   (try (fastbb.impl/sock-close* (:fd conn)) (catch Exception _ nil))
   (swap! (:conns server) disj conn))
+
+(defn- not-nrepl!
+  "Close a connection that sent something other than a bencode map, as
+  bb's server does, saying so on stderr in bb's words (bbh's repl log
+  turns them into one line), without bb's stack trace."
+  [server conn ^bytes buf]
+  (binding [*out* *err*]
+    (println "ERROR: nil")
+    (println (str "clojure.lang.ExceptionInfo: nREPL message must be a map.\nWrong first byte: "
+                  (if (pos? (alength buf)) (bit-and (aget buf 0) 0xff) -1) " (must be 100). {}")))
+  (close-conn! server conn))
 
 (defn- on-readable [server conn fd]
   (let [bs (try (fastbb.impl/sock-read* fd 65536 0) (catch Exception _ nil))]
@@ -180,7 +201,7 @@
                          (catch java.io.EOFException _ ::partial)
                          (catch Exception _ ::bad))]
             (cond (= ::partial msg) (vreset! (:buf conn) buf)
-                  (= ::bad msg) (close-conn! server conn)
+                  (= ::bad msg) (not-nrepl! server conn buf)
                   :else (let [rest (java.util.Arrays/copyOfRange buf (- (alength buf) (.available in)) (alength buf))]
                           (vreset! (:buf conn) rest)
                           (let [req (decode msg)]
@@ -188,7 +209,7 @@
                               (try (handle! server conn req)
                                    (catch Exception e
                                      (binding [*out* *err*] (println "nREPL: a request failed:" (ex-message e)))))
-                              (close-conn! server conn)))
+                              (not-nrepl! server conn buf)))
                           (when (pos? (alength rest)) (recur rest))))))))))
 
 (defn- on-accept [server lfd]

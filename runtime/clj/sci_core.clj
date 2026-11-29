@@ -8,7 +8,8 @@
 ;; past it. Divergences from SCI, all stricter: no interop at all (SCI
 ;; allows instance methods), no deftype, defrecord, reify, protocols or
 ;; ns forms, and read-string never evaluates #=. A context's vars live in
-;; host namespaces named sci.c<n>.<name>, which is how they print.
+;; host namespaces named sci.c<n>.<name>; their vars print as SCI's do,
+;; #'<name>/x (printer.zig, sciName).
 (ns sci.core
   (:refer-clojure :exclude [eval load-string read-string in-ns require resolve defmacro]))
 

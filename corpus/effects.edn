@@ -995,4 +995,49 @@
   :layer :effects,
   :tags #{:processes},
   :program
-  "(let [p (.start (ProcessBuilder. [\"sh\" \"-c\" \"sleep 30\"])) pid (.pid p)] (.destroyForcibly (.toHandle p)) (Thread/sleep 300) [(.exists (java.io.File. (str \"/proc/\" pid))) (.waitFor p) (.exitValue p)])"}]
+  "(let [p (.start (ProcessBuilder. [\"sh\" \"-c\" \"sleep 30\"])) pid (.pid p)] (.destroyForcibly (.toHandle p)) (Thread/sleep 300) [(.exists (java.io.File. (str \"/proc/\" pid))) (.waitFor p) (.exitValue p)])"}
+ {:id :effects-closed-file-input-stream-throws,
+  :layer :effects,
+  :tags #{:streams :files},
+  :program
+  "(let [f (str (babashka.fs/create-temp-file)) _ (spit f \"abc\") s (java.io.FileInputStream. f) first-byte (.read s)] (.close s) (babashka.fs/delete f) [first-byte (try (.read s) (catch java.io.IOException e [:io (ex-message e)])) (try (.read s (byte-array 2)) (catch java.io.IOException e [:io (ex-message e)]))])"}
+ {:id :effects-reader-over-a-proxy-input-stream,
+  :layer :effects,
+  :tags #{:streams},
+  :program
+  "(let [buf (.getBytes \"one\\ntwo\\n\" \"UTF-8\") sent (atom false) in (proxy [java.io.InputStream] [] (read ([] -1) ([b off len] (if @sent (throw (java.io.IOException. \"broken\")) (do (reset! sent true) (System/arraycopy buf 0 b off (alength buf)) (alength buf))))) (available [] 0) (close [] nil))] (try (doall (line-seq (clojure.java.io/reader in))) (catch java.io.IOException e [:io (ex-message e)])))"}
+ {:id :effects-user-home-is-the-passwd-home,
+  :layer :effects,
+  :tags #{:processes},
+  :program
+  "(require '[babashka.process :as p] '[babashka.fs :as fs] '[clojure.string :as str])\n(let [self (str (fs/read-link \"/proc/self/exe\"))\n      home (fn [env] (str/trim (:out (p/sh {:extra-env env} self \"-e\" \"(print (System/getProperty \\\"user.home\\\"))\"))))\n      mine (home {})]\n  [(= mine (home {\"HOME\" \"/nonexistent-home\"})) (not= \"/nonexistent-home\" mine)])"}
+ {:id :effects-sci-context-var-prints-as-sci,
+  :layer :effects,
+  :tags #{:sci},
+  :program
+  "(require '[sci.core :as sci]) (let [ctx (sci/init {})] [(pr-str (sci/eval-string* ctx \"(def x 1)\")) (sci/eval-string* ctx \"(str (var x))\")])"}
+ {:id :effects-gzip-output-is-javas,
+  :layer :effects,
+  :tags #{:streams},
+  :program
+  "(let [gz (fn [^String s] (let [out (java.io.ByteArrayOutputStream.)] (with-open [z (java.util.zip.GZIPOutputStream. out)] (.write z (.getBytes s \"UTF-8\"))) (vec (.toByteArray out)))) big (apply str (repeat 400 \"the quick brown fox \"))] [(gz \"\") (gz \"a\") (count (gz big)) (hash (gz big)) (= big (slurp (java.util.zip.GZIPInputStream. (java.io.ByteArrayInputStream. (byte-array (gz big))))))])"}
+ {:id :effects-huge-file-input-stream-reads-its-head,
+  :layer :effects,
+  :tags #{:streams :files},
+  :program
+  "(let [f (str (babashka.fs/create-temp-file))] (spit f \"<title>Huge</title>\") (with-open [r (java.io.RandomAccessFile. f \"rw\")] (.setLength r (* 200 1024 1024))) (try (with-open [in (java.io.FileInputStream. f)] (let [head (String. (.readNBytes in 19) \"UTF-8\") more (alength (.readNBytes in 1000))] [head more])) (finally (babashka.fs/delete f))))"}
+ {:id :effects-nrepl-answers-while-an-eval-waits,
+  :layer :effects,
+  :tags #{:net :threads},
+  :program
+  "(require '[bencode.core :as b] '[babashka.process :as p] '[babashka.fs :as fs])\n(let [self (str (fs/read-link \"/proc/self/exe\"))\n      port (with-open [ss (java.net.ServerSocket. 0)] (.getLocalPort ss))\n      child (p/process {:err :discard :out :discard} self \"-e\" (str \"(babashka.nrepl.server/start-server! {:host \\\"127.0.0.1\\\" :port \" port \" :quiet true}) (loop [] (Thread/sleep 500) (recur))\"))\n      sock (loop [n 0] (or (try (java.net.Socket. \"127.0.0.1\" (int port)) (catch java.io.IOException _ nil)) (do (Thread/sleep 50) (if (< n 200) (recur (inc n)) (throw (ex-info \"no server\" {}))))))\n      out (.getOutputStream sock) in (java.io.PushbackInputStream. (.getInputStream sock))\n      text (fn [v] (if (bytes? v) (String. ^bytes v \"UTF-8\") v))\n      send! (fn [m] (b/write-bencode out m) (.flush out))\n      reply (fn [k] (loop [] (let [m (b/read-bencode in)] (if-let [v (get m k)] [(text (get m \"id\")) (text v)] (recur)))))\n      s1 (do (send! {\"op\" \"clone\" \"id\" \"c1\"}) (second (reply \"new-session\")))\n      s2 (do (send! {\"op\" \"clone\" \"id\" \"c2\"}) (second (reply \"new-session\")))]\n  (send! {\"op\" \"eval\" \"code\" \"(loop [n 0] (if (< n 150) (do (Thread/sleep 10) (recur (inc n))) :slow))\" \"id\" \"slow\" \"session\" s1})\n  (Thread/sleep 300)\n  (send! {\"op\" \"eval\" \"code\" \"(+ 1 2)\" \"id\" \"fast\" \"session\" s2})\n  (let [first-value (reply \"value\") second-value (reply \"value\")]\n    (.close sock) (p/destroy-tree child)\n    [first-value second-value]))"}
+ {:id :effects-closed-server-socket-keeps-its-accept-from-the-next,
+  :layer :effects,
+  :tags #{:net :threads},
+  :program
+  "(let [lo (java.net.InetAddress/getByName \"127.0.0.1\") a (java.net.ServerSocket. 0 50 lo) old (future (try (with-open [s (.accept a)] [:old-accepted (.read (.getInputStream s))]) (catch java.net.SocketException _ :closed)))] (Thread/sleep 100) (.close a) (let [b (java.net.ServerSocket. 0 50 lo) new (future (with-open [s (.accept b)] (.read (.getInputStream s))))] (Thread/sleep 100) (with-open [c (java.net.Socket. lo (.getLocalPort b))] (.write (.getOutputStream c) 5) (.flush (.getOutputStream c)) (let [r [(deref old 3000 :timeout) (deref new 3000 :timeout)]] (.close b) r))))"}
+ {:id :effects-main-script-file-is-absolute,
+  :layer :effects,
+  :tags #{:files :processes},
+  :program
+  "(require '[babashka.process :as p] '[babashka.fs :as fs] '[clojure.string :as str])\n(let [self (str (fs/read-link \"/proc/self/exe\"))\n      dir (str (fs/create-temp-dir))\n      _ (spit (str (fs/path dir \"main.clj\")) \"(prn (= *file* (System/getProperty \\\"babashka.file\\\")) (fs/absolute? *file*))\")\n      run (fn [path] (str/trim (:out (p/sh {:dir dir} self path))))]\n  (try [(run \"main.clj\") (run \"./main.clj\")] (finally (fs/delete-tree dir))))"}]

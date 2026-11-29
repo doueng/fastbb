@@ -70,6 +70,8 @@ pub fn wrap(id: classes.Id, inner: Value) E!Value {
     // An InputStream written in Clojure (clj/jdk.clj), read as UTF-8 as
     // the reader needs it.
     if (!isReader(inner)) if (try rt.objMethod(inner, "readAllBytes")) |_| return streamSource(id, inner);
+    // A proxy of InputStream may define only read, as Java lets it.
+    if (!isReader(inner)) if (try rt.objMethod(inner, "read")) |_| return streamSource(id, inner);
     if (!isReader(inner)) return err.throwf(.IllegalArgumentException, "No matching ctor found for class {s}", .{classes.get(id).name.as(value.Str).bytes()});
     const r = try alloc(id, 1);
     r.fields()[0] = inner;
@@ -115,7 +117,7 @@ fn pull(r: *value.Record, all: bool) E!bool {
             got = true;
             if (!all) break;
         }
-    } else if (all) {
+    } else if (all and (try rt.objMethod(more, "readAllBytes")) != null) {
         const f = (try rt.objMethod(more, "readAllBytes")).?;
         const bytes = try rt.callObjMethod(f, more, &.{});
         try bytesOfArray(bytes, bytes.as(value.Array).items().len, &b);
@@ -125,7 +127,8 @@ fn pull(r: *value.Record, all: bool) E!bool {
         const f = (try rt.objMethod(more, "read")) orelse return err.throwf(.IllegalStateException, "stream has no read", .{});
         const zeros = [_]u8{0} ** 8192;
         const arr = try lib_str.byteArray(&zeros);
-        const n = @import("num.zig").longOf(try rt.callObjMethod(f, more, &.{arr}));
+        // read(b, off, len): every InputStream has it, a proxy's too.
+        const n = @import("num.zig").longOf(try rt.callObjMethod(f, more, &.{ arr, Value.makeFix(0), Value.makeFix(8192) }));
         if (n < 0) {
             r.fields()[2] = .nil;
         } else {

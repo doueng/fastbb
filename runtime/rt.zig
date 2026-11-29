@@ -750,6 +750,47 @@ pub fn loadString(src: []const u8, file: Value) E!Value {
     return last;
 }
 
+/// A count per descriptor of the closes through closeFd, so a fiber that
+/// waited on fd knows when it was closed meanwhile, even if the kernel gave
+/// the number to a new socket: a ServerSocket closed while its accept
+/// waits, then another opened, must not hand the new one's connections to
+/// the old loop (Java's accept throws Socket closed). Descriptors past the
+/// table are not tracked.
+var fd_gens: [1 << 15]u32 = [_]u32{0} ** (1 << 15);
+
+pub fn fdGen(fd: i32) u32 {
+    if (fd < 0 or fd >= fd_gens.len) return 0;
+    return fd_gens[@intCast(fd)];
+}
+
+/// close(2) on fd, counted in fdGen.
+pub fn closeFd(fd: i32) void {
+    if (fd >= 0 and fd < fd_gens.len) fd_gens[@intCast(fd)] +%= 1;
+    std.posix.close(fd);
+}
+
+pub const ReadError = error{ WouldBlock, ConnectionResetByPeer, Closed, Failed };
+
+/// read(2) on fd into buf, with every errno an error: std.posix.read
+/// treats EINVAL and EFAULT as unreachable, and a descriptor another fiber
+/// closed and the kernel handed out again (an eventfd, a timerfd) gives
+/// EINVAL, which must be a Java IOException, not a panic. Closed is EBADF
+/// or EINVAL, as Java's Socket closed and Stream Closed.
+pub fn readFd(fd: i32, buf: []u8) ReadError!usize {
+    const linux = std.os.linux;
+    while (true) {
+        const rc = linux.read(fd, buf.ptr, buf.len);
+        switch (linux.E.init(rc)) {
+            .SUCCESS => return rc,
+            .INTR => continue,
+            .AGAIN => return error.WouldBlock,
+            .CONNRESET => return error.ConnectionResetByPeer,
+            .BADF, .INVAL => return error.Closed,
+            else => return error.Failed,
+        }
+    }
+}
+
 pub fn readFile(path: []const u8) ?[]u8 {
     @import("ns_image.zig").inputPath(path, true);
     const max = 256 << 20;
