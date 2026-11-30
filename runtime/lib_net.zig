@@ -113,7 +113,40 @@ const Exchange = struct {
 
 fn exchange(j: *Exchange) void {
     exchangeOr(j) catch |e| {
-        j.fail = e;
+        // A pooled keep-alive connection the server has since closed (it
+        // was killed, or restarted on the port) fails at once. Java's
+        // HttpClient sends an idempotent request again on a new connection;
+        // so does this, once (T261: view's health checks failed for 30 s).
+        // The pool may hold several such connections (one per request that
+        // was in flight together), each now marked closing as it fails, so
+        // try past all of them: at most the pool's size, then a new one.
+        var last = e;
+        var tries: usize = 0;
+        while (stale(last) and idempotent(j.method) and tries <= theClient().connection_pool.free_size) : (tries += 1) {
+            j.head = .empty;
+            j.status = 0;
+            j.resp = &.{};
+            exchangeOr(j) catch |e2| {
+                last = e2;
+                continue;
+            };
+            return;
+        }
+        j.fail = last;
+    };
+}
+
+fn stale(e: anyerror) bool {
+    return switch (e) {
+        error.WriteFailed, error.ReadFailed, error.EndOfStream, error.HttpConnectionClosing, error.ConnectionResetByPeer, error.BrokenPipe => true,
+        else => false,
+    };
+}
+
+fn idempotent(m: std.http.Method) bool {
+    return switch (m) {
+        .GET, .HEAD, .PUT, .DELETE, .OPTIONS, .TRACE => true,
+        else => false,
     };
 }
 
@@ -134,6 +167,10 @@ fn exchangeOr(j: *Exchange) !void {
         .extra_headers = j.hdrs,
     });
     defer req.deinit();
+    // A failed exchange leaves the connection unfit to reuse: std's deinit
+    // pools one whose request failed before the response began, so a dead
+    // keep-alive connection was handed out again for every later request.
+    errdefer req.connection.?.closing = true;
     // Nothing is decompressed, and no Accept-Encoding is sent of our own, as
     // HttpClient sends none; a response in any encoding the script asked
     // for comes back as its bytes, with its Content-Encoding, as Java's
