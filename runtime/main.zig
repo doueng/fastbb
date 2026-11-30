@@ -200,7 +200,7 @@ fn boot() !void {
     rt.print_readably_var = try dynVar(ns.core, "*print-readably*", .true);
     // bb's root is true, as in a REPL: pr writes #:a{:b 1}.
     rt.print_ns_maps_var = try dynVar(ns.core, "*print-namespace-maps*", .true);
-    _ = try dynVar(ns.core, "*flush-on-newline*", .true);
+    rt.flush_on_newline_var = try dynVar(ns.core, "*flush-on-newline*", .true);
     _ = try dynVar(ns.core, "*warn-on-reflection*", .false);
     _ = try dynVar(ns.core, "*unchecked-math*", .false);
     _ = try dynVar(ns.core, "*assert*", .true);

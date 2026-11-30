@@ -263,6 +263,7 @@
  {:value "[31 15 10 1295 1000.0 -0.0 9223372036854775807]",
   :out "",
   :exit 0},
+ :core-reader-shebang-comment {:value "[1 2]", :out "", :exit 0},
  :core-reader-syntax-quote
  {:value "(user/a 1 2 3 b/c)", :out "", :exit 0},
  :core-recur-not-tail
@@ -333,6 +334,11 @@
  :core-vars-redef-identity {:value "[true 2]", :out "", :exit 0},
  :core-vars-unmap-redef {:value "[1 2]", :out "", :exit 0},
  :core-volatile {:value "[2 9]", :out "", :exit 0},
+ :effects-arrays-fill-copy
+ {:value
+  "[[3 3 -1 -1 -1 3 3 3 3 3] [7 7 7 7 7] [:k :k :k :k] [\"a\" \"z\"] [3 3 0 0 0] [7 7] [1.5 0.0 0.0] [true false] [\\a \\b \\ ] [\"z\" nil] byte/1 [\"java.lang.IllegalArgumentException\" \"fromIndex(5) > toIndex(2)\"] [\"java.lang.ArrayIndexOutOfBoundsException\" \"Array index out of range: -1\"] [\"java.lang.ArrayIndexOutOfBoundsException\" \"Array index out of range: 11\"] \"java.lang.ArrayIndexOutOfBoundsException\" [\"java.lang.IllegalArgumentException\" \"3 > 2\"] [0 9 9 0 499998]]",
+  :out "",
+  :exit 0},
  :effects-bencode-roundtrip
  {:value
   "[\"d4:code7:(+ 1 2)2:idi7e2:ksl1:a1:b1:ce2:op4:evale\" {\"code\" \"(+ 1 2)\", \"id\" 7, \"ks\" [\"a\" \"b\" \"c\"], \"op\" \"eval\"}]",
@@ -361,6 +367,11 @@
  :effects-bundled-hiccup
  {:value
   "[\"<div class=\\\"a b\\\" id=\\\"main\\\" style=\\\"color:red;\\\">x<span></span><script>1&lt;2</script><i><ul><li>0</li><li>1</li></ul></div>\" \"<br /><p data-x=\\\"1\\\">t</p>\" \"<br><input checked>\" \"<p><a><b x=\\\"&quot;\\\">1</b></p>\" \"<br>\" \"ab\" \"/x%20y\"]",
+  :out "",
+  :exit 0},
+ :effects-byte-array-streams-large
+ {:value
+  "[307204 307204 [65 -23 66 7] 44 \"Aé\" 307204 307204 \"é\" 2 :ioobe [5 2 3 [3 4 5] true 1 -1 6 -1 -1 []] [10 307190 307190 -1] [3 [1 2 3]]]",
   :out "",
   :exit 0},
  :effects-charset-decoder
@@ -457,6 +468,11 @@
  :effects-fs-copy
  {:value
   "[\"data\" \"data\" \"java.nio.file.FileAlreadyExistsException\" \"new\"]",
+  :out "",
+  :exit 0},
+ :effects-fs-copy-keeps-permissions
+ {:value
+  "[true true true \"rwxr-x---\" \"rwx------\" true \"a\" \"x\"]",
   :out "",
   :exit 0},
  :effects-fs-copy-tree
@@ -620,6 +636,11 @@
   "[[31 -117 8 0 0 0 0 0 0 -1 3 0 0 0 0 0 0 0 0 0] [31 -117 8 0 0 0 0 0 0 -1 75 4 0 67 -66 -73 -24 1 0 0 0] 77 1135701487 true]",
   :out "",
   :exit 0},
+ :effects-http-put-response-body
+ {:value
+  "[\"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"\\\"}\" \"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"hi\\\"}\" [\"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"0\\\"}\" \"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"1\\\"}\" \"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"2\\\"}\"] [204 \"\"] [204 \"\"] [200 \"\"] \"{\\\"method\\\":\\\"put\\\",\\\"body\\\":\\\"kit\\\"}\"]",
+  :out "",
+  :exit 0},
  :effects-httpkit-bind
  {:value "[:bind-exception :stopped]", :out "", :exit 0},
  :effects-httpkit-client
@@ -710,6 +731,10 @@
  :effects-print-meta-readably
  {:value
   "[\"hello a\" \"x\" \"a\" \"^{:a true} [1 ^{:b true} {} ^String x ^{:c true} #{} ^{:d 1} (1)]\" true]",
+  :out "",
+  :exit 0},
+ :effects-println-flushes-stdout
+ {:value "[\":println\" \":prn\" \"system-out\" :not-yet :not-yet]",
   :out "",
   :exit 0},
  :effects-printwriter-deftype-self-uri
@@ -850,6 +875,8 @@
   :exit 0},
  :effects-system-in-bytes
  {:value "\"[\\\"fir\\\" [-1 0 7]]\\n\"", :out "", :exit 0},
+ :effects-system-out-unbuffered
+ {:value "[\"sys\" :not-yet \"aaaaaaaaaaaaaaaa\"]", :out "", :exit 0},
  :effects-test-check-seeded
  {:value
   "[-4767286540954276203 [[] [-2 7 7 -6 2 6 1 1 9 9] [9 -9 -8 4 5 4] [-2 4 5 -3 5 9]] {:?R \"l\", :.M \"z7NcHL18\", :_-L \"NIA70u1\", :k \"0m90y4\", :C4*X \"d9\", :T2 \"8TSoOcsZu\", :_z \"\", :+- \"7l44zy0l0\", :i \"yOKtxHu62Z\"} () [-0.466796875 -4/3 #uuid \"0ef274a3-f517-4563-b81d-d0fdf0d220d5\" \\ÿ -41] {:result true, :pass? true, :num-tests 100, :seed 1} {:shrunk {:total-nodes-visited 38, :depth 5, :pass? false, :result false, :result-data nil, :smallest [[0 0 0 0 0]]}, :num-tests 8, :seed 3, :fail [[-2 -3 -1 1 4]], :result false, :result-data nil, :failing-size 7, :pass? false}]",

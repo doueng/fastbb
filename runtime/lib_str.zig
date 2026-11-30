@@ -24,7 +24,9 @@ const B = str.Builder;
 
 // ---------------------------------------------------------------- output
 
-var out_buf: [1 << 16]u8 = undefined;
+/// bb's *out* over stdout holds 8 KB, written out when full, by flush, by
+/// println and prn under *flush-on-newline*, and at exit.
+var out_buf: [8192]u8 = undefined;
 var out_len: usize = 0;
 
 /// Writes buffered stdout up to its last newline, keeping the rest: what
@@ -56,18 +58,14 @@ pub fn flushStdout() void {
 fn writeFd(fd: i32, b: []const u8) void {
     @import("ns_image.zig").effect();
     if (fd == 1) {
-        if (out_len + b.len > out_buf.len) flushStdout();
-        if (b.len > out_buf.len) {
-            var off: usize = 0;
-            while (off < b.len) {
-                const n = std.posix.write(1, b[off..]) catch return;
-                if (n == 0) return;
-                off += n;
-            }
-            return;
+        var rest = b;
+        while (rest.len > 0) {
+            const n = @min(rest.len, out_buf.len - out_len);
+            @memcpy(out_buf[out_len .. out_len + n], rest[0..n]);
+            out_len += n;
+            rest = rest[n..];
+            if (out_len == out_buf.len) flushStdout();
         }
-        @memcpy(out_buf[out_len .. out_len + b.len], b);
-        out_len += b.len;
         return;
     }
     flushStdout();
@@ -171,14 +169,22 @@ fn emit(args: []Value, readably: bool, newline: bool) E!Value {
 fn printF(args: []Value) E!Value {
     return emit(args, false, false);
 }
+/// println and prn flush *out* when *flush-on-newline* is true, as
+/// Clojure's prn does; print, pr and newline leave it buffered.
 fn printlnF(args: []Value) E!Value {
-    return emit(args, false, true);
+    _ = try emit(args, false, true);
+    return flushOnNewline();
 }
 fn prF(args: []Value) E!Value {
     return emit(args, true, false);
 }
 fn prnF(args: []Value) E!Value {
-    return emit(args, true, true);
+    _ = try emit(args, true, true);
+    return flushOnNewline();
+}
+fn flushOnNewline() E!Value {
+    if ((try eval.deref(rt.flush_on_newline_var)).truthy()) return flushF(&.{});
+    return .nil;
 }
 fn newlineF(args: []Value) E!Value {
     try arity(args, 0, 0, "newline");

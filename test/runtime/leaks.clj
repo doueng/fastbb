@@ -81,5 +81,16 @@
       listing (:out (p/sh "sh" "-c" "ls -l /proc/$$/fd"))]
   (check "children do not inherit fbb's /proc/self/pagemap" (not (str/includes? listing mine)) listing))
 
+;; A descriptor ready now is no idle wait: fd-write* parks on it before each
+;; write, and the idle collection there collected and gave pages back each
+;; 8 MB a write loop allocated (image_pi.bb's 24 MB image took 20 s, not
+;; 0.3). Only an idle collection releases pages, so this child releases none.
+(let [self (.get (.command (.info (ProcessHandle/current))))
+      prog (str "(let [live (byte-array 4096) o (java.io.FileOutputStream. \"/dev/null\")]"
+                " (dotimes [i 4000] (.write o (.getBytes (apply str (repeat 512 (str (mod i 10) \"abcdefg\")))))) (alength live))")
+      {:keys [err out]} (p/sh {:extra-env {"FBB_STATS" "1"}} "env" "-u" "FBB_GC_BUDGET_KB" self "-e" prog)
+      released (some->> (re-find #"fbb exit:.* (\d+) KB released" err) second parse-long)]
+  (check "a write loop does not collect at each write" (and (= "4096" (str/trim out)) (= 0 released)) err))
+
 (when (pos? @failures) (System/exit 1))
 (println "leaks: all hold")

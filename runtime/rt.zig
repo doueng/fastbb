@@ -25,6 +25,7 @@ pub var print_level_var: *value.Var = undefined;
 pub var print_ns_maps_var: *value.Var = undefined;
 pub var print_meta_var: *value.Var = undefined;
 pub var print_readably_var: *value.Var = undefined;
+pub var flush_on_newline_var: *value.Var = undefined;
 pub var out_var: *value.Var = undefined;
 pub var file_var: *value.Var = undefined;
 pub var unbound_class: Value = .nil;

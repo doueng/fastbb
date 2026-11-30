@@ -183,8 +183,9 @@ pub fn hasWork() bool {
 /// One poll for the descriptors in waits (their revents set), every live
 /// pump and, outside a hook, every watched descriptor, for up to MS
 /// (negative: no limit). Ready pumps are serviced; the first ready
-/// watched descriptor gets a fiber running its hook.
-pub fn pollRound(waits: []posix.pollfd, ms: i32) E!void {
+/// watched descriptor gets a fiber running its hook. Whether anything was
+/// ready.
+pub fn pollRound(waits: []posix.pollfd, ms: i32) E!bool {
     sweepChildren();
     defer sweepChildren();
     const cap = limits.fibers_max + limits.pumps_max + limits.watch_fds_max;
@@ -213,10 +214,10 @@ pub fn pollRound(waits: []posix.pollfd, ms: i32) E!void {
     if (n == 0) {
         // Nothing to poll: a timed wait still takes its time.
         if (ms > 0) std.Thread.sleep(@as(u64, @intCast(ms)) * std.time.ns_per_ms);
-        return;
+        return false;
     }
     const got = posix.poll(fds[0..n], ms) catch return err.throwf(.IOException, "poll failed", .{});
-    if (got == 0) return;
+    if (got == 0) return false;
     for (waits, 0..) |*w, k| w.revents = fds[k].revents;
     for (fds[first_w..n], owner[first_w..n]) |f, o| {
         if (f.revents == 0) continue;
@@ -231,6 +232,7 @@ pub fn pollRound(waits: []posix.pollfd, ms: i32) E!void {
             };
         }
     }
+    return true;
 }
 
 /// Waits up to MS (negative: no limit) for EXTRA, while other fibers run

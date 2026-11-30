@@ -232,6 +232,31 @@
         (throw (java.nio.file.DirectoryNotEmptyException. (pstr p)))
         (throw (java.nio.file.NoSuchFileException. (pstr p))))))
 
+;; Files.copy(Path, Path) as Java's on Linux: nothing for the same file; a
+;; target replaced is deleted first; the copy is created with the source's
+;; mode less the umask, and under COPY_ATTRIBUTES gets its exact mode and
+;; times.
+(defn- copy-attributes? [opts]
+  (some #(= "COPY_ATTRIBUTES" (str %)) (if (and (= 1 (count opts)) (some-> (first opts) class .isArray)) (seq (first opts)) opts)))
+
+(defn- copy-path [a b replace? attrs?]
+  (let [[kind _ mtime mode _ _ _ dev ino] (stat! a true)
+        target (stat b false)]
+    (cond
+      (and target (= [dev ino] (subvec target 7 9))) b
+      (and target (not replace?)) (throw (java.nio.file.FileAlreadyExistsException. (pstr b)))
+      :else
+      (do (when target (delete! b))
+          (if (= :dir kind)
+            ;; mkdir's 0777 less the umask, narrowed to the source's bits.
+            (do (create-directory b)
+                (fastbb.impl/file-chmod* (abs b) (bit-and mode (nth (stat b false) 3))))
+            (fastbb.impl/file-write-bytes* (abs b) (read-bytes a) false mode))
+          (when attrs?
+            (fastbb.impl/file-chmod* (abs b) mode)
+            (fastbb.impl/file-set-mtime* (abs b) mtime))
+          b))))
+
 (defn- with-perms
   "P with the permissions of a PosixFilePermissions/asFileAttribute among
   ATTRS set, as Java creates it."
@@ -350,11 +375,7 @@
                  (instance? java.io.OutputStream b)
                  (let [bs (read-bytes a)] (.write b bs) (long (alength bs)))
                  :else
-                 (do (when (and (stat b false) (not replace?)) (throw (java.nio.file.FileAlreadyExistsException. (pstr b))))
-                     (if (= :dir (first (stat a)))
-                       (create-directory b)
-                       (write-bytes b (read-bytes a) nil))
-                     b))))
+                 (copy-path a b replace? (copy-attributes? opts)))))
   "move" (fn [a b & opts]
              (let [replace? (some #(= "REPLACE_EXISTING" (str %)) (if (and (= 1 (count opts)) (some-> (first opts) class .isArray)) (seq (first opts)) opts))]
                (when-not (stat a false) (throw (java.nio.file.NoSuchFileException. (pstr a))))

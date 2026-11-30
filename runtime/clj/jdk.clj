@@ -248,21 +248,47 @@
 (defn- write-bytes [buf b off len]
   (vswap! buf into (map signed-byte) (take len (drop off (seq b)))))
 
-(defn- utf8 [bs] (String. (byte-array bs)))
+(declare byte-range)
 
-(defhost ByteArrayOutputStream "java.io.ByteArrayOutputStream" [buf]
+;; Its bytes are a byte[] that doubles as it fills, as Java's: a 30 MB
+;; snapshot written whole costs 30 MB and a copy, not a vector of boxes.
+(defn- baos-room [st len]
+  (let [{:keys [a n]} @st
+        need (+ n len)]
+    (if (<= need (alength a))
+      a
+      (let [grown (byte-array (max need (* 2 (alength a)) 32))]
+        (System/arraycopy a 0 grown 0 n)
+        grown))))
+
+(defn- baos-write [st b off len]
+  (when (or (neg? off) (neg? len) (> (+ off len) (alength b))) (throw (IndexOutOfBoundsException.)))
+  (let [a (baos-room st len) n (:n @st)]
+    (System/arraycopy b off a n len)
+    (vreset! st {:a a :n (+ n len)})))
+
+(defn- baos-write1 [st b]
+  (let [a (baos-room st 1) n (:n @st)]
+    (aset-byte a n (signed-byte b))
+    (vreset! st {:a a :n (inc n)})))
+
+(defn- baos-bytes [st] (let [{:keys [a n]} @st] (byte-range a 0 n)))
+
+(defhost ByteArrayOutputStream "java.io.ByteArrayOutputStream" [st]
   {:super OutputStream
    :ifaces [java.io.Closeable]
-   :new (fn ([] (new* ByteArrayOutputStream (volatile! []))) ([_n] (new* ByteArrayOutputStream (volatile! []))))}
-  (write [_ b] (if (integer? b) (vswap! buf conj (signed-byte b)) (write-bytes buf b 0 (alength b))) nil)
-  (write [_ b off len] (write-bytes buf b off len) nil)
-  (writeBytes [_ b] (write-bytes buf b 0 (alength b)) nil)
-  (writeTo [_ out] (.write out (byte-array @buf)) nil)
-  (toByteArray [_] (byte-array @buf))
-  (toString [_] (utf8 @buf))
-  (toString [_ _charset] (utf8 @buf))
-  (size [_] (count @buf))
-  (reset [_] (vreset! buf []) nil)
+   :new (fn ([] (new* ByteArrayOutputStream (volatile! {:a (byte-array 32) :n 0})))
+          ([n] (when (neg? n) (throw (IllegalArgumentException. (str "Negative initial size: " n))))
+           (new* ByteArrayOutputStream (volatile! {:a (byte-array n) :n 0}))))}
+  (write [_ b] (if (integer? b) (baos-write1 st b) (baos-write st b 0 (alength b))) nil)
+  (write [_ b off len] (baos-write st b off len) nil)
+  (writeBytes [_ b] (baos-write st b 0 (alength b)) nil)
+  (writeTo [_ out] (.write out (baos-bytes st)) nil)
+  (toByteArray [_] (baos-bytes st))
+  (toString [_] (String. (baos-bytes st) "UTF-8"))
+  (toString [_ charset] (String. (baos-bytes st) (str charset)))
+  (size [_] (:n @st))
+  (reset [_] (vswap! st assoc :n 0) nil)
   (flush [_] nil)
   (close [_] nil))
 
@@ -271,9 +297,17 @@
     (cond (zero? len) 0
           (<= avail 0) -1
           :else (let [n (min len avail)]
-                  (dotimes [i n] (aset-byte arr (+ off i) (nth bs (+ @pos i))))
+                  (if (vector? bs)
+                    (dotimes [i n] (aset-byte arr (+ off i) (nth bs (+ @pos i))))
+                    (System/arraycopy bs @pos arr off n))
                   (vswap! pos + n)
                   n))))
+
+(defn- bytes-between
+  "BS's bytes from A to B as a fresh byte[]: BS a vector of bytes (a pipe's
+  buffer) or a byte[] (ByteArrayInputStream's)."
+  [bs a b]
+  (if (vector? bs) (byte-array (subvec bs a b)) (byte-range bs a (- b a))))
 
 (defn- input-methods
   "The reads of a stream over bs (a form over this's fields) with its read
@@ -282,11 +316,11 @@
   `[(~'read [~'_] (let [bs# ~bs] (if (< @~'pos (count bs#)) (let [b# (nth bs# @~'pos)] (vswap! ~'pos inc) (bit-and b# 0xff)) -1)))
     (~'read [~'_ ~'arr] (read-into ~bs ~'pos ~'arr 0 (alength ~'arr)))
     (~'read [~'_ ~'arr ~'off ~'len] (read-into ~bs ~'pos ~'arr ~'off ~'len))
-    (~'readAllBytes [~'_] (let [bs# ~bs r# (subvec bs# (min @~'pos (count bs#)))] (vreset! ~'pos (count bs#)) (byte-array r#)))
-    (~'readNBytes [~'_ ~'n] (let [bs# ~bs e# (min (count bs#) (+ @~'pos ~'n)) r# (subvec bs# (min @~'pos e#) e#)] (vreset! ~'pos e#) (byte-array r#)))
+    (~'readAllBytes [~'_] (let [bs# ~bs r# (bytes-between bs# (min @~'pos (count bs#)) (count bs#))] (vreset! ~'pos (count bs#)) r#))
+    (~'readNBytes [~'_ ~'n] (let [bs# ~bs e# (min (count bs#) (+ @~'pos ~'n)) r# (bytes-between bs# (min @~'pos e#) e#)] (vreset! ~'pos e#) r#))
     (~'available [~'_] (max 0 (- (count ~bs) @~'pos)))
     (~'skip [~'_ ~'n] (let [k# (max 0 (min ~'n (- (count ~bs) @~'pos)))] (vswap! ~'pos + k#) k#))
-    (~'transferTo [~'_ ~'out] (let [bs# ~bs r# (subvec bs# (min @~'pos (count bs#)))] (vreset! ~'pos (count bs#)) (.write ~'out (byte-array r#)) (count r#)))
+    (~'transferTo [~'_ ~'out] (let [bs# ~bs r# (bytes-between bs# (min @~'pos (count bs#)) (count bs#))] (vreset! ~'pos (count bs#)) (.write ~'out r#) (alength r#)))
     (~'close [~'_] nil)])
 
 (defmacro ^:private definput [vname cname fields opts bs & more]
@@ -295,8 +329,10 @@
 (definput ByteArrayInputStream "java.io.ByteArrayInputStream" [bs pos mark]
   {:super InputStream
    :ifaces [java.io.Closeable]
-   :new (fn ([arr] (new* ByteArrayInputStream (vec arr) (volatile! 0) (volatile! 0)))
-          ([arr off len] (new* ByteArrayInputStream (vec (take (+ off len) arr)) (volatile! off) (volatile! off))))}
+   ;; Its bytes are a byte[], as Java's buf: a 30 MB stream is 30 MB.
+   :new (fn ([arr] (new* ByteArrayInputStream (byte-range arr 0 (alength arr)) (volatile! 0) (volatile! 0)))
+          ([arr off len] (let [end (min (alength arr) (+ off len))]
+                           (new* ByteArrayInputStream (byte-range arr 0 end) (volatile! off) (volatile! off)))))}
   bs
   (markSupported [_] true)
   (mark [_ _limit] (vreset! mark @pos) nil)
@@ -1644,8 +1680,29 @@
   (let [n (alength a)]
     (when (or (neg? from) (> from n)) (throw (ArrayIndexOutOfBoundsException. (str "Array index out of range: " from))))
     (when (> from to) (throw (IllegalArgumentException. (str from " > " to))))
-    (let [fill (case (array-kind a) "Z" false "C" (char 0) ("D" "F") 0.0 ("B" "I" "J" "S") 0 nil)]
-      (array-of a (map (fn [i] (if (< i n) (aget a i) fill)) (range from to))))))
+    (if (#{"B" "I" "J" "D" "F" "C" "S" "Z"} (array-kind a))
+      ;; A primitive array: a zeroed one of the new length, and one copy.
+      (let [r (array-of a (- to from))]
+        (System/arraycopy a from r 0 (- (min to n) from))
+        r)
+      (array-of a (map (fn [i] (if (< i n) (aget a i) nil)) (range from to))))))
+
+(defn- arrays-fill
+  "Arrays.fill: v at from, then copies of what is filled, doubling, so a
+  large array takes a few dozen arraycopies, not an aset per element."
+  [a from to v]
+  (when (> from to) (throw (IllegalArgumentException. (str "fromIndex(" from ") > toIndex(" to ")"))))
+  (when (neg? from) (throw (ArrayIndexOutOfBoundsException. (str "Array index out of range: " from))))
+  (when (> to (alength a)) (throw (ArrayIndexOutOfBoundsException. (str "Array index out of range: " to))))
+  (when (< from to)
+    (aset a from v)
+    (loop [filled 1]
+      (let [len (- to from)]
+        (when (< filled len)
+          (let [k (min filled (- len filled))]
+            (System/arraycopy a from a (+ from filled) k)
+            (recur (+ filled k)))))))
+  nil)
 
 (def Arrays (fastbb.impl/host-class* "java.util.Arrays" nil [] [] {}))
 
@@ -1654,8 +1711,8 @@
  {"equals" (fn [a b] (or (identical? a b) (and a b (= (alength a) (alength b)) (= (seq a) (seq b)))))
   "copyOf" (fn [a n] (arrays-copy-range a 0 n))
   "copyOfRange" arrays-copy-range
-  "fill" (fn ([a v] (dotimes [i (alength a)] (aset a i v)) nil)
-             ([a from to v] (doseq [i (range from to)] (aset a i v)) nil))
+  "fill" (fn ([a v] (arrays-fill a 0 (alength a) v))
+             ([a from to v] (arrays-fill a from to v)))
   "asList" (fn [& xs] (let [xs (if (and (= 1 (count xs)) (.isArray (class (first xs)))) (seq (first xs)) xs)]
                          (java.util.ArrayList. (vec xs))))
   "toString" (fn [a] (if (nil? a) "null" (str "[" (clojure.string/join ", " (map #(if (nil? %) "null" (str %)) a)) "]")))
@@ -1912,16 +1969,20 @@
 (intern 'fastbb.impl 'system-console
         (fn [] (when (and (fastbb.impl/isatty* 0) (fastbb.impl/isatty* 1)) (new* Console))))
 
+;; bb's System.out is unbuffered: what it prints shows at once, so each
+;; write flushes the root *out* it goes through.
+(defn- ps-write [w s] (let [o (w)] (.write o s) (.flush o)))
+
 (defhost PrintStream "java.io.PrintStream" [w]
   {}
-  (print [_ x] (.write (w) (str (if (nil? x) "null" x))) nil)
-  (println [_] (.write (w) "\n") nil)
-  (println [_ x] (.write (w) (str (if (nil? x) "null" x) "\n")) nil)
-  (printf [this fmt & args] (.write (w) (apply format fmt args)) this)
-  (format [this fmt & args] (.write (w) (apply format fmt args)) this)
-  (append [this x] (.write (w) (str x)) this)
-  (write [_ x] (.write (w) (if (int? x) (str (char x)) (if (string? x) x (String. x)))) nil)
-  (write [_ bs off len] (.write (w) (String. bs off len)) nil)
+  (print [_ x] (ps-write w (str (if (nil? x) "null" x))) nil)
+  (println [_] (ps-write w "\n") nil)
+  (println [_ x] (ps-write w (str (if (nil? x) "null" x) "\n")) nil)
+  (printf [this fmt & args] (ps-write w (apply format fmt args)) this)
+  (format [this fmt & args] (ps-write w (apply format fmt args)) this)
+  (append [this x] (ps-write w (str x)) this)
+  (write [_ x] (ps-write w (if (int? x) (str (char x)) (if (string? x) x (String. x)))) nil)
+  (write [_ bs off len] (ps-write w (String. bs off len)) nil)
   (flush [_] (.flush (w)) nil)
   (checkError [_] false)
   (close [_] nil))

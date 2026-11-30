@@ -133,6 +133,11 @@
   :tags #{:fs},
   :program
   "(require '[babashka.fs :as fs]) (fs/create-dirs \"s/x/y\") (spit \"s/x/y/f\" \"1\") (spit \"s/g\" \"2\") (fs/copy-tree \"s\" \"t\") [(sort (map #(str (fs/relativize \"t\" %)) (fs/glob \"t\" \"**\"))) (slurp \"t/x/y/f\")]"}
+ {:id :effects-fs-copy-keeps-permissions,
+  :layer :effects,
+  :tags #{:fs},
+  :program
+  "(require '[babashka.fs :as fs]) (spit \"a\" \"x\") (fs/set-posix-file-permissions \"a\" \"rwxr-x---\") (fs/set-last-modified-time \"a\" (java.nio.file.attribute.FileTime/fromMillis 1000000000000)) (spit \"r\" \"old\") (fs/set-posix-file-permissions \"r\" \"rw-------\") (fs/create-dirs \"d\") (fs/set-posix-file-permissions \"d\" \"rwx------\") (fs/copy \"a\" \"b\") (fs/copy \"a\" \"c\" {:copy-attributes true}) (fs/copy \"a\" \"r\" {:replace-existing true}) (fs/copy \"d\" \"e\" {:copy-attributes true}) (fs/create-dirs \"t/s\") (fs/copy \"a\" \"t/s/x\") (fs/copy-tree \"t\" \"u\") [(fs/executable? \"b\") (fs/executable? \"r\") (fs/executable? \"u/s/x\") (fs/posix->str (fs/posix-file-permissions \"c\")) (fs/posix->str (fs/posix-file-permissions \"e\")) (= 1000000000000 (.toMillis (fs/last-modified-time \"c\"))) (str (fs/copy \"a\" \"a\" {:replace-existing true})) (slurp \"a\")]"}
  {:id :effects-fs-move,
   :layer :effects,
   :tags #{:fs},
@@ -613,6 +618,31 @@
   :tags #{:net},
   :program
   "(require '[org.httpkit.server :as s]) (let [stop (s/run-server (fn [_] {:status 200}) {:ip \"127.0.0.1\" :port 0})] [(pos? (:local-port (meta stop))) (fn? stop) (stop)])"}
+ {:id :effects-http-put-response-body,
+  :layer :effects,
+  :tags #{:net},
+  :program
+  "(require '[org.httpkit.server :as s] '[babashka.http-client :as http] '[org.httpkit.client :as hk])\n(def srv (s/run-server (fn [req] (if (= \"/none\" (:uri req)) {:status 204} {:status 200 :headers {\"Content-Type\" \"application/json\"} :body (str \"{\\\"method\\\":\\\"\" (name (:request-method req)) \"\\\",\\\"body\\\":\\\"\" (some-> (:body req) slurp) \"\\\"}\")})) {:ip \"127.0.0.1\" :port 0 :legacy-return-value? false}))\n(def u (str \"http://127.0.0.1:\" (s/server-port srv)))\n(def r [(:body (http/put (str u \"/json/new?about:blank\"))) (:body (http/put (str u \"/x\") {:body \"hi\"})) (mapv #(:body (http/put (str u \"/x\") {:body (str %)})) (range 3)) ((juxt :status :body) (http/put (str u \"/none\"))) ((juxt :status :body) (http/get (str u \"/none\"))) ((juxt :status :body) (http/head (str u \"/x\"))) (:body @(hk/put (str u \"/k\") {:body \"kit\"}))])\n@(s/server-stop! srv)\nr"}
+ {:id :effects-println-flushes-stdout,
+  :layer :effects,
+  :tags #{:streams :proc},
+  :program
+  "(require '[babashka.process :as p])\n(def self (.get (.command (.info (java.lang.ProcessHandle/current)))))\n(defn first-line [code] (let [pr (p/process [self \"-e\" code] {:err :inherit}) rd (java.io.BufferedReader. (java.io.InputStreamReader. (:out pr))) line (deref (future (.readLine rd)) 1500 :not-yet)] (p/destroy-tree pr) line))\n(mapv first-line [\"(println :println) (Thread/sleep 10000)\" \"(prn :prn) (Thread/sleep 10000)\" \"(.println System/out \\\"system-out\\\") (Thread/sleep 10000)\" \"(binding [*flush-on-newline* false] (println :held)) (Thread/sleep 10000)\" \"(print \\\"held\\\") (newline) (Thread/sleep 10000)\"])"}
+ {:id :effects-system-out-unbuffered,
+  :layer :effects,
+  :tags #{:streams :proc},
+  :program
+  "(require '[babashka.process :as p])\n(def self (.get (.command (.info (java.lang.ProcessHandle/current)))))\n(defn first-bytes [code] (let [pr (p/process [self \"-e\" code] {:err :inherit}) in (:out pr) buf (byte-array 16) n (deref (future (.read in buf)) 1500 :not-yet)] (p/destroy-tree pr) (if (number? n) (String. buf 0 (int n)) n)))\n(mapv first-bytes [\"(.print System/out \\\"sys\\\") (Thread/sleep 10000)\" \"(print \\\"held\\\") (Thread/sleep 10000)\" \"(print (apply str (repeat 9000 \\\\a))) (Thread/sleep 10000)\"])"}
+ {:id :effects-byte-array-streams-large,
+  :layer :effects,
+  :tags #{:streams},
+  :program
+  "(let [o (java.io.ByteArrayOutputStream. 4) big (byte-array (* 300 1024))]\n  (java.util.Arrays/fill big (byte 7))\n  (.write o 65) (.write o (byte-array [-23 66]) 0 2) (.write o big) (.write o 300)\n  (let [n1 (.size o) bs (.toByteArray o) s (.toString o \"ISO-8859-1\") w (java.io.ByteArrayOutputStream.)]\n    (.writeTo o w) (.reset o) (.write o (.getBytes \"é\" \"UTF-8\"))\n    [n1 (alength bs) (vec (take 4 bs)) (aget bs (dec (alength bs))) (subs s 0 2) (count s) (.size w) (.toString o) (.size o)\n     (try (.write o (byte-array 2) 1 5) (catch IndexOutOfBoundsException e :ioobe))\n     (let [in (java.io.ByteArrayInputStream. (byte-array (range 10)) 2 5) a (byte-array 3)]\n       [(.available in) (.read in) (.read in a) (vec a) (.markSupported in) (do (.mark in 0) (.skip in 1)) (.read in) (do (.reset in) (.read in)) (.read in) (.read in a) (vec (.readAllBytes in))])\n     (let [in (java.io.ByteArrayInputStream. big)] [(alength (.readNBytes in 10)) (.available in) (alength (.readAllBytes in)) (.read in)])\n     (let [in (java.io.ByteArrayInputStream. (byte-array [1 2 3])) out (java.io.ByteArrayOutputStream.)] [(.transferTo in out) (vec (.toByteArray out))])]))"}
+ {:id :effects-arrays-fill-copy,
+  :layer :effects,
+  :tags #{:streams},
+  :program
+  "(let [a (byte-array 10) i (int-array 5) o (object-array 4) s (into-array String [\"a\" \"b\"])]\n  (java.util.Arrays/fill a (byte 3)) (java.util.Arrays/fill a 2 5 (byte -1)) (java.util.Arrays/fill i 7) (java.util.Arrays/fill o :k) (java.util.Arrays/fill s 1 2 \"z\")\n  [(vec a) (vec i) (vec o) (vec s)\n   (vec (java.util.Arrays/copyOfRange a 8 13)) (vec (java.util.Arrays/copyOf i 2)) (vec (java.util.Arrays/copyOf (double-array [1.5]) 3)) (vec (java.util.Arrays/copyOf (boolean-array [true]) 2)) (vec (java.util.Arrays/copyOf (char-array \"ab\") 3))\n   (vec (java.util.Arrays/copyOfRange s 1 3)) (class (java.util.Arrays/copyOf a 1))\n   (try (java.util.Arrays/fill a 5 2 (byte 0)) (catch Exception e [(.getName (class e)) (ex-message e)]))\n   (try (java.util.Arrays/fill a -1 2 (byte 0)) (catch Exception e [(.getName (class e)) (ex-message e)]))\n   (try (java.util.Arrays/fill a 0 11 (byte 0)) (catch Exception e [(.getName (class e)) (ex-message e)]))\n   (try (java.util.Arrays/copyOfRange a 11 12) (catch Exception e (.getName (class e))))\n   (try (java.util.Arrays/copyOfRange a 3 2) (catch Exception e [(.getName (class e)) (ex-message e)]))\n   (let [big (byte-array 500000)] (java.util.Arrays/fill big 10 499990 (byte 9)) [(aget big 9) (aget big 10) (aget big 499989) (aget big 499990) (alength (java.util.Arrays/copyOfRange big 1 499999))])])"}
  {:id :effects-bencode-roundtrip,
   :layer :effects,
   :tags #{:streams},

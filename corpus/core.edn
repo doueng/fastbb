@@ -6,6 +6,11 @@
   :tags #{:reader},
   :program
   "[1 -2 3.5 1/2 22N 1.5M \\a \"s\\n\" :k ::k :a/b 'sym nil true #\"r+\" ##Inf]"}
+ {:id :core-reader-shebang-comment,
+  :layer :core,
+  :tags #{:reader},
+  :program
+  "(load-string \"#!/usr/bin/env bb\\n#!/second/shebang -x\\n[1 #! a comment mid-line\\n 2]\")"}
  {:id :core-reader-colls,
   :layer :core,
   :tags #{:reader},

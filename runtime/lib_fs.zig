@@ -259,14 +259,16 @@ fn readBytesF(args: []Value) E!Value {
     return @import("lib_str.zig").byteArray(text);
 }
 
-/// (file-write-bytes* path bytes append?) -> true; creates the file.
+/// (file-write-bytes* path bytes append? [mode]) -> true; creates the file
+/// with mode, 0666 by default as Java's, less the umask.
 fn writeBytesF(args: []Value) E!Value {
-    try arity(args, 3, "file-write-bytes*");
+    if (args.len != 3 and args.len != 4) try arity(args, 3, "file-write-bytes*");
+    const mode: posix.mode_t = if (args.len == 4) @intCast(try num.toLong(args[3]) & 0o7777) else 0o666;
     var buf: [posix.PATH_MAX + 1]u8 = undefined;
     const p = try cpath(args[0], &buf);
     const bytes = try @import("lib_str.zig").bytesArg(args[1]);
     const flags: posix.O = .{ .ACCMODE = .WRONLY, .CREAT = true, .APPEND = args[2].truthy(), .TRUNC = !args[2].truthy(), .CLOEXEC = true };
-    const fd = posix.openZ(p, flags, 0o644) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
+    const fd = posix.openZ(p, flags, mode) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
     defer posix.close(fd);
     var off: usize = 0;
     var tries: u32 = 0;
@@ -285,7 +287,7 @@ fn truncateF(args: []Value) E!Value {
     const p = try cpath(args[0], &buf);
     const len = try num.toLong(args[1]);
     if (len < 0) return err.throwf(.IOException, "Negative seek offset", .{});
-    const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .CLOEXEC = true }, 0o644) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
+    const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .CLOEXEC = true }, 0o666) catch return err.throwf(.FileNotFoundException, "{s} (No such file or directory)", .{p});
     defer posix.close(fd);
     posix.ftruncate(fd, @intCast(len)) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
     return .true;

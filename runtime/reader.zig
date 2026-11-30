@@ -415,6 +415,13 @@ pub const Reader = struct {
                 _ = try self.readForm();
                 return null;
             },
+            // A comment to the end of the line, on any line, as Clojure's
+            // reader takes it: a script that starts with a shebang, written
+            // after another (a stub made of #!bb and a .bb file), runs.
+            '!' => {
+                while (self.pos < self.src.len and self.src[self.pos] != '\n') self.pos += 1;
+                return null;
+            },
             '\'' => {
                 self.pos += 1;
                 return try self.wrap("var", try self.readForm());

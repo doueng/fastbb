@@ -159,11 +159,26 @@ fn exchangeOr(j: *Exchange) !void {
     j.status = @intFromEnum(response.head.status);
     j.version = response.head.version;
     var transfer: [64]u8 = undefined;
-    const rd = response.reader(&transfer);
+    const rd = bodyReader(&response, &transfer);
     j.resp = rd.allocRemaining(a, .limited(limits.http_body_max)) catch |e| switch (e) {
         error.ReadFailed => return response.bodyErr() orelse error.ReadFailed,
         else => return e,
     };
+}
+
+/// The response's body, as HttpClient reads it. Zig's Response.reader reads
+/// none for PUT or TRACE (Method.responseHasBody), where servers send one:
+/// Chrome's PUT /json/new answers with its target's JSON. Only a HEAD's
+/// response and a 1xx, 204 or 304 end at the head (RFC 9112, 6.3): read as
+/// an empty body, so the connection goes back to the pool rather than
+/// waiting for an end of stream a kept-alive server never sends.
+fn bodyReader(response: *std.http.Client.Response, transfer: []u8) *std.Io.Reader {
+    const head = &response.head;
+    const req = response.request;
+    const bodiless = req.method == .HEAD or head.status.class() == .informational or
+        head.status == .no_content or head.status == .not_modified;
+    if (bodiless) return req.reader.bodyReader(transfer, .none, 0);
+    return req.reader.bodyReader(transfer, head.transfer_encoding, head.content_length);
 }
 
 fn oom() E {

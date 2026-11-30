@@ -384,8 +384,17 @@ fn pollParkedFor(now_only: bool) E!void {
     const ms: i32 = if (now_only) 0 else if (nearest < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, nearest - now)));
     const lp = @import("lib_proc.zig");
     if (n == 0 and ms < 0 and !lp.hasWork()) return deadlock();
-    if (!now_only and (ms < 0 or ms >= limits.idle_gc_wait_ms)) gc.idle();
-    try lp.pollRound(fds[0..n], ms);
+    // The idle collection is for a wait that will be long. A descriptor
+    // ready now is no wait: fd-write* parks on one, without a deadline,
+    // before each write, and collecting there made a write loop collect
+    // and hand its pages back each idle_gc_bytes_min it allocated. So a
+    // look without waiting comes first, and only when nothing was ready
+    // does the process collect and wait.
+    const long = !now_only and (ms < 0 or ms >= limits.idle_gc_wait_ms);
+    if (!long or !try lp.pollRound(fds[0..n], 0)) {
+        if (long) gc.idle();
+        _ = try lp.pollRound(fds[0..n], ms);
+    }
     for (fds[0..n], who[0..n]) |p, i| if (p.revents != 0 and fibers[i].status == .parked) {
         fibers[i].status = .ready;
         fibers[i].woke = .fd;
@@ -494,7 +503,7 @@ fn pollOwn(f: *Fiber) E!void {
     const ms: i32 = if (f.deadline < 0) -1 else @intCast(@min(std.math.maxInt(i32), @max(0, f.deadline - now)));
     const lp = @import("lib_proc.zig");
     if (f.fd < 0 and ms < 0 and !lp.hasWork()) return deadlockError();
-    try lp.pollRound(if (f.fd >= 0) fds[0..1] else fds[0..0], ms);
+    _ = try lp.pollRound(if (f.fd >= 0) fds[0..1] else fds[0..0], ms);
     if (f.fd >= 0 and fds[0].revents != 0) {
         f.status = .ready;
         f.woke = .fd;
