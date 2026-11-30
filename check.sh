@@ -61,6 +61,8 @@ if [ -x build/fbb ]; then
   FBB_GC_BUDGET_KB=4096 build/fbb test/runtime/leaks.clj
   # A dead server's keep-alive connection is not handed out again.
   build/fbb test/runtime/http_pool.clj build/fbb
+  # fs/create-dirs from several processes at once.
+  build/fbb test/runtime/mkdirs_race.clj build/fbb
   # The collector under pressure: a 256 KB budget collects thousands of
   # times a run, so a root it misses shows as a case that fails only here.
   if [ "${FAST:-}" != 1 ]; then

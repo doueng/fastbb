@@ -239,7 +239,13 @@
     (cond (= :dir (first st)) p
           st (throw (java.nio.file.FileAlreadyExistsException. (pstr p)))
           :else (do (when-let [parent (.getParent (.toAbsolutePath p))] (create-directories parent))
-                    (create-directory p)))))
+                    ;; Another process or fiber may make it meanwhile: as
+                    ;; Java's, that is no error when a directory is there
+                    ;; (T261: bbh launches failed with the wf run's path).
+                    (cond (fastbb.impl/file-mkdir* (abs p)) p
+                          (= :dir (first (stat p))) p
+                          (stat p false) (throw (java.nio.file.FileAlreadyExistsException. (pstr p)))
+                          :else (throw (java.nio.file.NoSuchFileException. (pstr p))))))))
 
 (defn- delete! [p]
   (or (fastbb.impl/file-delete* (abs p))
