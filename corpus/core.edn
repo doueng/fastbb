@@ -32,6 +32,15 @@
   :layer :core,
   :tags #{:reader},
   :program "[0x1F 017 2r1010 36rZZ 1e3 -0.0 9223372036854775807]"}
+ {:id :core-reader-shebang-read-string,
+  :layer :core,
+  :tags #{:reader},
+  :program "[1 #! a line comment, not only on a script's first line\n 2 (read-string \"#!x\n3\")]"}
+ {:id :core-interop-byte-array-streams,
+  :layer :core,
+  :tags #{:interop},
+  :program
+  "(let [o (java.io.ByteArrayOutputStream.)] (.write o 65) (.write o (.getBytes \"bcé\" \"UTF-8\")) (.write o (byte-array [1 2 3 4]) 1 2) (.write o -1) (let [a [(vec (.toByteArray o)) (.size o) (.toString o \"ISO-8859-1\")] _ (.reset o) _ (.write o (byte-array 100000 (byte 7))) in (java.io.ByteArrayInputStream. (.toByteArray o) 10 5) b (byte-array 3)] [a (.size o) (.read in) (.read in b) (vec b) (vec (.readNBytes in 9)) (.read in) (slurp (java.io.ByteArrayInputStream. (.getBytes \"slurped\")))]))"}
  {:id :core-read-string,
   :layer :core,
   :tags #{:reader},

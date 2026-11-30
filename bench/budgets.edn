@@ -24,6 +24,9 @@
            :lazy {:max-ms 79}
            :maps {:max-ms 115}
            :vec {:max-ms 80}
+           ;; T261: 4 MB through byte-array streams; 2.1 s while they held
+           ;; boxed bytes in vectors, 35 ms as arrays.
+           :bytes {:max-ms 120}
            :edn {:max-ms 205}
            ;; Stage 4: requiring babashka.fs, babashka.process and cheshire.
            :libs {:max-ms 5.0 :max-rss-mb 15}

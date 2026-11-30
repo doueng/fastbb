@@ -252,6 +252,8 @@
  :core-read-string {:value "(a c)", :out "", :exit 0},
  :core-reader-chars
  {:value "[\\space \\newline \\A \\A 97]", :out "", :exit 0},
+ :core-interop-byte-array-streams {:value "[[[65 98 99 -61 -87 2 3 -1] 8 \"AbcÃ©ÿ\"] 100000 7 3 [7 7 7] [7] -1 \"slurped\"]", :out "", :exit 0},
+ :core-reader-shebang-read-string {:value "[1 2 3]", :out "", :exit 0},
  :core-reader-colls
  {:value "[{:a 1} #{1} (1 2) [] #:p{:a 1, :b 2}]", :out "", :exit 0},
  :core-reader-dispatch

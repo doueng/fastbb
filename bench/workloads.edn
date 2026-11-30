@@ -13,6 +13,7 @@
  {:id :lazy     :file "bench/programs/lazy.clj"     :tags #{:lazy}}
  {:id :maps     :file "bench/programs/maps.clj"     :tags #{:collections}}
  {:id :vec      :file "bench/programs/vec.clj"      :tags #{:collections}}
+ {:id :bytes    :file "bench/programs/bytes.clj"    :tags #{:interop}}
  {:id :str      :file "bench/programs/str.clj"      :tags #{:strings}}
  {:id :regex    :file "bench/programs/regex.clj"    :tags #{:regex}}
  {:id :edn      :file "bench/programs/edn.clj"      :tags #{:reader :printer}}
