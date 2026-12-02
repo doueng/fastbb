@@ -1,7 +1,7 @@
 ;; The stage's minimum compatible share per layer, in percent, for bb diff.
 ;; :bb against its own golden outcomes must be exact: anything less means the
 ;; harness or bb changed. The new runtime's minimums rise stage by stage
-;; (docs/design.html, the roadmap).
+;; (docs/index.html, the roadmap).
 {:stage 5
  :min {:bb {:core 100.0 :builtins 100.0 :interop 100.0 :real 100.0 :model 100.0 :effects 100.0}
        ;; Stage 5's gate is core 99 and real 100; real rises as stage 5 lands.

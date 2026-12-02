@@ -1,4 +1,4 @@
-;; Built-in use across /home/engstrand/guix and /home/engstrand/projects, by bb usage on 2026-11-27.
+;; Built-in use across 2 source trees (440 files of scripts and tools), by bb usage on 2026-11-27.
 ;; Only vars of namespaces bb itself provides count. Each entry is [name occurrences files]. :vars-to-cover maps a share of all var
 ;; occurrences to how many distinct vars, most used first, reach it.
 {:namespaces

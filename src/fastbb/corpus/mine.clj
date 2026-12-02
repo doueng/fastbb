@@ -7,10 +7,14 @@
   (:require [babashka.fs :as fs]
             [clojure.pprint :as pp]
             [clojure.string :as str]
-            [edamame.core :as e]))
+            [edamame.core :as e]
+            [fastbb.local :as local]))
 
-(def sci-root "/home/engstrand/.cache/checkouts/github.com/babashka/sci")
-(def bb-root "/home/engstrand/.cache/checkouts/github.com/babashka/babashka")
+;; Checkouts of github.com/babashka/sci and github.com/babashka/babashka,
+;; at the versions bb bundles; config.edn's :sci-root and :bb-root in
+;; fastbb.local override where they are.
+(def sci-root (local/config :sci-root (str (fs/path (fs/home) ".cache/checkouts/github.com/babashka/sci"))))
+(def bb-root (local/config :bb-root (str (fs/path (fs/home) ".cache/checkouts/github.com/babashka/babashka"))))
 
 (def cases-max 5000)
 

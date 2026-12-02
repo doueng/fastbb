@@ -1,4 +1,4 @@
-//! The analyser: forms to nodes, once per form (docs/design.html, step 9:
+//! The analyser: forms to nodes, once per form (docs/index.html#interpreter:
 //! analyse once). It resolves locals to frame slots, captured locals to
 //! closure indexes, and globals to vars, expands macros (vars.qnt: a
 //! macro expands once, when its caller is analysed) and checks the special

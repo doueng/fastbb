@@ -2,7 +2,7 @@
 //! the regions fbb reserves for it (limits.zig names the bounds).
 //!
 //! Two caps bound a process. RLIMIT_AS (ulimit -v, prlimit --as) counts
-//! address space, reserved or touched: emacs-throwaway runs Emacs and every
+//! address space, reserved or touched: a sandbox may run an editor and every
 //! bb it starts under 2 GB, and the unbounded sizes below reserve about
 //! 10 GB, so each reservation must be sized so that all of them fit at
 //! once, with room left for the fibers' stacks, which are reserved as

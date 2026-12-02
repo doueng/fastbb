@@ -1,10 +1,9 @@
 ;; Where bb, the oracle, differs from JVM Clojure 1.12.6 (clojure -M on this
 ;; machine, 2026-11-27), or a case tests bb's interpreter rather than the
 ;; language. :follow :bb cases stay in the comparison: the new runtime follows
-;; bb there, since the person's scripts run on bb, and the Quint models do too.
+;; bb there, since the scripts it runs were written for bb, and the Quint models do too.
 ;; :follow :clojure (sci's internals and bugs) and :follow :neither cases are
-;; left out of bb diff's counts (fastbb.compat/report); the person agreed to
-;; this on 2026-11-28 (T249).
+;; left out of bb diff's counts (fastbb.compat/report).
 [{:case :core-lazy-throw-ends,
   :follow :bb,
   :bb
@@ -121,4 +120,4 @@
   :bb
   "bb's SCI evaluates #= in its sandbox's read-string, calls instance methods, and defines records",
   :fastbb
-  "fastbb's sci.core (an allowlist over its own evaluator, the person's choice on 2026-11-28) refuses all three: read-string never evaluates, there is no interop, and deftype, defrecord, reify and protocols are left out"}]
+  "fastbb's sci.core (an allowlist over its own evaluator) refuses all three: read-string never evaluates, there is no interop, and deftype, defrecord, reify and protocols are left out"}]

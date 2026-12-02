@@ -3,7 +3,7 @@
 //! symbols in the current namespace, #() becomes fn*.
 //! Nesting is bounded by limits.reader_depth_max; deeper is a reader error.
 //! Estimate: one pass over the bytes, a symbol intern per token; about
-//! 50 MB/s, so bbh's 1,400-line model reads in about 1 ms.
+//! 50 MB/s, so a 1,400-line namespace reads in about 1 ms.
 const std = @import("std");
 const value = @import("value.zig");
 const heap = @import("heap.zig");

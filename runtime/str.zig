@@ -1,5 +1,4 @@
-//! Strings: UTF-8 bytes with Java's UTF-16 length (docs/design.html,
-//! step 8). ASCII strings index directly; others walk to a unit offset.
+//! Strings: UTF-8 bytes with Java's UTF-16 length (docs/index.html#values). ASCII strings index directly; others walk to a unit offset.
 const std = @import("std");
 const value = @import("value.zig");
 const heap = @import("heap.zig");

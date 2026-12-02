@@ -1,4 +1,4 @@
-//! The core image (docs/design.html): the runtime's state right after
+//! The core image (docs/index.html#image): the runtime's state right after
 //! clojure.core loads, saved at build time and appended to the binary, so
 //! a start maps it instead of reading and evaluating core.clj.
 //!

@@ -4,7 +4,7 @@ const std = @import("std");
 // zig build -p build --release  installs it as build/fbb, in ReleaseSafe,
 // which keeps assertions on; without --release it is a Debug build, 7x slower.
 //
-// Regex is PCRE2 with its JIT (docs/design.html), compiled from source into
+// Regex is PCRE2 with its JIT (docs/index.html), compiled from source into
 // the binary so fbb stays one static file. So is SQLite, which babashka.ffi
 // finds in the binary (runtime/lib_ffi.zig), since a static fbb cannot
 // dlopen libsqlite3; -Dsqlite=DIR names the unpacked sqlite-autoconf

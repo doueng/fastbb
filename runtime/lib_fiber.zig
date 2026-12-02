@@ -337,7 +337,7 @@ pub fn releaseSlice(s: i64) void {
 }
 
 /// An embedder's limit on the code now running, as a millisecond
-/// timestamp (Tern stops a config hook after 50 ms): past it, the next
+/// timestamp (an editor may stop a config hook after 50 ms): past it, the next
 /// preempt throws InterruptedException with the message "deadline", once,
 /// and clears it. Zero: no limit. preempt runs every 4096 calls and loop
 /// turns, so the limit costs nothing until it is set.
@@ -352,7 +352,7 @@ fn checkDeadline() E!void {
 /// Namespaces being loaded now (rt.requireNs). A load runs to its end
 /// without a switch, as a macro does: the analyser keeps every fiber's
 /// locals on one stack, and two loads interleaved broke each other's
-/// (cljsh's editor loading while its keymap thread loaded the key codec:
+/// (a line editor loading while its keymap thread loaded the key codec:
 /// Unable to resolve symbol: idx). Clojure's require holds a lock too.
 pub var loading: u32 = 0;
 

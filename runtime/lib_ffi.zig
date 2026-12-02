@@ -307,7 +307,7 @@ const sqlite_names = [_][]const u8{
     "sqlite3_wal_hook",
 };
 
-/// The libc calls scripts make through babashka.ffi (cljsh's shell).
+/// The libc calls scripts make through babashka.ffi (a job-control shell's).
 const libc_names = [_][]const u8{
     "getpid", "getppid", "getpgrp", "setpgid", "getuid", "geteuid", "isatty", "tcgetpgrp", "tcsetpgrp",
     "tcgetattr", "tcsetattr", "ioctl", "kill", "signal", "sigemptyset", "sigaddset", "sigprocmask",
@@ -465,7 +465,7 @@ const waitpid_addr = blk: {
 /// waitpid(pid, status, flags) for a script whose other threads must go on
 /// meanwhile. bb runs a Thread on an OS thread of its own, so its blocking
 /// waitpid stops only that one; here every fiber shares one OS thread, and
-/// cljsh's wait for a pipeline starved the fiber writing a value into it
+/// a shell's wait for a pipeline starved the fiber writing a value into it
 /// (`(range 5) | head -n 1` hung). Without WNOHANG, and with another fiber
 /// alive, it looks with WNOHANG and parks between looks, 1 ms doubling to
 /// limits.ffi_waitpid_poll_ms; alone, it blocks in C as before. A pid

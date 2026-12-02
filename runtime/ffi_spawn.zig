@@ -2,7 +2,7 @@
 //! and file-action structs, with glibc's two extensions a shell needs:
 //! posix_spawn_file_actions_addclosefrom_np and addtcsetpgrp_np. musl has
 //! neither, and its own child skips an action it does not know, so the
-//! scripts that call them (cljsh, through bb on glibc) get these instead.
+//! scripts that call them (a shell, through bb on glibc) get these instead.
 //! The child is a fork that makes only system calls until it execs, as
 //! lib_proc's is; an errno it hits travels back on a close-on-exec pipe.
 const std = @import("std");

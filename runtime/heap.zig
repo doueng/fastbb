@@ -1,5 +1,5 @@
 //! The value heap: one reserved address range in Immix blocks and lines
-//! (docs/design.html, step 11), collected by gc.zig. Objects never move, so
+//! (docs/index.html#memory), collected by gc.zig. Objects never move, so
 //! the collector scans the native stack conservatively, and a value's
 //! address is its identity for good.
 //!
@@ -234,7 +234,7 @@ pub fn bytes(n: usize) err.Error![*]u8 {
     return @ptrFromInt(p);
 }
 
-/// Arena mode (FBB_ARENA=1, docs/design.html step 17): the heap past the
+/// Arena mode (FBB_ARENA=1, docs/index.html#memory): the heap past the
 /// permanent region is one hole to its end, so allocation is a bump with
 /// no side bits and no block to find, nothing is ever collected, and exit
 /// frees it all. For a short script that knows it allocates less than the

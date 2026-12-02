@@ -1,7 +1,10 @@
 ;; The benchmark workloads. Each runs on every runtime in runtimes.edn as
 ;; RUNTIME [-cp CP] FILE, as RUNTIME ARGS... for :args (bb's command line:
 ;; --config, -m), or as :cmd in :dir for a tool fastbb does not run yet
-;; (:only :bb). :tags say what a workload stresses.
+;; (:only :bb). :tags say what a workload stresses. A workload
+;; {:idle {:args :require :program}} measures the private memory of a process
+;; idling with those namespaces loaded. Workloads on your own code go in
+;; ~/.config/fastbb/bench/workloads.edn (fastbb.local).
 [{:id :hello    :file "bench/programs/hello.clj"    :tags #{:startup}}
  {:id :libs     :file "bench/programs/libs.clj"     :tags #{:startup :builtins}}
  {:id :sandbox  :file "bench/programs/sandbox.clj"  :tags #{:startup :eval}}
@@ -15,12 +18,4 @@
  {:id :edn      :file "bench/programs/edn.clj"      :tags #{:reader :printer}}
  {:id :json     :file "bench/programs/json.clj"     :tags #{:builtins}}
  {:id :records  :file "bench/programs/records.clj"  :tags #{:dispatch}}
- {:id :atoms    :file "bench/programs/atoms.clj"    :tags #{:state}}
- {:id :relay    :file "bench/programs/relay.clj"    :tags #{:regex :real}
-  :cp "/home/engstrand/guix/desktop/build/ghostty-rex/src"}
- {:id :bbh-load :file "bench/programs/bbh-load.clj" :tags #{:reader :real}
-  :cp "/home/engstrand/guix/desktop/build/bbh/src"}
- {:id :cljsh    :cmd ["bin/cljsh" "-c" "ls | (count)"] :dir "/home/engstrand/projects/cljsh"
-  :tags #{:real :startup} :only :bb}
- {:id :wf-status :tags #{:real :startup}
-  :args ["--config" "/home/engstrand/guix/desktop/build/bbh/bb.edn" "-m" "bbh.workflow" "status" "20261127-110007-905-change"]}]
+ {:id :atoms    :file "bench/programs/atoms.clj"    :tags #{:state}}]

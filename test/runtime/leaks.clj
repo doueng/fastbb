@@ -1,8 +1,8 @@
 ;; What a long-running fbb must give back (check.sh runs this with a small
 ;; collection budget, FBB_GC_BUDGET_KB=4096). fbb has no finalizers, and the
-;; bbh controller grew by 150 MB an hour on fastbb (83 MB flat on bb):
+;; a long-running daemon grew by 150 MB an hour on fastbb (83 MB flat on bb):
 ;;  - a compiled regex's PCRE2 code and match data are never freed (freeing
-;;    the unmarked ones crashed bbh's suite), so they are kept small: one
+;;    the unmarked ones crashed a test suite), so they are kept small: one
 ;;    match data for all (a pattern's own held 20 KB of frames) and one
 ;;    compile per source and flags;
 ;;  - a child's stdin pipe stayed open after it exited (p/sh: one descriptor

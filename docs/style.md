@@ -3,9 +3,8 @@
 TigerBeetle's TIGER_STYLE ( https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md )
 adapted to a language runtime: safety first, then performance, then the
 developer's comfort, in that order, and no technical debt carried forward.
-The runtime's language is chosen at the design gate (docs/design.html, step
-14); the rules below are written for the recommendation, Zig, and say what
-changes for C. The harness (src/, test/) is Clojure under bb and follows the
+The runtime is written in Zig; the rules below are written for it and say
+what would change for C. The harness (src/, test/) is Clojure under bb and follows the
 last section.
 
 ## Why a dynamic language needs these rules more, not less
@@ -96,7 +95,7 @@ Clojure exception that names the bound (StackOverflowError, OutOfMemoryError,
 
 ## Zero technical debt
 
-- A stage's gate (docs/design.html) passes completely before the next stage
+- A stage's gate (docs/index.html) passes completely before the next stage
   starts. Nothing ships with a known failing case outside
   corpus/divergences.edn, which records each intended difference from bb and
   why.
@@ -117,4 +116,4 @@ in debug builds. Error unions become return codes checked with a
 - Every loop over external data asserts a bound (`files-max`, `cases-max`,
   `nodes-max`, `runs-max`), and the thread pool has a fixed size.
 - Keep files parinfer-stable: closing parens trail, indentation follows
-  nesting (bb /home/engstrand/guix/desktop/build/checks/parinfer.bb --root .).
+  nesting (parinfer's check).

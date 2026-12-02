@@ -8,9 +8,12 @@
             [clojure.edn :as edn]
             [clojure.pprint :as pp]
             [clojure.string :as str]
-            [fastbb.diff :as diff]))
+            [fastbb.diff :as diff]
+            [fastbb.local :as local]))
 
-(def corpora ["corpus/core.edn" "corpus/mined.edn" "corpus/generated.edn" "corpus/real.edn" "corpus/model.edn" "corpus/effects.edn"])
+(def corpora ["corpus/core.edn" "corpus/mined.edn" "corpus/generated.edn" "corpus/model.edn" "corpus/effects.edn"])
+
+(def local-golden "corpus/golden.edn")
 
 (def sci-core-files
   #{"test/sci/core_test.cljc" "test/sci/destructure_test.cljc" "test/sci/vars_test.cljc"
@@ -24,8 +27,23 @@
             (str/includes? (str (:from c)) "test/sci/") :interop
             :else :builtins)))
 
-(defn cases []
-  (vec (for [f corpora :when (fs/exists? f) c (edn/read-string (slurp f))] (assoc c :layer (layer-of c)))))
+(defn cases
+  "Every case: the repo's corpora, then the local ones (fastbb.local), each
+  of those marked :local."
+  []
+  (vec (concat
+        (for [f corpora :when (fs/exists? f) c (edn/read-string (slurp f))] (assoc c :layer (layer-of c)))
+        (for [f (local/corpora) c (edn/read-string (slurp f))] (assoc c :layer (layer-of c) :local true)))))
+
+(defn golden
+  "bb's Outcomes: the repo's corpus/golden.edn and the local one."
+  []
+  (merge (edn/read-string (slurp "corpus/golden.edn")) (local/read-edn local-golden {})))
+
+(defn- spit-golden! [f g]
+  (fs/create-dirs (fs/parent (fs/absolutize f)))
+  (spit f (str ";; bb's Outcome for every case, by bb golden. A case with :skip is not counted.\n"
+               (with-out-str (pp/pprint g)))))
 
 (defn- strip [o] (dissoc o :ms))
 
@@ -45,15 +63,16 @@
   [& [layer]]
   (let [all (cases)
         cs (if layer (filterv #(= (keyword layer) (:layer %)) all) all)
-        old (if layer (edn/read-string (slurp "corpus/golden.edn")) {})
+        old (if layer (golden) {})
         rt (diff/runtime :bb)
         a (diff/run-all rt cs) b (diff/run-all rt cs)
         g (into (into (sorted-map) (select-keys old (map :id all)))
                 (for [c cs :let [id (:id c) o (strip (get a id))]]
                   [id (if-let [why (skip-reason c (get a id) (get b id))] (assoc o :skip why) o)]))]
-    (spit "corpus/golden.edn"
-          (str ";; bb's Outcome for every case, by bb golden. A case with :skip is not counted.\n"
-               (with-out-str (pp/pprint g))))
+    (let [mine (set (map :id (filter :local all)))]
+      (spit-golden! "corpus/golden.edn" (into (sorted-map) (remove (comp mine key)) g))
+      (when (seq mine)
+        (spit-golden! (local/path local-golden) (into (sorted-map) (filter (comp mine key)) g))))
     (println "golden:" (count g) "cases," (count (filter :skip (vals g))) "skipped"
              (frequencies (keep :skip (vals g))))))
 
@@ -78,12 +97,14 @@
 
 (defn diff! [runtime-id]
   (let [cs (cases)
-        golden (edn/read-string (slurp "corpus/golden.edn"))
+        golden (golden)
         gates (edn/read-string (slurp "corpus/gates.edn"))
         outcomes (diff/run-all (diff/runtime runtime-id) cs)
         r (report cs golden outcomes)
         mins (get-in gates [:min runtime-id] {})
-        below (for [[layer pct] mins :let [got (get-in r [:layers layer :pct] 0.0)] :when (< got pct)]
+        ;; A layer with no cases here, such as :real without a local
+        ;; corpus, has nothing to hold to its gate.
+        below (for [[layer pct] mins :when (get-in r [:layers layer]) :let [got (get-in r [:layers layer :pct])] :when (< got pct)]
                 (format "%s %s: %.1f%% compatible, gate is %s%%" (name runtime-id) (name layer) got pct))]
     (fs/create-dirs "results")
     (spit (str "results/diff-" (name runtime-id) ".edn") (with-out-str (pp/pprint (assoc r :outcomes (into (sorted-map) (map (fn [[k v]] [k (strip v)])) outcomes)))))
@@ -102,7 +123,7 @@
         plain (read "results/diff-fastbb.edn")
         capped (read (str "results/diff-" (name runtime-id) ".edn"))
         allowed (get (edn/read-string (slurp "corpus/capped.edn")) runtime-id {})
-        golden (edn/read-string (slurp "corpus/golden.edn"))
+        golden (golden)
         verdict (fn [r id] (diff/verdict (get golden id) (get-in r [:outcomes id])))
         problems (concat
                   (for [id (sort (set (concat (:failing plain) (:failing capped))))

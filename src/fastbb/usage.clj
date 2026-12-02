@@ -1,6 +1,7 @@
 (ns fastbb.usage
-  "Which built-ins the person's Clojure really uses. Reads every .clj, .bb and
-  .cljc file and every bb shebang script under the roots with edamame, resolves
+  "Which built-ins real Clojure code uses. Reads every .clj, .bb and
+  .cljc file and every bb shebang script under the roots (bb usage DIR...,
+  else config.edn's :usage-roots in fastbb.local, else .) with edamame, resolves
   aliases and refers from ns and require forms, and counts each var by
   occurrences and by files. Writes usage/usage.edn, the list that scopes layer
   (b) of the model and stage 3 of the roadmap."
@@ -9,12 +10,17 @@
             [clojure.pprint :as pp]
             [clojure.string :as str]
             [babashka.process]
-            [edamame.core :as e]))
+            [edamame.core :as e]
+            [fastbb.local :as local]))
 
-(def roots ["/home/engstrand/guix" "/home/engstrand/projects"])
+(defn roots
+  "The directories to scan: ARGS, else the local :usage-roots, else the
+  working directory."
+  [args]
+  (vec (or (seq args) (local/config :usage-roots nil) ["."])))
 
 (def skip-dirs #{".git" ".jj" "node_modules" "target" ".cpcache" ".clj-kondo" ".lsp"
-                 "fastbb" ".shadow-cljs" "out" "T249-1"})
+                 "fastbb" ".shadow-cljs" "out"})
 
 (def files-max 20000)
 
@@ -29,7 +35,7 @@
          (let [l (.readLine ^java.io.BufferedReader r)]
            (boolean (and l (str/starts-with? l "#!") (str/includes? l "bb")))))))
 
-(defn source-files []
+(defn source-files [roots]
   (let [acc (volatile! [])]
     (doseq [root roots]
       (fs/walk-file-tree root
@@ -109,8 +115,8 @@
             (coll? x) (doseq [y x :when (some? y)] (.push stack y))))
         (recur (inc steps))))))
 
-(defn scan []
-  (let [files (source-files)
+(defn scan [roots]
+  (let [files (source-files roots)
         counts (volatile! {}) file-sets (volatile! {}) unreadable (volatile! [])]
     (doseq [f files]
       (let [forms (read-forms f)]
@@ -162,11 +168,12 @@
      :vars vars
      :interop (vec (take 300 (rank :interop)))}))
 
-(defn -main [& _]
-  (let [r (report (scan))]
+(defn -main [& args]
+  (let [roots (roots args)
+        r (report (scan roots))]
     (fs/create-dirs "usage")
     (spit "usage/usage.edn"
-          (str ";; Built-in use across " (str/join " and " roots) ", by bb usage on " (java.time.LocalDate/now) ".\n"
+          (str ";; Built-in use across " (count roots) " source trees, by bb usage on " (java.time.LocalDate/now) ".\n"
                ";; Only vars of namespaces bb itself provides count. Each entry is [name occurrences files]. :vars-to-cover maps a share of all var\n"
                ";; occurrences to how many distinct vars, most used first, reach it.\n"
                (with-out-str (pp/pprint r))))

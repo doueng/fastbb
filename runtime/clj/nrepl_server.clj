@@ -1,10 +1,10 @@
 ;; babashka.nrepl.server for fastbb's one thread: the listening socket and
 ;; each connection are watched descriptors (fastbb.watch), so requests are
-;; answered while the script waits, as the bootstrap of bbh.repl does in
-;; its (Thread/sleep 500) loop. An eval runs in a fiber of its own, after
+;; answered while the script waits, as a script that starts a server and
+;; then loops on (Thread/sleep 500) needs. An eval runs in a fiber of its own, after
 ;; the session's eval before it, as bb's server runs each on a thread: while
 ;; it waits (a sleep, a process, a socket) the server answers the other
-;; sessions, as bbh's interrupt needs to stop the sh an eval runs. Ops: clone,
+;; sessions, as an interrupt needs to stop the sh an eval runs. Ops: clone,
 ;; close, describe, eval, load-file, ls-sessions, interrupt (which finds
 ;; nothing to stop), completions and complete, lookup, info and eldoc.
 ;; Each session has its own *ns*, *1, *2, *3 and *e, as in bb.
@@ -180,8 +180,8 @@
 
 (defn- not-nrepl!
   "Close a connection that sent something other than a bencode map, as
-  bb's server does, saying so on stderr in bb's words (bbh's repl log
-  turns them into one line), without bb's stack trace."
+  bb's server does, saying so on stderr in bb's words (a log that
+  matches them sees one line), without bb's stack trace."
   [server conn ^bytes buf]
   (binding [*out* *err*]
     (println "ERROR: nil")

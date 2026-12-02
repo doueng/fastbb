@@ -1,6 +1,6 @@
 ;; sci.core for fastbb: SCI's API over fastbb's own evaluator, for code
-;; that runs untrusted Clojure the way bbh.super.sandbox (the Router's
-;; evaluator) does. bb bundles the real SCI; fastbb does not run SCI's
+;; that runs untrusted Clojure the way an agent's sandboxed evaluator
+;; does. bb bundles the real SCI; fastbb does not run SCI's
 ;; source. Instead each context's namespaces resolve only an allowlist
 ;; (SCI's default clojure.core, less anything that reaches host
 ;; namespaces, vars, files, streams or interop) and the context's own

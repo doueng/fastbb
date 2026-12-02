@@ -8,8 +8,9 @@
 // cleared. The model follows bb. A chunked source (range, vector)
 // realises C cells at a time (ChunkedCons, 32 in Clojure); an unchunked one
 // (lazy-seq, iterate) one cell per access. rest does not realise the next
-// cell; next does, since it calls seq on it. T241 found Jolt reading one cell
-// too many in some, which hung hyprkan: someStopsAtMatch is that rule.
+// cell; next does, since it calls seq on it. Another Clojure runtime read one cell
+// too many in some, which hung a program reading a socket: someStopsAtMatch
+// is that rule.
 module lazy {
   const N: int           // cells in the source
   const C: int           // chunk size; 1 is unchunked

@@ -1,4 +1,4 @@
-//! Values: a tagged 64-bit word (docs/design.html, step 8). The low three
+//! Values: a tagged 64-bit word (docs/index.html#values). The low three
 //! bits say what the word holds:
 //!   000  pointer to a heap object, which starts with an Obj header
 //!   001  fixnum, a long that fits in 61 bits; larger longs are boxed
@@ -341,7 +341,7 @@ pub const ArrayMap = extern struct {
 };
 
 /// PersistentHashMap: a HAMT exactly as Clojure lays it out, so seq order
-/// and printing match bb (docs/design.html, step 8).
+/// and printing match bb (docs/index.html#values).
 pub const HashMap = extern struct {
     pub const tag = Tag.hash_map;
     h: Obj,

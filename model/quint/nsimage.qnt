@@ -136,7 +136,7 @@ module nsimage {
   val buildsBounded = builds <= (1 + edits + Envs.size()) * (K + 1)
 }
 
-// bbh-like: 0 reads HOME, 1 needs 0 and reads its file, 2 needs 1 and
+// Like a daemon's namespaces: 0 reads HOME, 1 needs 0 and reads its file, 2 needs 1 and
 // starts a thread as it loads, 3 needs 0 only.
 module small {
   import nsimage(

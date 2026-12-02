@@ -1,5 +1,5 @@
 //! Clojure's = (Util.equiv), hash (Util.hasheq) and compare, exactly:
-//! hash order decides how maps and sets print (docs/design.html, step 8).
+//! hash order decides how maps and sets print (docs/index.html#values).
 const std = @import("std");
 const value = @import("value.zig");
 const err = @import("err.zig");

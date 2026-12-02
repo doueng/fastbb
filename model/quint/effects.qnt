@@ -1,6 +1,6 @@
 // -*- mode: quint; -*-
 // Layer (c): the effect interface. Everything the runtime does to the world
-// goes through these operations, the ones the person's code uses most
+// goes through these operations, the ones scripts use most
 // (usage/usage.edn): files (spit, slurp, babashka.fs exists?, create-dirs,
 // delete), streams (with-open over a writer, *out* with its buffer and
 // flush), and processes (babashka.process process, deref/wait, shell, which

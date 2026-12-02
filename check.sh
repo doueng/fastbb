@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fastbb's checks. Each step is a gate of the roadmap in docs/design.html:
+# fastbb's checks. Each step is a gate of the roadmap (docs/index.html):
 #   1. the Quint models (typecheck, tests, a seeded run, TLC with state counts)
 #   2. the core model computes bb's answer for every generated program
 #   3. the differential harness: bb against its golden outcomes, then every
@@ -9,16 +9,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# The oracle is Babashka: bb's answers are the golden ones. Where the
-# profile's bb is fastbb (T256), FASTBB_ORACLE names Babashka: bb-real when
-# installed, else built from the guix checkout (engstrand packages babashka).
+# This machine's additions (src/fastbb/local.clj): local corpus layers,
+# workloads, and an env.sh that may set FASTBB_ORACLE.
+FASTBB_LOCAL=${FASTBB_LOCAL:-${XDG_CONFIG_HOME:-$HOME/.config}/fastbb}
+if [ -f "$FASTBB_LOCAL/env.sh" ]; then . "$FASTBB_LOCAL/env.sh"; fi
+export FASTBB_LOCAL
+
+# The oracle is Babashka: bb's answers are the golden ones. Where bb on PATH
+# is fastbb itself, FASTBB_ORACLE must name a real Babashka.
 if [ -z "${FASTBB_ORACLE:-}" ] && bb -e "(System/exit (if (find-ns 'fastbb.impl) 0 1))"; then
-  if command -v bb-real >/dev/null; then
-    FASTBB_ORACLE=$(command -v bb-real)
-  else
-    FASTBB_ORACLE=$(guix build -L "${GUIX_DIR:-$HOME/guix}/modules" \
-      -e '(@ (engstrand packages babashka) babashka)')/bin/bb
-  fi
+  echo 'bb on PATH is fastbb: set FASTBB_ORACLE to a real Babashka'; exit 1
 fi
 export FASTBB_ORACLE
 echo "== oracle: ${FASTBB_ORACLE:-bb}"
@@ -32,7 +32,11 @@ echo '== quint models'
 if [ "${FAST:-}" = 1 ]; then bb verify --quick; else bb verify; fi
 
 echo '== model agrees with bb'
-quint test --main generated --max-samples 1 model/quint/generated.qnt | grep -E 'passing|failed'
+if command -v quint >/dev/null; then
+  quint test --main generated --max-samples 1 model/quint/generated.qnt | grep -E 'passing|failed'
+else
+  echo 'skip: quint is not on PATH'
+fi
 
 echo '== differential harness'
 bb diff bb
@@ -45,9 +49,9 @@ if [ -x build/fbb ]; then
   trap 'rm -rf "$FBB_NS_IMAGE_DIR"' EXIT
   bb diff fastbb | tee /tmp/fastbb-diff.txt
   echo "ns images: $(find "$FBB_NS_IMAGE_DIR" -name 'ns-*.img' | wc -l) built"
-  # Under address-space caps (runtime/memcap.zig): emacs-throwaway's 2 GB and
+  # Under address-space caps (runtime/memcap.zig): 2 GB and
   # 512 MB give fastbb's results but for corpus/capped.edn's cases; fbb
-  # starts, runs bbh-like work and fails cleanly under 2 GB, 512 MB, 128 MB.
+  # starts, runs daemon-like work and fails cleanly under 2 GB, 512 MB, 128 MB.
   for rt in fastbb-2g fastbb-512m; do
     bb diff "$rt" > "/tmp/fastbb-diff-$rt.txt"
     bb capped "$rt"

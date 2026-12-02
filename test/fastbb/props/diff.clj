@@ -1,7 +1,7 @@
 (ns fastbb.props.diff
   "Properties only: a program is compatible when the candidate runtime gives
   bb's Outcome. check returns problems ([] when it holds); observe labels what
-  a run reached, for the agentic generator rounds (T231 style). Generators
+  a run reached, for agentic generator rounds. Generators
   live in fastbb.gens and never judge; this file never generates."
   (:require [fastbb.diff :as diff]))
 

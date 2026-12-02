@@ -266,9 +266,16 @@
             :else (path* (str path "/" o)))))
   (resolveSibling [this other]
     (if-let [p (.getParent this)] (.resolve p other) (path* (path-of other))))
-  (relativize [_ other]
-    (let [a (vec (path-names path))
-          b (vec (path-names (path-of other)))
+  ;; As the JDK's since 9: when either path has a . or .. name, both are
+  ;; normalized first, so /a/./b relativizes against /a/b/c as c.
+  (relativize [this other]
+    (let [o (path-of other)
+          dots? (fn [p] (some #{"." ".."} (path-names p)))
+          [p o] (if (or (dots? path) (dots? o))
+                  [(str (.normalize this)) (str (.normalize (path* o)))]
+                  [path o])
+          a (vec (path-names p))
+          b (vec (path-names o))
           common (count (take-while true? (map = a b)))]
       (path* (clojure.string/join "/" (concat (repeat (- (count a) common) "..") (drop common b))))))
   (startsWith [_ other]

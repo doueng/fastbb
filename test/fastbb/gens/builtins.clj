@@ -1,5 +1,5 @@
 (ns fastbb.gens.builtins
-  "Generators only: programs that call the built-ins the person uses most
+  "Generators only: programs that call the built-ins scripts use most
   (usage/usage.edn) on typed arguments. A program is source text, one call
   or a short pipeline. Judging is in fastbb.props.diff. Edit this file to
   explore more; never the properties."

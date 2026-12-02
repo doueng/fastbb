@@ -3,7 +3,7 @@
 
 /// Address space reserved for the value heap. Reserved, not committed:
 /// pages cost memory only when touched, so a short script pays for what it
-/// allocates. bbh caps bb's heap by role the same way.
+/// allocates.
 pub const heap_bytes_max: usize = 4 << 30;
 
 /// Address space for analysed code (nodes, fn prototypes): grows with the

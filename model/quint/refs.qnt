@@ -1,5 +1,5 @@
 // -*- mode: quint; -*-
-// Layer (a): the reference types the person's code uses, atom, future and
+// Layer (a): the reference types scripts use, atom, future and
 // promise, with the semantics of clojure.lang.Atom, future-call and promise
 // that bb inherits from Clojure.
 //

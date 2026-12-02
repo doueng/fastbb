@@ -1,4 +1,4 @@
-//! Flat values (docs/design.html, step 17): a value written to a file in
+//! Flat values (docs/index.html#memory): a value written to a file in
 //! the heap's own object layout, so another fastbb process maps the file
 //! and reads the value in place, with no parsing. The mapped core image
 //! does this for the runtime; this does it for the script's data, for a

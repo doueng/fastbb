@@ -1,7 +1,7 @@
 ;; JLine as bb exposes it, written in Clojure: dumb terminals over streams,
 ;; a line reader that reads plain lines, attributed strings and styles,
 ;; JLine's colors, key maps and enums. Interactive line editing (vi and
-;; emacs keymaps, widgets, history) is stage 5's, for cljsh.
+;; emacs keymaps, widgets, history) is stage 5's, for interactive shells.
 (ns fastbb.jline
   (:require [fastbb.host :refer [defhost defenum new*]]))
 

@@ -369,7 +369,7 @@
 
 (def ^:private whole-file-max
   "A regular file larger than this is read through its descriptor, as a
-  special file is, not held whole: bbh lists a 200 MB page from its head."
+  special file is, not held whole: a script may list a 200 MB file from its head."
   (* 4 1024 1024))
 
 (defn- special-file? [abs] (= :other (first (fastbb.impl/file-stat* abs true))))
@@ -713,7 +713,7 @@
   (close [_] (run! #(.close %) @ins) (vreset! ins ()) nil))
 
 ;; ---------------------------------------------------------------- threads
-;; fastbb runs one thread (docs/design.html): a Thread runs its body when
+;; fastbb runs one thread (docs/index.html#threads): a Thread runs its body when
 ;; started, an executor when a task is submitted, so join and get find the
 ;; work done. Code that waits on a thread that never finishes cannot run.
 
@@ -757,7 +757,7 @@
   "The Thread of fiber id, which runs a future or an executor's task and no
   Thread of its own: one made on first ask, as bb's pool thread, so
   Thread/currentThread there is not main's and interrupting it interrupts
-  that fiber (cljsh's Ctrl+C interrupted the main thread). Ones whose fiber
+  that fiber (a shell's Ctrl+C interrupted the main thread). Ones whose fiber
   ended are dropped first."
   [id]
   (vswap! by-fiber (fn [m] (into {} (filter (fn [[k t]] (or (not (:adopted @(state t))) (fastbb.impl/fiber-alive?* k)))) m)))

@@ -319,7 +319,7 @@ pub fn derefValue(x: Value, timeout_ms: ?Value, timeout: ?Value) E!Value {
             // An undelivered promise, or a future another fiber runs: park
             // until it is done or the timeout passes. Thread.interrupt ends
             // the wait with InterruptedException, as the JVM's latch and
-            // FutureTask.get do (cljsh's Ctrl+C on a Clojure line). A
+            // FutureTask.get do (a shell's Ctrl+C on a Clojure line). A
             // promise checks first even when delivered: clojure.core's
             // deref awaits its latch every time.
             if (d.kind == 2) try @import("lib_fiber.zig").throwIfInterrupted();
@@ -996,7 +996,7 @@ fn passwdField(i: usize) ?[]const u8 {
 
 /// user.home as Java has it: the home directory of this process's uid in
 /// /etc/passwd, not HOME, else HOME. Tests that point HOME at a temp root
-/// still see the person's skills and configs through user.home, as on bb.
+/// still see the user's own configs through user.home, as on bb.
 fn userHome() E!Value {
     if (passwdField(5)) |h| if (h.len > 0) return str.fromBytes(h);
     return if (std.posix.getenv("HOME")) |h| str.fromBytes(h) else .nil;
@@ -1255,7 +1255,7 @@ fn infiniteP(args: []Value) E!Value {
     return Value.bool_(std.math.isInf(d));
 }
 
-// Integer's and Long's statics that the person's code calls (the usage
+// Integer's and Long's statics that scripts call (the usage
 // scan): Integer/toHexString, Integer/toUnsignedLong, Long/toUnsignedString,
 // and Long/toHexString beside them.
 

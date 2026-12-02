@@ -28,7 +28,7 @@
 ;; of an illegal instruction on the Neoverse offload builder. The binary is
 ;; now compiled for neoverse_n1, which both run (as fast as apple_m1 here:
 ;; fib, loop-sum, maps, lazy, json within noise), so packages whose builds
-;; run bb, such as cljsh's tests, may offload; fastbb itself stays local.
+;; run bb may offload; fastbb itself stays local.
 ;; zig-build of (guix build-system zig) with #:local-build? #t, which the
 ;; daemon honours as preferLocalBuild.
 (define* (local-zig-build name inputs
@@ -145,6 +145,6 @@
      "fastbb runs Babashka scripts on a Zig interpreter with a mapped core
 image: bb's built-ins, babashka.fs, babashka.process, cheshire and
 babashka.http-client, held to bb's behaviour by a differential corpus.")
-    (license license:epl1.0)))
+    (license license:expat)))
 
 fastbb

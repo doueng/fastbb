@@ -1,5 +1,5 @@
 //! The collector: a non-moving mark-region collector over heap.zig's
-//! blocks and lines (docs/design.html, step 11), conservative throughout.
+//! blocks and lines (docs/index.html#memory), conservative throughout.
 //! It needs no type layouts: any word that points into an object keeps it,
 //! wherever the word is, and an object's words are scanned the same way.
 //! So a Zig local, a Value in a raw buffer and an interior pointer into a

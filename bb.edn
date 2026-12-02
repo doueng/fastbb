@@ -23,7 +23,7 @@
          mine {:doc "Mine programs from the SCI and bb test suites into corpus/mined.edn"
                :requires ([fastbb.corpus.mine])
                :task (fastbb.corpus.mine/-main)}
-         usage {:doc "Scan the person's Clojure for built-in use into usage/usage.edn"
+         usage {:doc "Scan Clojure source for built-in use into usage/usage.edn"
                 :requires ([fastbb.usage])
                 :task (fastbb.usage/-main)}
          gen-meta {:doc "bb's var metadata for the built-in namespaces into runtime/clj/meta.edn"

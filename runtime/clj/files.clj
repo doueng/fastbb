@@ -99,7 +99,7 @@
 
 (def ^:private bit-by-name (into {} (map-indexed (fn [i nm] [nm (- 8 i)]) perm-names)))
 
-;; A file listing asks for every file's permissions (cljsh's ls on 47000
+;; A file listing asks for every file's permissions (an ls of 47000
 ;; names), so each of the 512 modes' set and string is made once.
 (def ^:private sets-by-mode
   (delay (let [ps @perms-in-order]

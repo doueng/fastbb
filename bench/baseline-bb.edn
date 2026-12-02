@@ -2,12 +2,6 @@
 {:atoms
  {:median-ms 96.399122, :min-ms 84.069328, :peak-rss-mb 110.4375},
  :bb-version "babashka v1.13.229",
- :bbh-load
- {:median-ms 41.179271, :min-ms 39.614021, :peak-rss-mb 95.140625},
- :cljsh
- {:median-ms 54.636909,
-  :min-ms 49.689333000000005,
-  :peak-rss-mb 99.15625},
  :edn
  {:median-ms 205.28495200000003,
   :min-ms 199.32407100000003,
@@ -42,13 +36,7 @@
  {:median-ms 51.20429300000001,
   :min-ms 45.841104,
   :peak-rss-mb 95.890625},
- :relay
- {:median-ms 374.44041300000004,
-  :min-ms 369.56350100000003,
-  :peak-rss-mb 114.59375},
  :sandbox
  {:median-ms 12.075718, :min-ms 10.569591, :peak-rss-mb 65.421875},
  :str {:median-ms 67.624228, :min-ms 64.465354, :peak-rss-mb 113.625},
- :vec {:median-ms 80.172516, :min-ms 75.901965, :peak-rss-mb 128.9375},
- :wf-status
- {:median-ms 70.404653, :min-ms 64.414355, :peak-rss-mb 113.640625}}
+ :vec {:median-ms 80.172516, :min-ms 75.901965, :peak-rss-mb 128.9375}}

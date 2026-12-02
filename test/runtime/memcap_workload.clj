@@ -1,5 +1,5 @@
-;; A bbh-like workload for test/runtime/memcap.sh, run under memory caps:
-;; the libraries bbh loads, child processes, futures, files, JSON and EDN,
+;; A daemon-like workload for test/runtime/memcap.sh, run under memory caps:
+;; the libraries a daemon loads, child processes, futures, files, JSON and EDN,
 ;; garbage enough to collect in the smallest heap, recursion past the
 ;; stack, and an OutOfMemoryError that is caught. Prints :ok when all hold.
 (require '[babashka.fs :as fs] '[babashka.process :as p] '[cheshire.core :as json]

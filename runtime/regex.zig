@@ -1,4 +1,4 @@
-//! Regex: java.util.regex semantics on PCRE2 with its JIT (docs/design.html).
+//! Regex: java.util.regex semantics on PCRE2 with its JIT (docs/index.html).
 //! A translator rewrites the Java syntax PCRE2 lacks (\p{Alpha} and the other
 //! POSIX classes, \p{javaLowerCase}, \uXXXX, nested class unions, Pattern
 //! flags), and find, split and replace follow Matcher's rules for empty
@@ -48,8 +48,8 @@ pub const flag = struct {
 pub var compiled_count: u32 = 0;
 
 /// fbb has no finalizers, so a compiled pattern's C memory is never given
-/// back: freeing those the collector found unmarked crashed bbh's suite
-/// about one run in two (a pattern still in use, freed: T256, W361). What a
+/// back: freeing those the collector found unmarked crashed a long test suite
+/// about one run in two (a pattern still in use, freed). What a
 /// long-running process compiles is kept small instead:
 ///  - every pattern shares one match data (shared_md), sized for the most
 ///    groups a pattern may have. Its ovector is read before the next match,

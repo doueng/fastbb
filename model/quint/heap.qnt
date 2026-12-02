@@ -1,5 +1,5 @@
 // -*- mode: quint; -*-
-// Two pieces of heap.zig and one of lib_flat.zig (docs/design.html, step 17).
+// Two pieces of heap.zig and one of lib_flat.zig (docs/index.html#memory).
 //
 // budget: what the collector's budget counts. allocated grows when a hole
 // is retired, by top - holeStart, and a collection runs once it reaches

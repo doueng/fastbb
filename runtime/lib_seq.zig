@@ -467,8 +467,8 @@ fn everyP(args: []Value) E!Value {
     return .true;
 }
 
-/// some stops at its match (lazy.qnt: someStopsAtMatch, the rule Jolt
-/// broke): it reads no element past the first truthy result.
+/// some stops at its match (lazy.qnt: someStopsAtMatch, a rule another
+/// Clojure runtime broke): it reads no element past the first truthy result.
 fn someF(args: []Value) E!Value {
     try arity(args, 2, 2, "some");
     var s = try seq.seq(args[1]);

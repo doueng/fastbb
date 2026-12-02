@@ -1,9 +1,9 @@
-//! Namespace images (docs/design.html, stage 5): the heap and code once a
+//! Namespace images (docs/index.html#nsimages): the heap and code once a
 //! classpath's namespaces have loaded, saved under ~/.cache/fastbb by a
 //! builder process, so a later start with the same binary, bb.edn and
 //! classpath maps them instead of reading and evaluating the source. The
 //! pages are clean and file backed, so every process that maps an image
-//! shares them, and loading bbh takes about a millisecond instead of 50.
+//! shares them, and loading a 1,400-line program takes about a millisecond instead of 50.
 //!
 //! Key: the binary (device, inode, size, mtime), the bb.edn's absolute path
 //! and bytes, the -cp string, and the working directory when an entry of it

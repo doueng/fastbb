@@ -44,8 +44,8 @@ fn lib(comptime path: []const u8) []const u8 {
 /// A namespace's source that require finds without the classpath.
 pub const Lib = struct { name: []const u8, src: []const u8 };
 
-/// A program that embeds the runtime, such as Tern (the editor in
-/// /home/engstrand/projects/editor): its main sets embed, then calls this
+/// A program that embeds the runtime, such as an editor scripted in
+/// Clojure: its main sets embed, then calls this
 /// file's main. init runs at the end of a boot from source, so the core
 /// image keeps the natives it defines and the namespaces it loads; main
 /// runs on the evaluator thread instead of fbb's command line, with the

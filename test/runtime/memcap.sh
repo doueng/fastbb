@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fbb under memory caps (runtime/memcap.zig). An address-space cap is what
-# emacs-throwaway puts on Emacs and everything it starts (prlimit --as,
-# 2048 MB by default); fbb reserved about 10 GB up front, so under one it
+# a sandbox may put on an editor and everything it starts (prlimit --as,
+# say 2048 MB); fbb reserved about 10 GB up front, so under one it
 # said OutOfMemory and then panicked on an integer overflow. A cgroup's
 # memory.max is read from FBB_CGROUP_ROOT's fake tree here, since making a
 # real cgroup needs root.
@@ -14,7 +14,7 @@ tmp=$(mktemp -d /tmp/fbb-memcap.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 
 # run NAME AS_MB EXPECT_EXIT EXPECT_TEXT ARGS...: fbb ARGS under prlimit
-# --as, soft and hard, as emacs-throwaway sets it (2048 MB there).
+# --as, soft and hard, as such a sandbox sets it.
 run() {
   local name=$1 as_mb=$2 want_exit=$3 want=$4
   shift 4

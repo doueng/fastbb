@@ -7,7 +7,8 @@
             [cheshire.core :as json]
             [clojure.edn :as edn]
             [clojure.pprint]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [fastbb.local :as local]))
 
 (def runs-max 50)
 
@@ -106,19 +107,29 @@
       (fs/delete-tree dir)
       {:rss-mb (/ (:rss-kb m) 1024.0) :private-mb (/ (:private-kb m) 1024.0)})))
 
-(def ^:private bbh-config "/home/engstrand/guix/desktop/build/bbh/bb.edn")
+(defn- loaded-idle-memory
+  "Private memory of a process idling with a program's namespaces loaded: a
+  workload {:idle {:args ARGS :require FORM :program FILE}}, where ARGS is
+  bb's command line before the program, such as --config, and FORM the
+  require the program also does. fastbb's comes from its namespace image, so
+  a first run with FORM builds that (FBB_NS_IMAGE_SYNC) before the one
+  measured."
+  [runtime {:keys [args program] req :require}]
+  (let [exe (fn [c] (if (fs/exists? c) (str (fs/absolutize c)) c))]
+    (apply p/shell {:out :discard :err :discard :continue true :extra-env {"FBB_NS_IMAGE_SYNC" "1"}}
+           (concat (map exe (:cmd runtime)) args ["-e" req]))
+    (idle-memory runtime {:program program :args args :ms 1500})))
 
-(defn- bbh-idle-memory
-  "An idle process with bbh's daemons' namespaces loaded (stage 5: private
-  memory per bbh process). fastbb's comes from its namespace image, so a
-  first run builds that (FBB_NS_IMAGE_SYNC) before the one measured."
-  [runtime]
-  (when (fs/exists? bbh-config)
-    (let [args ["--config" bbh-config]
-          exe (fn [c] (if (fs/exists? c) (str (fs/absolutize c)) c))]
-      (apply p/shell {:out :discard :err :discard :continue true :extra-env {"FBB_NS_IMAGE_SYNC" "1"}}
-             (concat (map exe (:cmd runtime)) args ["-e" "(require 'bbh.super 'bbh.repl 'bbh.super.sandbox 'bbh.workflow)"]))
-      (idle-memory runtime {:program "bench/programs/bbh-idle.clj" :args args :ms 1500}))))
+(defn workloads
+  "bench/workloads.edn and the local ones (fastbb.local)."
+  []
+  (vec (concat (read-edn "bench/workloads.edn") (local/read-edn "bench/workloads.edn" []))))
+
+(defn- budgets
+  "bench/budgets.edn with the local budgets merged in, per runtime."
+  []
+  (let [mine (local/read-edn "bench/budgets.edn" {})]
+    (update (read-edn "bench/budgets.edn") :runtimes #(merge-with merge % (:runtimes mine)))))
 
 (defn measure
   "Results for RUNTIME-ID over WORKLOADS, keyed by workload id."
@@ -126,14 +137,15 @@
   (let [rt (get (runtimes) runtime-id)]
     (assert rt (str "unknown runtime " runtime-id))
     (assert (available? rt) (str "runtime not built: " runtime-id))
-    (into {:idle (idle-memory rt)
-           :bbh-idle (bbh-idle-memory rt)}
+    (into {:idle (idle-memory rt)}
           (for [w workloads
-                :let [a (argv runtime-id rt w)]
-                :when a
+                :let [a (when-not (:idle w) (argv runtime-id rt w))]
+                :when (or a (:idle w))
                 :let [dir (or (:dir w) ".")]]
             (do (binding [*out* *err*] (println "bench" (name runtime-id) (name (:id w))))
-                [(:id w) (merge (wall-ms a dir runs) {:peak-rss-mb (peak-rss-mb a dir)})])))))
+                [(:id w) (if (:idle w)
+                           (loaded-idle-memory rt (:idle w))
+                           (merge (wall-ms a dir runs) {:peak-rss-mb (peak-rss-mb a dir)}))])))))
 
 (defn- load-factor
   "How much slower than idle the machine is now: bb's hello and fib against
@@ -165,13 +177,22 @@
 
 (defn -main [& args]
   (let [[cmd & more] args
-        workloads (read-edn "bench/workloads.edn")]
+        workloads (workloads)]
     (case cmd
       "baseline"
-      (let [res (measure :bb workloads {:runs 15})]
-        (spit "bench/baseline-bb.edn"
-              (str ";; bb's numbers on this machine, from bb bench baseline. Times in ms, memory in MB.\n"
-                   (with-out-str (clojure.pprint/pprint (into (sorted-map) (assoc res :measured-at (str (java.time.LocalDate/now)) :bb-version (str/trim (:out (p/shell {:out :string} (first (:cmd (:bb (runtimes)))) "--version")))))))))
+      ;; The local workloads' numbers go to the local baseline.
+      (let [res (measure :bb workloads {:runs 15})
+            mine (set (map :id (local/read-edn "bench/workloads.edn" [])))
+            write (fn [f m]
+                    (fs/create-dirs (fs/parent (fs/absolutize f)))
+                    (spit f (str ";; bb's numbers on this machine, from bb bench baseline. Times in ms, memory in MB.\n"
+                                 (with-out-str (clojure.pprint/pprint (into (sorted-map) m))))))]
+        (write "bench/baseline-bb.edn"
+               (assoc (into {} (remove (comp mine key)) res)
+                      :measured-at (str (java.time.LocalDate/now))
+                      :bb-version (str/trim (:out (p/shell {:out :string} (first (:cmd (:bb (runtimes)))) "--version")))))
+        (when (seq mine)
+          (write (local/path "bench/baseline-bb.edn") (into {} (filter (comp mine key)) res)))
         (println "wrote bench/baseline-bb.edn"))
 
       "check"
@@ -180,8 +201,8 @@
       ;; load factor at the start can miss: a runtime whose budgets fail is
       ;; measured once more, on the workloads that failed, with the load
       ;; measured again, and fails only if they fail again.
-      (let [budgets (read-edn "bench/budgets.edn")
-            baseline (read-edn "bench/baseline-bb.edn")
+      (let [budgets (budgets)
+            baseline (merge (read-edn "bench/baseline-bb.edn") (local/read-edn "bench/baseline-bb.edn" {}))
             factor (load-factor baseline)
             check-rt (fn [rt-id b factor]
                        (let [ids (set (keys b))]
