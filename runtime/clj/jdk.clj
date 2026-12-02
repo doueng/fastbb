@@ -143,10 +143,10 @@
 
 (defn- map-entries [st] (map (fn [k] (clojure.lang.MapEntry/create k (get (:m st) k))) (map-keys st)))
 
-(defn- map-put [st k v]
-  (-> st
-      (assoc-in [:m k] v)
-      (update :ks #(if (and % (not (contains? (:m st) k))) (conj % k) %))))
+(defn- map-put [{:keys [m ks] :as st} k v]
+  (if (and ks (not (contains? m k)))
+    (assoc st :m (assoc m k v) :ks (conj ks k))
+    (assoc st :m (assoc m k v))))
 
 (defn- map-del [st k]
   (-> st
@@ -214,9 +214,9 @@
   `(defhost ~vname ~cname [~'st]
      {:ifaces [java.util.Set java.util.Collection java.lang.Iterable]
       :new (fn ([] (new* ~vname (volatile! {:m {} :ks ~(when ordered? [])})))
-             ([x#] (new* ~vname (volatile! (reduce (fn [s# k#] (map-put s# k# true))
-                                                   {:m {} :ks ~(when ordered? [])}
-                                                   (when-not (number? x#) x#))))))
+             ([~'init] (new* ~vname (volatile! ~(if ordered?
+                                                  `(reduce (fn [s# k#] (map-put s# k# true)) {:m {} :ks []} (when-not (number? ~'init) ~'init))
+                                                  `{:m (persistent! (reduce (fn [m# k#] (assoc! m# k# true)) (transient {}) (when-not (number? ~'init) ~'init))) :ks nil})))))
       :as (fn [this#] (set (map-keys (deref (state this#)))))}
      (~'add [~'_ ~'x] (if (contains? (:m @~'st) ~'x) false (do (vswap! ~'st map-put ~'x true) true)))
      (~'addAll [~'_ ~'c] (let [n# (count (:m @~'st))] (doseq [x# ~'c] (vswap! ~'st map-put x# true)) (not= n# (count (:m @~'st)))))

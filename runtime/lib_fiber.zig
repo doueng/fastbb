@@ -349,6 +349,18 @@ fn checkDeadline() E!void {
     return err.throwf(.InterruptedException, "deadline", .{});
 }
 
+/// Namespaces being loaded now (rt.requireNs). A load runs to its end
+/// without a switch, as a macro does: the analyser keeps every fiber's
+/// locals on one stack, and two loads interleaved broke each other's
+/// (cljsh's editor loading while its keymap thread loaded the key codec:
+/// Unable to resolve symbol: idx). Clojure's require holds a lock too.
+pub var loading: u32 = 0;
+
+/// Whether the running fiber must not switch: in a macro, or a load.
+fn pinned() bool {
+    return analyze.expanding > 0 or loading > 0;
+}
+
 /// The evaluator calls this now and then (eval.tick). Once the running
 /// fiber has had limits.fiber_slice_ms, a poll that does not wait wakes the
 /// fibers whose descriptor or deadline is done, and the ready ones run
@@ -356,7 +368,7 @@ fn checkDeadline() E!void {
 /// the main fiber is the only one there has been.
 pub fn preempt() E!void {
     if (deadline_ms != 0) try checkDeadline();
-    if (high <= 1 or analyze.expanding > 0) return;
+    if (high <= 1 or pinned()) return;
     const now = std.time.milliTimestamp();
     if (now - slice_start < limits.fiber_slice_ms) return;
     slice_start = now;
@@ -425,8 +437,9 @@ fn deadlockError() E {
 }
 
 /// Parks the current fiber until obj is unparked, fd is ready for events,
-/// or ms pass (negative: no limit); why it woke. Within a macro, or with
-/// no other fiber, a wait polls without switching, as one thread does.
+/// or ms pass (negative: no limit); why it woke. Within a macro or a
+/// namespace's load (pinned), a wait polls without switching: only its own
+/// descriptor or deadline can end it.
 pub fn park(obj: usize, fd: posix.fd_t, events: i16, ms: i64) E!Wake {
     const f = &fibers[cur];
     f.obj = obj;
@@ -436,7 +449,7 @@ pub fn park(obj: usize, fd: posix.fd_t, events: i16, ms: i64) E!Wake {
     f.deadline = if (ms < 0) -1 else std.time.milliTimestamp() + ms;
     f.woke = .none;
     f.status = .parked;
-    if (analyze.expanding > 0) {
+    if (pinned()) {
         // Poll in place: only this fiber's wait can end.
         var rounds: u64 = 0;
         while (f.status == .parked and rounds < std.math.maxInt(u64)) : (rounds += 1) {
@@ -524,7 +537,7 @@ fn pollOwn(f: *Fiber) E!void {
 
 /// Lets every ready fiber run once before this one goes on.
 pub fn yield() E!void {
-    if (analyze.expanding > 0 or pickReady() == null) return;
+    if (pinned() or pickReady() == null) return;
     fibers[cur].status = .ready;
     try schedule();
 }

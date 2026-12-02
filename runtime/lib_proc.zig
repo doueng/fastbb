@@ -285,6 +285,17 @@ fn signalCatch(args: []Value) E!Value {
     return num.makeLong(sig_pipe[0]);
 }
 
+/// (signal-ignored?* signum) -> whether signum is ignored now, as it is
+/// from launch under nohup: the JVM then sets no handler of its own.
+fn signalIgnored(args: []Value) E!Value {
+    try arity(args, 1, "signal-ignored?*");
+    const sig = try intArg(args[0]);
+    if (sig <= 0 or sig >= 32) return .false;
+    var old: posix.Sigaction = undefined;
+    posix.sigaction(@intCast(sig), null, &old);
+    return Value.bool_(old.handler.handler == posix.SIG.IGN);
+}
+
 /// (signal-reset* signum ignore?): signum back to its default action, or
 /// ignored.
 fn signalReset(args: []Value) E!Value {
@@ -833,6 +844,7 @@ pub const entries = [_]Entry{
     .{ .name = "watch-fd*", .f = watchFd, .internal = true },
     .{ .name = "signal-catch*", .f = signalCatch, .internal = true },
     .{ .name = "signal-reset*", .f = signalReset, .internal = true },
+    .{ .name = "signal-ignored?*", .f = signalIgnored, .internal = true },
     .{ .name = "unwatch-fd*", .f = unwatchFd, .internal = true },
     .{ .name = "set-watch-hook*", .f = setWatchHook, .internal = true },
     .{ .name = "idle*", .f = idleF, .internal = true },

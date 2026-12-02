@@ -374,6 +374,8 @@
 
 (def ^:private hooks (volatile! []))
 
+(declare vm-signals!)
+
 (defn run-shutdown-hooks!
   "Runs the hooks added with Runtime.addShutdownHook, once, as the JVM
   does at exit (main.zig calls this at the end and from System/exit)."
@@ -387,7 +389,7 @@
 (defhost RuntimeImpl "java.lang.Runtime" []
   {}
   (availableProcessors [_] (max 1 (count (re-seq #"(?m)^processor" (slurp "/proc/cpuinfo")))))
-  (addShutdownHook [_ t] (vswap! hooks conj t) nil)
+  (addShutdownHook [_ t] (vswap! hooks conj t) (vm-signals!) nil)
   (removeShutdownHook [_ t] (let [had (some #(identical? t %) @hooks)] (vswap! hooks #(vec (remove (fn [h] (identical? t h)) %))) (boolean had)))
   (exit [_ code] (System/exit code))
   (halt [_ code] (System/exit code))
@@ -450,6 +452,26 @@
       ((requiring-resolve 'fastbb.watch/watch!) (fastbb.impl/signal-catch* n) signals-ready!))
     (vswap! signal-handlers assoc n handler)
     old))
+
+;; The JVM's own handlers for HUP, INT and TERM: the shutdown hooks run and
+;; the process exits 128 plus the signal, unless the script handles the
+;; signal itself or it was ignored when the process started (nohup). Set
+;; when the first hook is added, so a script without hooks keeps the
+;; signals' default actions, which end it the same way.
+(defhost VmShutdown "java.lang.Terminator$1" []
+  {:ifaces [SignalHandler]}
+  (handle [_ sig] (System/exit (+ 128 (.getNumber sig))))
+  (toString [_] "Terminator"))
+
+(def ^:private vm-signals-set (volatile! false))
+
+(defn- vm-signals! []
+  (when-not @vm-signals-set
+    (vreset! vm-signals-set true)
+    (doseq [n [1 2 15]
+            :when (not (contains? @signal-handlers n))
+            :when (not (fastbb.impl/signal-ignored?* n))]
+      (handle-signal (new* Signal (some (fn [[k v]] (when (= v n) k)) signal-numbers) n) (new* VmShutdown)))))
 
 (fastbb.impl/host-statics!* Signal {"handle" handle-signal
                                     ;; As Java, only a signal with a handler of its own can be raised.

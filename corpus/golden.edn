@@ -838,6 +838,8 @@
   :exit 0},
  :effects-proc-shutdown-hook
  {:value ":ok", :out "main\nhook ran\n", :exit 0},
+ :effects-proc-shutdown-hook-on-term
+ {:value "[\"main\\nhook ran\\n\" 143]", :out "", :exit 0},
  :effects-process-two-waiters
  {:value "[3 3 3 3 false]", :out "", :exit 0},
  :effects-random-access-file-set-length

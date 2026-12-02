@@ -95,11 +95,26 @@
 
 (defn- perm [nm] (java.nio.file.attribute.PosixFilePermission/valueOf nm))
 
-(defn- mode->perms [mode]
-  (java.util.HashSet. (set (keep-indexed (fn [i nm] (when (bit-test mode (- 8 i)) (perm nm))) perm-names))))
+(def ^:private perms-in-order (delay (mapv perm perm-names)))
+
+(def ^:private bit-by-name (into {} (map-indexed (fn [i nm] [nm (- 8 i)]) perm-names)))
+
+;; A file listing asks for every file's permissions (cljsh's ls on 47000
+;; names), so each of the 512 modes' set and string is made once.
+(def ^:private sets-by-mode
+  (delay (let [ps @perms-in-order]
+           (mapv (fn [mode] (set (keep-indexed (fn [i p] (when (bit-test mode (- 8 i)) p)) ps))) (range 512)))))
+
+(def ^:private strings-by-mode
+  (delay (mapv (fn [mode] (apply str (map-indexed (fn [i c] (if (bit-test mode (- 8 i)) c \-)) "rwxrwxrwx"))) (range 512))))
+
+(defn- mode->perms [mode] (java.util.HashSet. (nth @sets-by-mode (bit-and mode 511))))
+
+(def ^:private bit-by-perm (delay (zipmap @perms-in-order (map bit-by-name perm-names))))
 
 (defn- perms->mode [perms]
-  (reduce (fn [m p] (bit-set m (- 8 (.indexOf ^java.util.List perm-names (str p))))) 0 perms))
+  (let [bits @bit-by-perm]
+    (reduce (fn [m p] (bit-set m (or (bits p) (bit-by-name (str p))))) 0 perms)))
 
 (def PosixFilePermissions (fastbb.impl/host-class* "java.nio.file.attribute.PosixFilePermissions" nil [] [] {}))
 
@@ -107,7 +122,7 @@
  PosixFilePermissions
  {"toString" (fn [perms]
                  (let [m (perms->mode perms)]
-                   (apply str (map-indexed (fn [i c] (if (bit-test m (- 8 i)) c \-)) "rwxrwxrwx"))))
+                   (nth @strings-by-mode m)))
   "fromString" (fn [s]
                    (when-not (re-matches #"[r-][w-][x-][r-][w-][x-][r-][w-][x-]" (str s))
                      (throw (IllegalArgumentException. "Invalid mode")))

@@ -833,6 +833,9 @@ pub fn requireNs(s: *value.Symbol, reload: bool) E!void {
         try loaded.put(s, .true);
         try nsi.enter(name);
         errdefer nsi.leave(name, false);
+        const fiber = @import("lib_fiber.zig");
+        fiber.loading += 1;
+        defer fiber.loading -= 1;
         _ = try loadString(src, try str.fromBytes(name));
         nsi.leave(name, true);
         return;
@@ -861,6 +864,9 @@ pub fn requireNs(s: *value.Symbol, reload: bool) E!void {
                 try loaded.put(s, .true);
                 try nsi.enter(name);
                 errdefer nsi.leave(name, false);
+                const fiber = @import("lib_fiber.zig");
+                fiber.loading += 1;
+                defer fiber.loading -= 1;
                 _ = try loadString(src, try str.fromBytes(p));
                 nsi.leave(name, true);
                 return;
