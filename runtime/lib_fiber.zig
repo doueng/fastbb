@@ -472,6 +472,14 @@ pub fn parkInterruptibly(obj: usize, ms: i64, comptime msg: []const u8) E!Wake {
     return w;
 }
 
+/// InterruptedException, the flag cleared, when this fiber was interrupted:
+/// a wait that the JVM starts with that check even when it need not block
+/// (a delivered promise's deref awaits its latch).
+pub fn throwIfInterrupted() E!void {
+    const f = &fibers[cur];
+    if (f.interrupted) return interruptedError(f, "");
+}
+
 fn interruptedError(f: *Fiber, comptime msg: []const u8) E {
     f.interrupted = false;
     return err.throwf(.InterruptedException, msg, .{});

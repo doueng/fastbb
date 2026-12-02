@@ -85,6 +85,10 @@ pub const fibers_max: usize = 256;
 pub const fiber_slice_ms: i64 = 10;
 /// babashka.ffi callbacks alive at once (lib_ffi.zig's stub pool).
 pub const ffi_callbacks_max: usize = 64;
+/// The longest a babashka.ffi waitpid parks between looks while other
+/// fibers run (lib_ffi.waitpidAmongFibers): how late a child's exit or stop
+/// is seen at worst.
+pub const ffi_waitpid_poll_ms: i64 = 20;
 /// Integer arguments of a C call past the 8 in registers.
 pub const ffi_stack_args_max: usize = 4;
 /// Monitors (locking) held at once.

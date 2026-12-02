@@ -742,9 +742,30 @@
 ;; The main fiber's id (slot 0, generation 1: lib_fiber.zig's init).
 (def ^:private main-fiber (fastbb.impl/fiber-current*))
 
-(defn- current [] (or (get @by-fiber (fastbb.impl/fiber-current*)) @main-thread))
+(declare adopt)
+
+(defn- current []
+  (let [id (fastbb.impl/fiber-current*)]
+    (or (get @by-fiber id)
+        (if (= id main-fiber) @main-thread (adopt id)))))
 
 (def ^:private default-handler (volatile! nil))
+
+(def ^:private pool-ids (volatile! 0))
+
+(defn- adopt
+  "The Thread of fiber id, which runs a future or an executor's task and no
+  Thread of its own: one made on first ask, as bb's pool thread, so
+  Thread/currentThread there is not main's and interrupting it interrupts
+  that fiber (cljsh's Ctrl+C interrupted the main thread). Ones whose fiber
+  ended are dropped first."
+  [id]
+  (vswap! by-fiber (fn [m] (into {} (filter (fn [[k t]] (or (not (:adopted @(state t))) (fastbb.impl/fiber-alive?* k)))) m)))
+  (let [t (new* Thread (volatile! {:name (str "CLI-agent-send-off-pool-" (dec (vswap! pool-ids inc)))
+                                   :id (vswap! thread-ids inc) :state :runnable :daemon true
+                                   :interrupted false :fiber id :adopted true}))]
+    (vswap! by-fiber assoc id t)
+    t))
 
 (defn- uncaught [t e]
   (binding [*out* *err*]

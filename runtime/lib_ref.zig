@@ -317,7 +317,12 @@ pub fn derefValue(x: Value, timeout_ms: ?Value, timeout: ?Value) E!Value {
         .delay => {
             const d = x.as(value.Delay);
             // An undelivered promise, or a future another fiber runs: park
-            // until it is done or the timeout passes.
+            // until it is done or the timeout passes. Thread.interrupt ends
+            // the wait with InterruptedException, as the JVM's latch and
+            // FutureTask.get do (cljsh's Ctrl+C on a Clojure line). A
+            // promise checks first even when delivered: clojure.core's
+            // deref awaits its latch every time.
+            if (d.kind == 2) try @import("lib_fiber.zig").throwIfInterrupted();
             if (!d.done and (d.kind == 2 or (d.kind == 1 and (d.h.aux == 1 or d.fn_ == .nil)))) {
                 const limit: i64 = if (timeout_ms) |m| try num.toLong(m) else -1;
                 const deadline: i64 = std.time.milliTimestamp() + limit;
@@ -325,7 +330,7 @@ pub fn derefValue(x: Value, timeout_ms: ?Value, timeout: ?Value) E!Value {
                 while (!d.done and rounds < std.math.maxInt(u64)) : (rounds += 1) {
                     const left: i64 = if (limit < 0) -1 else deadline - std.time.milliTimestamp();
                     if (limit >= 0 and left <= 0) break;
-                    _ = try @import("lib_fiber.zig").park(@intFromPtr(d), -1, 0, left);
+                    _ = try @import("lib_fiber.zig").parkInterruptibly(@intFromPtr(d), left, "");
                 }
                 if (!d.done) return timeout orelse .nil;
                 if (d.kind == 2) return d.val;

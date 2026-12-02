@@ -440,6 +440,8 @@
  {:value "[0 [[\"1\" \"x\"] [\"2\" \"yé\"]] [100 3 \"x,yé\"]]",
   :out "",
   :exit 0},
+ :effects-ffi-waitpid-lets-threads-run
+ {:value "[0 true 0 5 :ticked]", :out "", :exit 0},
  :effects-file-channel-lock
  {:value
   "[true \"java.nio.channels.OverlappingFileLockException\" \"false\" \"true\" true false]",
@@ -631,6 +633,10 @@
   "[3 0 false true true true true 3 [:cancelled nil] false [false false 42]]",
   :out "",
   :exit 0},
+ :effects-future-current-thread
+ {:value "[false false true :interrupted false :main-slept false]",
+  :out "",
+  :exit 0},
  :effects-gzip-output-is-javas
  {:value
   "[[31 -117 8 0 0 0 0 0 0 -1 3 0 0 0 0 0 0 0 0 0] [31 -117 8 0 0 0 0 0 0 -1 75 4 0 67 -66 -73 -24 1 0 0 0] 77 1135701487 true]",
@@ -663,6 +669,11 @@
   :exit 0},
  :effects-huge-file-input-stream-reads-its-head
  {:value "[\"<title>Huge</title>\" 1000]", :out "", :exit 0},
+ :effects-interrupt-ends-deref
+ {:value
+  "[[:interrupted false] [:interrupted false] [:interrupted false] [:interrupted false] [:interrupted false] :cancelled]",
+  :out "",
+  :exit 0},
  :effects-io-copy {:value "[\"copied\" \"copied\"]", :out "", :exit 0},
  :effects-io-delete-file
  {:value

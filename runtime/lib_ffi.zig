@@ -439,10 +439,11 @@ fn call(args: []Value) E!Value {
             else => return err.throwf(.IllegalArgumentException, "ffi-call*: kind {c}", .{k}),
         }
     }
+    const r: u8 = if (ret.len > 0) ret[0] else 'v';
+    if (addr == @intFromPtr(waitpid_addr) and r == 'i' and kinds.len == 3) return waitpidAmongFibers(x);
     // No fiber switch until C returns, callbacks included (lib_fiber.holdSlice).
     const held = fiber.holdSlice();
     defer fiber.releaseSlice(held);
-    const r: u8 = if (ret.len > 0) ret[0] else 'v';
     return switch (r) {
         'v' => blk: {
             callR(void, addr, x, d, s[0..ns]);
@@ -453,6 +454,37 @@ fn call(args: []Value) E!Value {
         'f' => num.makeDouble(callR(f32, addr, x, d, s[0..ns])),
         else => err.throwf(.IllegalArgumentException, "ffi-call*: return kind {s}", .{ret}),
     };
+}
+
+/// waitpid as linked: a call to it goes through waitpidAmongFibers.
+const waitpid_addr = blk: {
+    for (symbols) |s| if (std.mem.eql(u8, s.name, "waitpid")) break :blk s.addr;
+    unreachable;
+};
+
+/// waitpid(pid, status, flags) for a script whose other threads must go on
+/// meanwhile. bb runs a Thread on an OS thread of its own, so its blocking
+/// waitpid stops only that one; here every fiber shares one OS thread, and
+/// cljsh's wait for a pipeline starved the fiber writing a value into it
+/// (`(range 5) | head -n 1` hung). Without WNOHANG, and with another fiber
+/// alive, it looks with WNOHANG and parks between looks, 1 ms doubling to
+/// limits.ffi_waitpid_poll_ms; alone, it blocks in C as before. A pid
+/// stopping (WUNTRACED) wakes no descriptor, hence the polling.
+fn waitpidAmongFibers(x: X) E!Value {
+    const pid: std.c.pid_t = @truncate(@as(i64, @bitCast(x[0])));
+    const status: ?*c_int = @ptrFromInt(x[1]);
+    const flags: c_int = @truncate(@as(i64, @bitCast(x[2])));
+    const nohang: c_int = 1;
+    var ms: i64 = 1;
+    while (flags & nohang == 0 and fiber.others()) {
+        const rc = std.c.waitpid(pid, status, flags | nohang);
+        if (rc != 0) return num.makeLong(rc);
+        _ = try fiber.park(0, -1, 0, ms);
+        ms = @min(ms * 2, limits.ffi_waitpid_poll_ms);
+    }
+    const held = fiber.holdSlice();
+    defer fiber.releaseSlice(held);
+    return num.makeLong(std.c.waitpid(pid, status, flags));
 }
 
 // ---------------------------------------------------------------- memory
