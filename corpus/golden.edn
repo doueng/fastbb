@@ -189,6 +189,11 @@
  :core-macro-local-shadow {:value ":fn", :out "", :exit 0},
  :core-macro-redef-after-use {:value "[1 2]", :out "", :exit 0},
  :core-macro-threading {:value "[4 (2 3) 2 2 4]", :out "", :exit 0},
+ :core-map-many-colls
+ {:value
+  "[(2 3 1) ([1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1] [2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2]) [0 20 40] (:x :x :x :x :x :x :x :x :x :x :x :x :x :x :x :x :x :x :x :x) ((1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 9))]",
+  :out "",
+  :exit 0},
  :core-multimethod {:value "[9 :unknown]", :out "", :exit 0},
  :core-multimethod-hierarchy
  {:value "[:generic true]", :out "", :exit 0},

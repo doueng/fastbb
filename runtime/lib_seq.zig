@@ -48,9 +48,12 @@ fn mapNStep(ls: *value.LazySeq) E!Value {
     const f = ls.a;
     const colls = ls.b.as(value.Vector);
     const n = colls.count;
-    var firsts: [16]Value = undefined;
-    var rests: [16]Value = undefined;
-    std.debug.assert(n <= 16);
+    // Up to 16 colls on the native stack; more, as (apply map f rows) over
+    // a table's rows, in heap buffers (the collector scans both, gc.zig).
+    var small_firsts: [16]Value = undefined;
+    var small_rests: [16]Value = undefined;
+    const firsts: [*]Value = if (n <= 16) &small_firsts else @ptrCast(@alignCast(try heap.bytes(@as(usize, n) * 8)));
+    const rests: [*]Value = if (n <= 16) &small_rests else @ptrCast(@alignCast(try heap.bytes(@as(usize, n) * 8)));
     var i: u32 = 0;
     while (i < n) : (i += 1) {
         const s = try seq.seq(coll.vecNth(ls.b, i));
@@ -63,7 +66,7 @@ fn mapNStep(ls: *value.LazySeq) E!Value {
 }
 
 fn mapF(args: []Value) E!Value {
-    try arity(args, 1, 17, "map");
+    try arity(args, 1, std.math.maxInt(usize), "map");
     if (args.len == 1) return xform("map-xf", args);
     if (args.len == 2) return seq.lazy(mapStep, args[0], args[1], .nil);
     return seq.lazy(mapNStep, args[0], try coll.vectorFrom(args[1..]), .nil);

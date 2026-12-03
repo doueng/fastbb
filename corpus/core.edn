@@ -734,4 +734,9 @@
  :layer :builtins,
  :program
  "[(format \"%064x\" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance \"SHA-256\") (.getBytes \"abc\")))) (str (BigInteger. 1 (byte-array [1 2]))) (.toString (BigInteger. 1 (byte-array (repeat 20 -1))) 16) (str (BigInteger. 1 (byte-array (repeat 20 -1)))) (.testBit (BigInteger. 1 (byte-array (cons 1 (repeat 19 0)))) 152) (.bitLength (BigInteger. 1 (byte-array (cons 1 (repeat 19 0))))) (format \"%x %X %d\" (BigInteger. -1 (byte-array [1 0])) (biginteger 255) (BigInteger. 1 (byte-array (repeat 17 1)))) (format \"%2$s-%1$s-%s\" 1 2) (try (BigInteger. 2 (byte-array [1])) (catch NumberFormatException e (ex-message e)))]",
- :tags #{:numbers :interop}}]
+  :tags #{:numbers :interop}}
+ {:id :core-map-many-colls,
+  :layer :core,
+  :program
+  "(let [rows (repeat 47 [\"ab\" \"cde\" \"f\"])] [(apply map (fn [& cells] (apply max (map count cells))) rows) (apply map vector (repeat 18 [1 2])) (apply mapv + (range 20) (repeat 19 (range 3))) (apply mapcat list (repeat 20 [:x])) (apply map list (conj (vec (repeat 17 [1 2 3])) [9]))])",
+  :tags #{:seqs}}]
