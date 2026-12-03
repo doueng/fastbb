@@ -19,6 +19,8 @@ const str = @import("str.zig");
 const classes = @import("classes.zig");
 const limits = @import("limits.zig");
 const interop = @import("interop.zig");
+const vm = @import("vm.zig");
+const gc = @import("gc.zig");
 const Value = value.Value;
 const E = err.Error;
 
@@ -30,6 +32,9 @@ pub const Arity = struct {
     frame_size: u32,
     self_slot: ?u32,
     body: *Node,
+    bc: ?*vm.Code = null,
+    calls: u32 = 0,
+    bc_failed: bool = false,
 };
 
 pub const FnProto = struct {
@@ -37,6 +42,9 @@ pub const FnProto = struct {
     variadic: ?*Arity,
     name: Value,
     ns: *value.Namespace,
+    file: Value = .nil,
+    line: i32 = 0,
+    col: i32 = 0,
     /// Set when def binds this fn to a var: arity errors then name the var.
     def_var: bool = false,
     /// A macro's fn: its first two parameters are &form and &env, which
@@ -64,6 +72,28 @@ pub fn soleArity(p: *FnProto) *Arity {
 
 pub const Catch = struct { class: Value, slot: u32, body: *Node };
 
+pub const KwIC = struct {
+    shape: ?*value.Shape = null,
+    idx: u16 = 0,
+};
+
+pub const HostIC = struct {
+    class: ?*value.Class = null,
+    fn_val: Value = .nil,
+    field_idx: i16 = -1,
+};
+
+pub const CaseEntry = struct {
+    hash: u32,
+    key: Value,
+    body: *Node,
+};
+
+pub const CaseTable = struct {
+    entries: []CaseEntry,
+    mask: u32,
+};
+
 pub const Node = union(enum) {
     constant: Value,
     local: u32,
@@ -83,10 +113,12 @@ pub const Node = union(enum) {
     set_var: struct { v: *value.Var, val: *Node },
     vec_lit: []*Node,
     map_lit: []*Node,
+    shape_map_lit: struct { shape: *value.Shape, vals: []*Node },
     set_lit: []*Node,
     with_meta: struct { expr: *Node, meta: *Node },
-    case_: struct { expr: *Node, keys: []Value, bodies: []*Node, default: ?*Node },
-    host_call: struct { method: []const u8, target: *Node, args: []*Node },
+    case_: struct { expr: *Node, keys: []Value, bodies: []*Node, default: ?*Node, table: ?*CaseTable = null },
+    host_call: struct { method: []const u8, kw: Value, target: *Node, args: []*Node, ic: *HostIC },
+    kw_get: struct { kw: Value, coll: *Node, nf: ?*Node, ic: *KwIC },
     new_: struct { class: Value, args: []*Node },
     letfn: struct { slots: []u32, fns: []*Node, body: *Node },
     /// A call of a clojure.core primitive (+, <, inc, nil? ...) with its
@@ -139,6 +171,41 @@ inline fn tick(cl: ?*value.Fn) E!void {
     try @import("lib_fiber.zig").preempt();
 }
 
+pub fn tickPub(cl: ?*value.Fn) E!void {
+    return tick(cl);
+}
+
+pub fn tickForcePub(cl: ?*value.Fn) E!void {
+    slice_due = true;
+    if (!preemptible(cl)) return;
+    slice_due = false;
+    try @import("lib_fiber.zig").preempt();
+}
+
+pub fn derefVarPub(v: *value.Var) E!Value {
+    const x = try deref(v);
+    if (x == .unbound) return unboundValue(v);
+    return x;
+}
+
+pub fn primSlowPub(v: *value.Var, args: []const Value) E!Value {
+    return primSlow(v, args);
+}
+
+pub fn callAtPub(f: Value, base: u32, n: u32) E!Value {
+    return callAt(f, base, n);
+}
+
+pub fn overflowPub() E {
+    return overflow();
+}
+
+pub fn primOpOfVar(v: *value.Var) PrimOp {
+    const name = ns.symName(Value.fromObj(v.sym));
+    for (prims) |p| if (std.mem.eql(u8, p.name, name)) return p.op;
+    return .eq;
+}
+
 noinline fn evLoopIf(x: *const LoopIf, fr: [*]Value, cl: ?*value.Fn) E!Value {
     for (x.slots, x.inits) |s, i| fr[s] = try ev(i, fr, cl);
     var tmp: [limits.recur_args_max]Value = undefined;
@@ -178,12 +245,14 @@ pub const prims = [_]Prim{
 
 // ---------------------------------------------------------------- stacks
 
-var stack: [*]Value = undefined;
+pub var stack: [*]Value = undefined;
 /// The running value stack's capacity: the main one's value_stack_slots,
 /// a fiber's memcap.sizes.fiber_value_slots.
 pub var stack_slots: u32 = limits.value_stack_slots;
 pub var stack_top: u32 = 0;
-var depth: u32 = 0;
+pub var depth: u32 = 0;
+/// Active FnProto at each Clojure call depth, for zero-cost stack traces.
+var call_frames: [limits.call_depth_max + 4]?*FnProto = [_]?*FnProto{null} ** (limits.call_depth_max + 4);
 /// The lowest native stack address a call may start at: the running
 /// stack's low end plus limits.stack_guard_bytes. A deeper call is a
 /// StackOverflowError, so a stack sized down under a memory cap (memcap.zig)
@@ -370,6 +439,7 @@ inline fn opnd(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
         // Calls nest too ((assoc m (keyword (str ...)))): straight to the
         // call's own small frame.
         .invoke => |x| invokeNode(x.f, x.args, fr, cl),
+        .kw_get => |x| evKwGet(x.kw, x.coll, x.nf, x.ic, fr, cl),
         else => ev(n, fr, cl),
     };
 }
@@ -515,10 +585,12 @@ pub fn ev(n: *Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
         .set_var => |x| return setVar(x.v, try ev(x.val, fr, cl)),
         .vec_lit => |items| return evVector(items, fr, cl),
         .map_lit => |items| return evMap(items, fr, cl),
+        .shape_map_lit => |x| return evShapeMap(x.shape, x.vals, fr, cl),
         .set_lit => |items| return evSet(items, fr, cl),
         .with_meta => |x| return evWithMeta(x.expr, x.meta, fr, cl),
-        .case_ => |x| return evCase(x.expr, x.keys, x.bodies, x.default, fr, cl),
-        .host_call => |x| return evHostCall(x.method, x.target, x.args, fr, cl),
+        .case_ => |x| return evCase(x.expr, x.keys, x.bodies, x.default, x.table, fr, cl),
+        .host_call => |x| return evHostCall(x.method, x.kw, x.target, x.args, x.ic, fr, cl),
+        .kw_get => |x| return evKwGet(x.kw, x.coll, x.nf, x.ic, fr, cl),
         .new_ => |x| return evNew(x.class, x.args, fr, cl),
         .prim1 => |*x| return evPrim1(x, fr, cl),
         .prim2 => |*x| return evPrim2(x, fr, cl),
@@ -670,25 +742,50 @@ noinline fn evThrow(v: Value) E!Value {
 }
 
 noinline fn evMap(items: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    const edit = coll.newEdit();
     var m = if (items.len > 16) coll.empty_hash_map else coll.empty_map;
     var i: usize = 0;
     while (i < items.len) : (i += 2) {
         const k = try ev(items[i], fr, cl);
         const v = try ev(items[i + 1], fr, cl);
         if (try coll.mapFind(m, k) != null) return dupKey(k);
-        m = try coll.mapAssoc(m, k, v);
+        m = try coll.mapAssocEdit(m, k, v, edit);
     }
+    coll.sealEdit(m);
     return m;
 }
 
+noinline fn evShapeMap(shape: *value.Shape, vals: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    var tmp: [coll.array_map_entries_max]Value = undefined;
+    for (vals, 0..) |v, i| tmp[i] = try opnd(v, fr, cl);
+    return coll.shapeMap(shape, tmp[0..vals.len], .nil);
+}
+
+noinline fn evKwGet(kw: Value, coll_node: *Node, nf_node: ?*Node, ic: *KwIC, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    const c = try opnd(coll_node, fr, cl);
+    if (c.is(.shape_map)) {
+        const sm = c.as(value.ShapeMap);
+        if (sm.shape == ic.shape) return sm.vals()[ic.idx];
+        if (try coll.shapeIndex(sm.shape, kw)) |idx| {
+            ic.shape = sm.shape;
+            ic.idx = @intCast(idx);
+            return sm.vals()[idx];
+        }
+        return if (nf_node) |nf| opnd(nf, fr, cl) else .nil;
+    }
+    const nf: Value = if (nf_node) |n| try opnd(n, fr, cl) else .nil;
+    return rt.get(c, kw, nf);
+}
+
 noinline fn evSet(items: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+    const edit = coll.newEdit();
     var s = coll.empty_set;
     for (items) |a| {
         const k = try ev(a, fr, cl);
-        const before = s;
-        s = try coll.setConj(s, k);
-        if (s == before) return dupKey(k);
+        if (try coll.mapFind(s.as(value.HashSet).map, k) != null) return dupKey(k);
+        s = try coll.setConjEdit(s, k, edit);
     }
+    coll.sealEdit(s);
     return s;
 }
 
@@ -696,10 +793,20 @@ noinline fn evWithMeta(expr: *Node, meta: *Node, fr: [*]Value, cl: ?*value.Fn) E
     return rt.withMeta(try ev(expr, fr, cl), try ev(meta, fr, cl));
 }
 
-noinline fn evCase(expr: *Node, keys: []Value, bodies: []*Node, default: ?*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+noinline fn evCase(expr: *Node, keys: []Value, bodies: []*Node, default: ?*Node, table: ?*CaseTable, fr: [*]Value, cl: ?*value.Fn) E!Value {
     const v = try ev(expr, fr, cl);
-    for (keys, bodies) |k, b| {
-        if (try eq.equiv(k, v)) return ev(b, fr, cl);
+    if (table) |t| {
+        const h = try eq.hasheq(v);
+        var slot = h & t.mask;
+        while (true) : (slot = (slot + 1) & t.mask) {
+            const e = t.entries[slot];
+            if (e.key == .unbound) break;
+            if (e.hash == h and (e.key == v or try eq.equiv(e.key, v))) return ev(e.body, fr, cl);
+        }
+    } else {
+        for (keys, bodies) |k, b| {
+            if (k == v or try eq.equiv(k, v)) return ev(b, fr, cl);
+        }
     }
     if (default) |d| return ev(d, fr, cl);
     var b = str.Builder{};
@@ -713,6 +820,7 @@ noinline fn evLetfn(slots: []u32, fns: []*Node, body: *Node, fr: [*]Value, cl: ?
     // Refill captures now every name is bound, so the fns see each other.
     for (slots, fns) |s, f| {
         const fnv = fr[s].as(value.Fn);
+        @import("gc.zig").writeBarrier(@intFromPtr(fnv));
         for (f.fn_.captures, 0..) |c, i| fnv.closed()[i] = switch (c) {
             .local => |k| fr[k],
             .closed => |k| cl.?.closed()[k],
@@ -753,11 +861,38 @@ noinline fn evVector(items: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
     return v;
 }
 
-noinline fn evHostCall(method: []const u8, target_node: *Node, args: []*Node, fr: [*]Value, cl: ?*value.Fn) E!Value {
+noinline fn evHostCall(method: []const u8, kw: Value, target_node: *Node, args: []*Node, ic: *HostIC, fr: [*]Value, cl: ?*value.Fn) E!Value {
     if (args.len > limits.host_args_inline) return evHostCallLong(method, target_node, args, fr, cl);
-    const target = try ev(target_node, fr, cl);
+    const target = try opnd(target_node, fr, cl);
     var tmp: [limits.host_args_inline]Value = undefined;
-    for (args, 0..) |a, i| tmp[i] = try ev(a, fr, cl);
+    for (args, 0..) |a, i| tmp[i] = try opnd(a, fr, cl);
+    if (target.is(.record)) {
+        const r = target.as(value.Record);
+        if (r.class == ic.class) {
+            if (ic.field_idx >= 0 and args.len == 0) return r.fields()[@intCast(ic.field_idx)];
+            if (ic.fn_val != .nil) return rt.callObjMethod(ic.fn_val, target, tmp[0..args.len]);
+        } else if (r.class.kind != 2) {
+            if (try rt.objMethodKw(target, kw)) |f| {
+                ic.class = r.class;
+                ic.fn_val = f;
+                ic.field_idx = -1;
+                return rt.callObjMethod(f, target, tmp[0..args.len]);
+            }
+            if (args.len == 0 and r.class.fields.is(.vector)) {
+                const fname = if (method.len > 1 and method[0] == '-') method[1..] else method;
+                const n = coll.vecCount(r.class.fields);
+                var i: u32 = 0;
+                while (i < n and i < r.len) : (i += 1) {
+                    if (std.mem.eql(u8, ns.symName(coll.vecNth(r.class.fields, i)), fname)) {
+                        ic.class = r.class;
+                        ic.fn_val = .nil;
+                        ic.field_idx = @intCast(i);
+                        return r.fields()[i];
+                    }
+                }
+            }
+        }
+    }
     return interop.callMethod(target, method, tmp[0..args.len]);
 }
 
@@ -804,7 +939,10 @@ noinline fn makeClosure(proto: *FnProto, caps: []Capture, meta: ?*Node, fr: [*]V
         .local => |k| fr[k],
         .closed => |k| cl.?.closed()[k],
     };
-    if (meta) |m| f.meta = try ev(m, fr, cl);
+    if (meta) |m| {
+        f.meta = try ev(m, fr, cl);
+        @import("gc.zig").writeBarrier(@intFromPtr(f));
+    }
     return Value.fromObj(f);
 }
 
@@ -829,9 +967,11 @@ noinline fn evDef(v: *value.Var, init_: ?*Node, meta_node: ?*Node, fr: [*]Value,
     meta = try coll.mapAssoc(meta, try ns.kw("name"), Value.fromObj(v.sym));
     if (file != .unbound) meta = try coll.mapAssoc(meta, file_kw, file);
     v.meta = meta;
+    @import("gc.zig").writeBarrier(@intFromPtr(v));
     if (init_) |i| {
         const x = try ev(i, fr, cl);
         v.root = x;
+        @import("gc.zig").writeBarrier(@intFromPtr(v));
         if (x.is(.fn_)) {
             const p: *FnProto = @ptrCast(@alignCast(x.as(value.Fn).proto));
             if (p.name == .nil) p.name = v.sym.name;
@@ -951,10 +1091,38 @@ fn invokeFn(f: *value.Fn, base: u32, n: u32) E!Value {
 }
 
 fn runArity(f: *value.Fn, ar: *Arity, base: u32) E!Value {
+    if (ar.bc == null and !ar.bc_failed and (gc.enabled() or heap.arena)) {
+        ar.calls +%= 1;
+        if ((ar.calls == 1 and vm.hasLoop(ar.body)) or ar.calls == 16) {
+            if (vm.worthCompiling(ar.body, ar.self_slot)) {
+                if (vm.compileArity(ar)) |c| {
+                    ar.bc = c;
+                } else {
+                    ar.bc_failed = true;
+                }
+            } else {
+                ar.bc_failed = true;
+            }
+        }
+    }
+    if (ar.bc) |code| {
+        if (base + code.frame_size >= stack_slots) return overflow();
+        depth += 1;
+        defer depth -= 1;
+        if (depth > limits.call_depth_max) return overflow();
+        call_frames[depth - 1] = @ptrCast(@alignCast(f.proto));
+        if (depth % 32 == 0 and @frameAddress() < native_floor) return overflow();
+        stack_top = base + code.frame_size;
+        const fr = stack + base;
+        if (ar.self_slot) |s| fr[s] = Value.fromObj(f);
+        try tick(f);
+        return vm.exec(code, fr, f);
+    }
     if (base + ar.frame_size >= stack_slots) return overflow();
     depth += 1;
     defer depth -= 1;
     if (depth > limits.call_depth_max) return overflow();
+    call_frames[depth - 1] = @ptrCast(@alignCast(f.proto));
     // Every 32nd level: 32 calls take well under the 1 MB guard below the
     // floor, and the test rides on depth, already in a register.
     if (depth % 32 == 0 and @frameAddress() < native_floor) return overflow();
@@ -1044,6 +1212,13 @@ pub fn apply(f: Value, fixed: []const Value, more: Value) E!Value {
 pub fn evalTop(n: *Node, frame_size: u32) E!Value {
     const base = stack_top;
     defer stack_top = base;
+    if ((gc.enabled() or heap.arena) and vm.hasLoop(n)) {
+        if (vm.compileTop(n, frame_size)) |code| {
+            if (base + code.frame_size + 1 >= stack_slots) return overflow();
+            stack_top = base + code.frame_size;
+            return vm.exec(code, stack + base, null);
+        }
+    }
     if (base + frame_size + 1 >= stack_slots) return overflow();
     stack_top = base + frame_size;
     const r = try ev(n, stack + base, null);
@@ -1059,4 +1234,31 @@ pub fn liveSlots() []const Value {
 
 pub fn callDepth() u32 {
     return depth;
+}
+
+/// Snapshot the top active Clojure call frames (innermost first) as a vector of
+/// {:ns :name :file :line :col} maps, for Exception.trace and stack traces.
+pub fn captureTrace() E!Value {
+    const d = @min(depth, limits.call_depth_max);
+    if (d == 0) return coll.empty_vector;
+    const max_frames: usize = @min(d, 32);
+    var out: [32]Value = undefined;
+    var n: usize = 0;
+    const kw_ns = try ns.kw("ns");
+    const kw_name = try ns.kw("name");
+    const kw_file = try ns.kw("file");
+    const kw_line = try ns.kw("line");
+    const kw_col = try ns.kw("col");
+    const shape = try coll.makeShape(&.{ kw_ns, kw_name, kw_file, kw_line, kw_col });
+    var i: usize = d;
+    while (i > 0 and n < max_frames) {
+        i -= 1;
+        const p = call_frames[i] orelse continue;
+        const nsv = try str.fromBytes(ns.nsName(p.ns));
+        const nmv = if (p.name != .nil) p.name else try str.fromBytes("fn");
+        const fv = if (p.file != .nil) p.file else try str.fromBytes("NO_SOURCE_PATH");
+        out[n] = try coll.shapeMap(shape, &.{ nsv, nmv, fv, Value.makeFix(p.line), Value.makeFix(p.col) }, .nil);
+        n += 1;
+    }
+    return coll.vectorFrom(out[0..n]);
 }

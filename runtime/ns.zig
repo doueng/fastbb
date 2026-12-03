@@ -55,9 +55,11 @@ pub fn intern(ns: ?[]const u8, name: []const u8) E!*value.Symbol {
         if (strEq(s.name, name) and strEq(s.ns, ns)) return s;
     }
     if (syms_count * 2 >= syms.len) return err.throwf(.OutOfMemoryError, "too many symbols (limits.intern_slots)", .{});
+    const ns_val = if (ns) |n| try str.fromBytes(n) else Value.nil;
+    const name_val = try str.fromBytes(name);
     const s = try heap.alloc(value.Symbol, 0);
-    s.ns = if (ns) |n| try str.fromBytes(n) else .nil;
-    s.name = try str.fromBytes(name);
+    s.ns = ns_val;
+    s.name = name_val;
     s.base = s;
     s.meta = .nil;
     syms[i] = s;
@@ -153,6 +155,8 @@ pub const SymTable = struct {
         if (self.keys[i] == null) self.count += 1;
         self.keys[i] = k.base;
         self.vals[i] = v;
+        @import("gc.zig").writeBarrier(@intFromPtr(self.keys.ptr));
+        @import("gc.zig").writeBarrier(@intFromPtr(self.vals.ptr));
     }
     pub fn remove(self: *SymTable, k: *value.Symbol) E!void {
         if (self.get(k) == null) return;
@@ -185,6 +189,8 @@ pub const SymTable = struct {
                 self.count += 1;
             }
         }
+        @import("gc.zig").writeBarrier(@intFromPtr(kp));
+        @import("gc.zig").writeBarrier(@intFromPtr(vp));
     }
 };
 

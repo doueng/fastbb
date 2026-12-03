@@ -31,6 +31,7 @@ pub fn make(cls: classes.Id, msg: Value, data: Value, cause: Value) Error!Value 
     e.msg = msg;
     e.data = data;
     e.cause = cause;
+    e.trace = if (cls != .OutOfMemoryError) (@import("eval.zig").captureTrace() catch .nil) else .nil;
     return Value.fromObj(e);
 }
 
@@ -64,5 +65,6 @@ pub fn init() !void {
     e.msg = try str.fromBytes("Java heap space");
     e.data = .nil;
     e.cause = .nil;
+    e.trace = .nil;
     oom_exception = Value.fromObj(e);
 }

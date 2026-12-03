@@ -739,9 +739,6 @@
      (binding [*out* s#] ~@body)
      (fastbb.impl/writer-string* s#)))
 
-(defn line-seq [rdr]
-  (when-let [line (.readLine rdr)]
-    (cons line (lazy-seq (line-seq rdr)))))
 (defmacro with-in-str [s & body] `(binding [*in* (fastbb.impl/string-reader* ~s)] ~@body))
 
 (defmacro time [expr]

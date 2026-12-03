@@ -542,7 +542,7 @@ const Gen = struct {
 
     fn map(g: *Gen, v: Value, depth: usize) E!void {
         try g.b.byte('{');
-        if ((v.is(.array_map) and v.as(value.ArrayMap).len == 0) or (!v.is(.array_map) and try seq.seq(v) == .nil)) {
+        if ((v.is(.array_map) and v.as(value.ArrayMap).len == 0) or (v.is(.shape_map) and v.as(value.ShapeMap).shape.len == 0) or (!v.is(.array_map) and !v.is(.shape_map) and try seq.seq(v) == .nil)) {
             try g.b.append(if (g.pretty) " }" else "}");
             return;
         }
@@ -551,6 +551,11 @@ const Gen = struct {
             const kvs = v.as(value.ArrayMap).kvs();
             var k: usize = 0;
             while (k < kvs.len) : (k += 2) try g.field(kvs[k], kvs[k + 1], k == 0, depth);
+        } else if (v.is(.shape_map)) {
+            const m = v.as(value.ShapeMap);
+            const ks = m.shape.keys();
+            const vs = m.vals();
+            for (ks, vs, 0..) |k, x, idx| try g.field(k, x, idx == 0, depth);
         } else {
             var s = try seq.seq(v);
             var first = true;
@@ -601,18 +606,17 @@ const Gen = struct {
             .string => return g.quoted(str.bytesOf(v)),
             .keyword => return g.named(v),
             .symbol => return g.quoted(try g.name(v)),
-            .array_map, .hash_map, .sorted_map => return g.map(v, depth),
+            .array_map, .shape_map, .hash_map, .sorted_map => return g.map(v, depth),
             .vector, .map_entry, .list, .cons, .lazy_seq, .chunked_cons, .arr_seq, .vec_seq, .str_seq, .range, .iter_seq, .hash_set, .sorted_set => return g.sequence(v, depth),
             .array => {
                 const a = v.as(value.Array);
                 if (a.kind == 2) {
                     // byte[]: base64, as Jackson writes binary.
-                    const raw = try heap.bytes(a.len + 1);
-                    for (a.items(), 0..) |x, k| raw[k] = @bitCast(@as(i8, @truncate(try num.toLong(x))));
+                    const raw = a.bytes();
                     const enc = std.base64.standard.Encoder;
-                    const out = try heap.bytes(enc.calcSize(a.len) + 1);
+                    const out = try heap.bytes(enc.calcSize(raw.len) + 1);
                     try g.b.byte('"');
-                    try g.b.append(enc.encode(out[0..enc.calcSize(a.len)], raw[0..a.len]));
+                    try g.b.append(enc.encode(out[0..enc.calcSize(raw.len)], raw));
                     return g.b.byte('"');
                 }
                 return g.other(v, depth);

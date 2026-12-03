@@ -38,7 +38,7 @@ pub fn makeNative(name: []const u8, f: *const value.NativeFn) E!Value {
     return Value.fromObj(n);
 }
 
-const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_fiber.zig").entries, &@import("lib_ffi.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_net.zig").entries, &@import("lib_proc.zig").entries, &@import("lib_zip.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries, &@import("lib_crypto.zig").entries, &@import("lib_flat.zig").entries };
+const all_tables = .{ &entries, &lib_seq.entries, &lib_str.entries, &lib_ref.entries, &@import("regex.zig").entries, &@import("lib_arr.zig").entries, &@import("lib_fiber.zig").entries, &@import("lib_ffi.zig").entries, &@import("lib_host.zig").entries, &@import("lib_io.zig").entries, &@import("lib_fs.zig").entries, &@import("lib_net.zig").entries, &@import("lib_proc.zig").entries, &@import("lib_zip.zig").entries, &@import("lib_time.zig").entries, &@import("lib_json.zig").entries, &@import("interop.zig").entries, &@import("lib_crypto.zig").entries, &@import("lib_flat.zig").entries, &@import("pool.zig").entries };
 
 fn findEntry(name: []const u8) ?*const Entry {
     inline for (all_tables) |t| {
@@ -50,7 +50,7 @@ fn findEntry(name: []const u8) ?*const Entry {
 pub var impl_ns: *value.Namespace = undefined;
 
 /// Each table's effects (ns_image.zig): in all_tables' order.
-const policies = [_]@import("ns_image.zig").Policy{ .pure, .pure, .pure, .listed, .pure, .pure, .all, .all, .listed, .pure, .all, .all, .all, .pure, .all, .pure, .pure, .pure, .all };
+const policies = [_]@import("ns_image.zig").Policy{ .pure, .pure, .pure, .listed, .pure, .pure, .all, .all, .listed, .pure, .all, .all, .all, .pure, .all, .pure, .pure, .pure, .all, .all };
 
 pub fn init() !void {
     impl_ns = try ns.findOrCreateNs(try ns.intern(null, "fastbb.impl"));
@@ -701,7 +701,7 @@ fn collP(args: []Value) E!Value {
 pub fn isColl(x: Value) bool {
     const t = x.tag() orelse return false;
     return switch (t) {
-        .list, .cons, .lazy_seq, .chunked_cons, .arr_seq, .vec_seq, .str_seq, .range, .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .iter_seq => true,
+        .list, .cons, .lazy_seq, .chunked_cons, .arr_seq, .vec_seq, .str_seq, .range, .vector, .map_entry, .array_map, .shape_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .iter_seq => true,
         // A defrecord, or a deftype that is a persistent collection; not a
         // Java class written in Clojure (clj/host.clj), such as FileTime.
         .record => recordWith(x, .IPersistentCollection),
@@ -720,7 +720,7 @@ fn countedP(args: []Value) E!Value {
     const t = x.tag() orelse return .false;
     return Value.bool_(switch (t) {
         .range => x.as(value.Range).count >= 0,
-        .list, .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .arr_seq, .vec_seq => true,
+        .list, .vector, .map_entry, .array_map, .shape_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .arr_seq, .vec_seq => true,
         .record => recordWith(x, .Counted),
         else => false,
     });
@@ -752,7 +752,7 @@ fn ifnP(args: []Value) E!Value {
     const x = try pred1(args, "ifn?");
     const t = x.tag() orelse return .false;
     return Value.bool_(switch (t) {
-        .fn_, .native, .keyword, .symbol, .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .var_ => true,
+        .fn_, .native, .keyword, .symbol, .vector, .map_entry, .array_map, .shape_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .var_ => true,
         .record => false,
         else => false,
     });
@@ -860,7 +860,7 @@ pub fn count(x: Value) E!u64 {
         .list => x.as(value.List).count,
         .vector => x.as(value.Vector).count,
         .map_entry => 2,
-        .array_map, .hash_map, .sorted_map => coll.mapCount(x),
+        .array_map, .shape_map, .hash_map, .sorted_map => coll.mapCount(x),
         .hash_set => coll.mapCount(x.as(value.HashSet).map),
         .sorted_set => coll.mapCount(x.as(value.SortedSet).map),
         .string => x.as(value.Str).units,
@@ -902,7 +902,7 @@ pub fn conj1(c: Value, x: Value) E!Value {
         .vector, .map_entry => return coll.vecConj(c, x),
         .list => return withMetaKeep(c, try coll.cons(x, c)),
         .cons, .lazy_seq, .chunked_cons, .arr_seq, .vec_seq, .str_seq, .range, .iter_seq => return coll.cons(x, c),
-        .array_map, .hash_map, .sorted_map, .record => {
+        .array_map, .shape_map, .hash_map, .sorted_map, .record => {
             if (c.is(.record) and c.as(value.Record).class.kind == 2) {
                 if (try rt.objMethod(c, "cons")) |f| return rt.callObjMethod(f, c, &.{x});
             }
@@ -954,7 +954,7 @@ pub fn assoc1(c: Value, k: Value, x: Value) E!Value {
     if (c == .nil) return coll.mapFromKvs(&.{ k, x }, false);
     if (!c.isObj()) return cantAssoc(c);
     switch (c.obj().tag) {
-        .array_map, .hash_map, .sorted_map => return coll.mapAssoc(c, k, x),
+        .array_map, .shape_map, .hash_map, .sorted_map => return coll.mapAssoc(c, k, x),
         .vector, .map_entry => {
             if (!num.isLong(k)) return err.throwf(.IllegalArgumentException, "Key must be integer", .{});
             const i = num.longOf(k);
@@ -1055,7 +1055,7 @@ pub fn contains(c: Value, k: Value) E!bool {
     if (c == .nil) return false;
     if (!c.isObj()) return cantContains(c);
     switch (c.obj().tag) {
-        .array_map, .hash_map, .sorted_map => return (try coll.mapFind(c, k)) != null,
+        .array_map, .shape_map, .hash_map, .sorted_map => return (try coll.mapFind(c, k)) != null,
         .hash_set, .sorted_set => return (try coll.mapFind(eq.setMap(c), k)) != null,
         .vector, .map_entry, .string, .array => {
             if (!num.isLong(k)) return false;
@@ -1119,7 +1119,7 @@ pub fn nth(c: Value, i: i64, nf: ?Value) E!Value {
         },
         .array => {
             const a = c.as(value.Array);
-            if (i >= 0 and i < a.len) return a.items()[@intCast(i)];
+            if (i >= 0 and i < a.len) return @import("lib_arr.zig").getElem(a, @intCast(i));
         },
         .list, .cons, .lazy_seq, .chunked_cons, .arr_seq, .vec_seq, .str_seq, .range, .iter_seq => {
             if (i >= 0) {
@@ -1331,7 +1331,7 @@ pub fn emptyOf(c: Value) E!Value {
     const m = try rt.meta(c);
     const r: Value = switch (c.obj().tag) {
         .vector, .map_entry => coll.empty_vector,
-        .array_map => coll.empty_map,
+        .array_map, .shape_map => coll.empty_map,
         .hash_map => coll.empty_hash_map,
         .sorted_map => try coll.sortedMap(c.as(value.SortedMap).cmp),
         .hash_set => coll.empty_set,
@@ -1353,7 +1353,7 @@ fn emptyP(args: []Value) E!Value {
     if (c == .nil) return .true;
     if (c.is(.transient)) return Value.bool_(transientCount(c) == 0);
     if (c.isObj()) switch (c.obj().tag) {
-        .vector, .map_entry, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .string, .list, .array => return Value.bool_((try count(c)) == 0),
+        .vector, .map_entry, .array_map, .shape_map, .hash_map, .sorted_map, .hash_set, .sorted_set, .string, .list, .array => return Value.bool_((try count(c)) == 0),
         else => {},
     };
     return Value.bool_((try seq.seq(c)) == .nil);
@@ -1537,6 +1537,7 @@ fn hostMethodsF(args: []Value) E!Value {
         s = try seq.next(s);
     }
     c.methods = m;
+    @import("gc.zig").writeBarrier(@intFromPtr(c));
     return args[0];
 }
 
@@ -1544,7 +1545,9 @@ fn hostMethodsF(args: []Value) E!Value {
 fn setMethods(args: []Value) E!Value {
     try arity(args, 2, 2, "set-methods*");
     if (!args[0].is(.class)) return err.throwf(.IllegalArgumentException, "set-methods* needs a class", .{});
-    args[0].as(value.Class).methods = args[1];
+    const cls = args[0].as(value.Class);
+    cls.methods = args[1];
+    @import("gc.zig").writeBarrier(@intFromPtr(cls));
     return args[0];
 }
 
@@ -1586,6 +1589,7 @@ fn setFieldOf(args: []Value) E!Value {
     const i = num.longOf(args[1]);
     if (i < 0 or i >= r.len) return err.throwf(.IndexOutOfBoundsException, "field {d} of {d}", .{ i, r.len });
     r.fields()[@intCast(i)] = args[2];
+    @import("gc.zig").writeBarrier(@intFromPtr(r));
     return args[2];
 }
 
@@ -1756,7 +1760,7 @@ fn transientF(args: []Value) E!Value {
     try arity(args, 1, 1, "transient");
     const c = args[0];
     const t = try heap.alloc(value.Transient, 0);
-    t.* = .{ .h = .{ .tag = .transient }, .kind = 0, .live = true, .coll = c, .buf = null, .len = 0, .cap = 0 };
+    t.* = .{ .h = .{ .tag = .transient }, .kind = 0, .live = true, .edit = 0, .coll = c, .buf = null, .len = 0, .cap = 0 };
     if (c.is(.vector)) {
         const items = try seq.toSlice(c);
         const cap: u32 = @intCast(@max(32, items.len * 2));
@@ -1767,8 +1771,10 @@ fn transientF(args: []Value) E!Value {
         t.cap = cap;
     } else if (coll.isMap(c)) {
         t.kind = 1;
+        t.edit = coll.newEdit();
     } else if (eq.isSet(c)) {
         t.kind = 2;
+        t.edit = coll.newEdit();
     } else return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IEditableCollection", .{try className(c)});
     return Value.fromObj(t);
 }
@@ -1790,6 +1796,8 @@ fn tvecPush(t: *value.Transient, x: Value) E!void {
         t.cap = cap;
     }
     t.buf.?[t.len] = x;
+    @import("gc.zig").writeBarrier(@intFromPtr(t.buf.?));
+    @import("gc.zig").writeBarrier(@intFromPtr(t));
     t.len += 1;
 }
 
@@ -1800,8 +1808,28 @@ fn conjBang(args: []Value) E!Value {
     for (args[1..]) |x| {
         switch (t.kind) {
             0 => try tvecPush(t, x),
-            1 => t.coll = try conj1(t.coll, x),
-            else => t.coll = try conj1(t.coll, x),
+            1 => {
+                if (x == .nil) continue;
+                if (x.is(.map_entry)) {
+                    const e = x.as(value.MapEntry);
+                    t.coll = try coll.mapAssocEdit(t.coll, e.key, e.val, t.edit);
+                } else if (x.is(.vector) and coll.vecCount(x) == 2) {
+                    t.coll = try coll.mapAssocEdit(t.coll, coll.vecNth(x, 0), coll.vecNth(x, 1), t.edit);
+                } else if (coll.isMap(x)) {
+                    const kvs = try coll.mapKvs(x);
+                    var k: usize = 0;
+                    while (k < kvs.len) : (k += 2) t.coll = try coll.mapAssocEdit(t.coll, kvs[k], kvs[k + 1], t.edit);
+                } else t.coll = try conj1(t.coll, x);
+                @import("gc.zig").writeBarrier(@intFromPtr(t));
+            },
+            else => {
+                if (t.coll.is(.hash_set)) {
+                    t.coll = try coll.setConjEdit(t.coll, x, t.edit);
+                } else {
+                    t.coll = try conj1(t.coll, x);
+                }
+                @import("gc.zig").writeBarrier(@intFromPtr(t));
+            },
         }
     }
     return args[0];
@@ -1818,18 +1846,27 @@ fn assocBang(args: []Value) E!Value {
             } else if (k >= 0 and k < t.len) {
                 t.buf.?[@intCast(k)] = args[i + 1];
             } else return err.throwf(.IndexOutOfBoundsException, "", .{});
-        } else t.coll = try coll.mapAssoc(t.coll, args[i], args[i + 1]);
+        } else {
+            t.coll = try coll.mapAssocEdit(t.coll, args[i], args[i + 1], t.edit);
+            @import("gc.zig").writeBarrier(@intFromPtr(t));
+        }
     }
     return args[0];
 }
 fn dissocBang(args: []Value) E!Value {
     const t = try liveTransient(args[0], "dissoc!");
-    for (args[1..]) |k| t.coll = try coll.mapDissoc(t.coll, k);
+    for (args[1..]) |k| {
+        t.coll = try coll.mapDissocEdit(t.coll, k, t.edit);
+        @import("gc.zig").writeBarrier(@intFromPtr(t));
+    }
     return args[0];
 }
 fn disjBang(args: []Value) E!Value {
     const t = try liveTransient(args[0], "disj!");
-    for (args[1..]) |k| t.coll = if (t.coll.is(.hash_set)) try coll.setDisj(t.coll, k) else try coll.sortedSetDisj(t.coll, k);
+    for (args[1..]) |k| {
+        t.coll = if (t.coll.is(.hash_set)) try coll.setDisjEdit(t.coll, k, t.edit) else try coll.sortedSetDisj(t.coll, k);
+        @import("gc.zig").writeBarrier(@intFromPtr(t));
+    }
     return args[0];
 }
 fn popBang(args: []Value) E!Value {
@@ -1843,10 +1880,19 @@ fn persistentBang(args: []Value) E!Value {
     const t = try liveTransient(args[0], "persistent!");
     t.live = false;
     if (t.kind == 0) return coll.vectorFrom(t.buf.?[0..t.len]);
+    coll.sealEdit(t.coll);
     return t.coll;
 }
 
+fn stackTraceF(args: []Value) E!Value {
+    try arity(args, 1, 1, "stack-trace*");
+    if (!args[0].is(.exception)) return coll.empty_vector;
+    const t = args[0].as(value.Exception).trace;
+    return if (t == .nil) coll.empty_vector else t;
+}
+
 pub const entries = [_]Entry{
+    .{ .name = "stack-trace*", .f = stackTraceF, .internal = true },
     .{ .name = "+", .f = add },
     .{ .name = "+'", .f = addP },
     .{ .name = "-", .f = sub },

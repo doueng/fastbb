@@ -62,6 +62,7 @@ fn validate(f: Value, x: Value) E!void {
 fn setAtom(a: *value.Atom, old: Value, new: Value) E!void {
     try validate(a.validator, new);
     a.val = new;
+    @import("gc.zig").writeBarrier(@intFromPtr(a));
     if (a.watches != .nil) {
         const kvs = try coll.mapKvs(a.watches);
         var i: usize = 0;
@@ -147,6 +148,7 @@ fn addWatch(args: []Value) E!Value {
     try arity(args, 3, 3, "add-watch");
     const a = try atomArg(args[0], "add-watch");
     a.watches = try coll.mapAssoc(if (a.watches == .nil) coll.empty_map else a.watches, args[1], args[2]);
+    @import("gc.zig").writeBarrier(@intFromPtr(a));
     return args[0];
 }
 
@@ -160,7 +162,10 @@ fn refWatches(args: []Value) E!Value {
 fn removeWatch(args: []Value) E!Value {
     try arity(args, 2, 2, "remove-watch");
     const a = try atomArg(args[0], "remove-watch");
-    if (a.watches != .nil) a.watches = try coll.mapDissoc(a.watches, args[1]);
+    if (a.watches != .nil) {
+        a.watches = try coll.mapDissoc(a.watches, args[1]);
+        @import("gc.zig").writeBarrier(@intFromPtr(a));
+    }
     return args[0];
 }
 
@@ -169,6 +174,7 @@ fn setValidator(args: []Value) E!Value {
     const a = try atomArg(args[0], "set-validator!");
     if (args[1] != .nil) try validate(args[1], a.val);
     a.validator = args[1];
+    @import("gc.zig").writeBarrier(@intFromPtr(a));
     return .nil;
 }
 
@@ -187,7 +193,9 @@ fn volatileF(args: []Value) E!Value {
 fn vresetF(args: []Value) E!Value {
     try arity(args, 2, 2, "vreset!");
     if (!args[0].is(.volatile_)) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.Volatile", .{try className(args[0])});
-    args[0].as(value.Volatile).val = args[1];
+    const vol = args[0].as(value.Volatile);
+    vol.val = args[1];
+    @import("gc.zig").writeBarrier(@intFromPtr(vol));
     return args[1];
 }
 
@@ -228,11 +236,13 @@ pub fn forceDelay(d: *value.Delay) E!Value {
         // A future cancelled meanwhile keeps its cancel.
         if (d.done) return e;
         d.err = err.thrown;
+        @import("gc.zig").writeBarrier(@intFromPtr(d));
         d.done = true;
         return e;
     };
     if (d.done) return r;
     d.val = r;
+    @import("gc.zig").writeBarrier(@intFromPtr(d));
     d.done = true;
     return r;
 }
@@ -295,6 +305,7 @@ fn deliverF(args: []Value) E!Value {
     const d = args[0].as(value.Delay);
     if (d.done) return .nil;
     d.val = args[1];
+    @import("gc.zig").writeBarrier(@intFromPtr(d));
     d.done = true;
     _ = @import("lib_fiber.zig").unpark(@intFromPtr(d));
     return args[0];
@@ -412,6 +423,7 @@ fn alterVarRoot(args: []Value) E!Value {
     const r = try eval.call(args[1], call_args[0 .. args.len - 1]);
     eval.varChanged(v);
     v.root = r;
+    @import("gc.zig").writeBarrier(@intFromPtr(v));
     return v.root;
 }
 
@@ -473,6 +485,7 @@ fn internF(args: []Value) E!Value {
     if (args.len == 3) {
         eval.varChanged(v);
         v.root = args[2];
+        @import("gc.zig").writeBarrier(@intFromPtr(v));
     }
     return Value.fromObj(v);
 }
@@ -551,9 +564,16 @@ fn resetMeta(args: []Value) E!Value {
         .var_ => {
             x.as(value.Var).meta = args[1];
             x.as(value.Var).meta_done = true;
+            @import("gc.zig").writeBarrier(@intFromPtr(x.obj()));
         },
-        .atom => x.as(value.Atom).meta = args[1],
-        .namespace => x.as(value.Namespace).meta = args[1],
+        .atom => {
+            x.as(value.Atom).meta = args[1];
+            @import("gc.zig").writeBarrier(@intFromPtr(x.obj()));
+        },
+        .namespace => {
+            x.as(value.Namespace).meta = args[1];
+            @import("gc.zig").writeBarrier(@intFromPtr(x.obj()));
+        },
         // A deftype implementing clojure.lang.IReference (SCI's vars).
         .record => if (try rt.objMethod(x, "resetMeta")) |f| {
             return rt.callObjMethod(f, x, &.{args[1]});
@@ -1081,9 +1101,13 @@ fn arraycopy(args: []Value) E!Value {
     const n = try num.toLong(args[4]);
     if (sp < 0 or dp < 0 or n < 0 or sp + n > src.len or dp + n > dst.len)
         return err.throwf(.ArrayIndexOutOfBoundsException, "arraycopy: last source index {d} out of bounds for length {d}", .{ sp + n, src.len });
-    const s = src.items()[@intCast(sp)..@intCast(sp + n)];
-    const d = dst.items()[@intCast(dp)..@intCast(dp + n)];
-    if (@intFromPtr(d.ptr) <= @intFromPtr(s.ptr)) std.mem.copyForwards(Value, d, s) else std.mem.copyBackwards(Value, d, s);
+    const esz = value.Array.elemSize(src.kind);
+    const s = src.rawBytes()[@as(usize, @intCast(sp)) * esz .. @as(usize, @intCast(sp + n)) * esz];
+    const d = dst.rawBytes()[@as(usize, @intCast(dp)) * esz .. @as(usize, @intCast(dp + n)) * esz];
+    if (s.len > 0) {
+        if (@intFromPtr(d.ptr) <= @intFromPtr(s.ptr)) std.mem.copyForwards(u8, d, s) else std.mem.copyBackwards(u8, d, s);
+        if (dst.kind == 0 or dst.kind == 9) @import("gc.zig").writeBarrier(@intFromPtr(dst));
+    }
     return .nil;
 }
 fn identityHash(args: []Value) E!Value {
@@ -1404,14 +1428,14 @@ fn charToChars(args: []Value) E!Value {
     const n = try num.toLong(args[0]);
     if (n < 0 or n > 0x10FFFF) return err.throwf(.IllegalArgumentException, "Not a valid Unicode code point: 0x{X}", .{n});
     const two = n >= 0x10000;
-    const a = try builtins.callNative("char-array", &.{Value.makeFix(if (two) 2 else 1)});
-    const items = a.as(value.Array).items();
+    const a = try @import("lib_arr.zig").alloc(.char, if (two) 2 else 1);
+    const cs = a.chars();
     if (two) {
         const c = n - 0x10000;
-        items[0] = Value.makeChar(@intCast(0xD800 + (c >> 10)));
-        items[1] = Value.makeChar(@intCast(0xDC00 + (c & 0x3FF)));
-    } else items[0] = Value.makeChar(@intCast(n));
-    return a;
+        cs[0] = @intCast(0xD800 + (c >> 10));
+        cs[1] = @intCast(0xDC00 + (c & 0x3FF));
+    } else cs[0] = @intCast(n);
+    return Value.fromObj(a);
 }
 
 /// Character/charCount: 2 for a supplementary code point, else 1.

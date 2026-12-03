@@ -42,6 +42,7 @@ const roots = .{
     &analyze.syms,          &builtins.impl_ns,        &classes.table,
     &coll.empty_list,       &coll.empty_vector,       &coll.empty_map,
     &coll.empty_set,        &coll.empty_hash_map,     &coll.empty_vnode,
+    &coll.next_edit,
     &err.oom_exception,     &lib_host.payload_fields, &lib_host.tagged_fields,
     &lib_host.conditional_fields,
     &lib_io.in_var,         &ns.syms,                 &ns.syms_count,

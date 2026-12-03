@@ -72,7 +72,7 @@ pub fn equiv(a: Value, b: Value) E!bool {
             if (ra.ext == .nil or rb.ext == .nil) return false;
             return equiv(ra.ext, rb.ext);
         },
-        .array_map, .hash_map, .sorted_map => {
+        .array_map, .shape_map, .hash_map, .sorted_map => {
             if (!coll.isMap(b)) return false;
             return mapEquiv(a, b);
         },
@@ -153,7 +153,7 @@ pub fn hasheq(v: Value) E!u32 {
         .string => hash.hashInt(hash.javaStringHash(v.as(value.Str).bytes())),
         .symbol => symbolHash(v.as(value.Symbol)),
         .keyword => symbolHash(v.as(value.Keyword).sym) +% 0x9e3779b9,
-        .array_map, .hash_map, .sorted_map => try mapHash(v),
+        .array_map, .shape_map, .hash_map, .sorted_map => try mapHash(v),
         .hash_set, .sorted_set => try setHash(v),
         .record => try recordHash(v),
         .list, .cons, .lazy_seq, .chunked_cons, .vector, .map_entry, .arr_seq, .vec_seq, .str_seq, .range, .iter_seq => try orderedHash(v),

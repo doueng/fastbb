@@ -17,6 +17,15 @@ pub var empty_map: Value = .nil;
 pub var empty_set: Value = .nil;
 pub var empty_hash_map: Value = .nil;
 pub var empty_vnode: *value.VNode = undefined;
+/// Monotonic owner token for transient map/set edits; saved in image.roots.
+pub var next_edit: u32 = 1;
+
+pub fn newEdit() u32 {
+    if (next_edit == std.math.maxInt(u32)) return 0;
+    const e = next_edit;
+    next_edit += 1;
+    return e;
+}
 
 pub fn init() !void {
     const l = try heap.alloc(value.List, 0);
@@ -123,14 +132,14 @@ pub fn vecNth(v: Value, i: u32) Value {
 
 fn newPath(level: u32, node: *value.VNode) E!*value.VNode {
     if (level == 0) return node;
+    const child = try newPath(level - 5, node);
     const r = try vnode(1);
-    r.slots()[0] = Value.fromObj(try newPath(level - 5, node));
+    r.slots()[0] = Value.fromObj(child);
     return r;
 }
 
 fn pushTail(count: u32, level: u32, parent: *value.VNode, tail: *value.VNode) E!*value.VNode {
     const sub = ((count - 1) >> @intCast(level)) & 31;
-    const r = try vnodeCopy(parent, @max(parent.len, sub + 1));
     var insert: *value.VNode = undefined;
     if (level == 5) {
         insert = tail;
@@ -139,6 +148,7 @@ fn pushTail(count: u32, level: u32, parent: *value.VNode, tail: *value.VNode) E!
     } else {
         insert = try newPath(level - 5, tail);
     }
+    const r = try vnodeCopy(parent, @max(parent.len, sub + 1));
     r.slots()[sub] = Value.fromObj(insert);
     return r;
 }
@@ -158,9 +168,10 @@ pub fn vecConj(v: Value, x: Value) E!Value {
     var root: *value.VNode = undefined;
     var shift = vec.shift;
     if ((n >> 5) > (@as(u32, 1) << @intCast(shift))) {
+        const right = try newPath(shift, vec.tail);
         root = try vnode(2);
         root.slots()[0] = Value.fromObj(vec.root);
-        root.slots()[1] = Value.fromObj(try newPath(shift, vec.tail));
+        root.slots()[1] = Value.fromObj(right);
         shift += 5;
     } else {
         root = try pushTail(n, shift, vec.root, vec.tail);
@@ -171,13 +182,15 @@ pub fn vecConj(v: Value, x: Value) E!Value {
 }
 
 fn doAssoc(level: u32, node: *value.VNode, i: u32, x: Value) E!*value.VNode {
-    const r = try vnodeCopy(node, node.len);
     if (level == 0) {
+        const r = try vnodeCopy(node, node.len);
         r.slots()[i & 31] = x;
-    } else {
-        const sub = (i >> @intCast(level)) & 31;
-        r.slots()[sub] = Value.fromObj(try doAssoc(level - 5, asNode(node.slots()[sub]), i, x));
+        return r;
     }
+    const sub = (i >> @intCast(level)) & 31;
+    const child = try doAssoc(level - 5, asNode(node.slots()[sub]), i, x);
+    const r = try vnodeCopy(node, node.len);
+    r.slots()[sub] = Value.fromObj(child);
     return r;
 }
 
@@ -265,6 +278,7 @@ pub fn vectorFrom(items: []const Value) E!Value {
         const leaf = try vnode(32);
         @memcpy(leaf.slots(), items[i * 32 ..][0..32]);
         nodes[i] = Value.fromObj(leaf);
+        @import("gc.zig").writeBarrier(@intFromPtr(nodes));
     }
     var shift: u32 = 5;
     var levels: u32 = 0;
@@ -276,6 +290,7 @@ pub fn vectorFrom(items: []const Value) E!Value {
             const node = try vnode(@intCast(k));
             @memcpy(node.slots(), nodes[p * 32 ..][0..k]);
             nodes[p] = Value.fromObj(node);
+            @import("gc.zig").writeBarrier(@intFromPtr(nodes));
         }
         n = parents;
         shift += 5;
@@ -290,6 +305,106 @@ pub fn mapEntry(k: Value, v: Value) E!Value {
     e.key = k;
     e.val = v;
     return Value.fromObj(e);
+}
+
+// ---------------------------------------------------------------- shape maps
+
+pub fn makeShape(keys: []const Value) E!*value.Shape {
+    std.debug.assert(keys.len > 0 and keys.len <= array_map_entries_max);
+    const s = try heap.alloc(value.Shape, keys.len * 8);
+    s.len = @intCast(keys.len);
+    var all_kw: u32 = 1;
+    for (keys) |k| if (!k.is(.keyword)) {
+        all_kw = 0;
+        break;
+    };
+    s.all_kw = all_kw;
+    @memcpy(s.keys(), keys);
+    return s;
+}
+
+pub fn shapeMap(shape: *value.Shape, vals: []const Value, meta: Value) E!Value {
+    std.debug.assert(vals.len == shape.len);
+    const m = try heap.alloc(value.ShapeMap, vals.len * 8);
+    m.shape = shape;
+    m.meta = meta;
+    @memcpy(m.vals(), vals);
+    return Value.fromObj(m);
+}
+
+pub inline fn shapeIndex(s: *value.Shape, k: Value) E!?usize {
+    const ks = s.keys();
+    for (ks, 0..) |key, i| {
+        if (key == k) return i;
+    }
+    if (s.all_kw != 0 or k.is(.keyword)) return null;
+    for (ks, 0..) |key, i| {
+        if (try eq.equiv(key, k)) return i;
+    }
+    return null;
+}
+
+fn shapeToArrayMap(m: *value.ShapeMap, extra_slots: usize, edit: u32) E!*value.ArrayMap {
+    const n = m.shape.len;
+    const cap_slots = @max(2 * n + extra_slots, if (edit != 0) @as(usize, 2 * array_map_entries_max) else 0);
+    const r = try heap.alloc(value.ArrayMap, cap_slots * 8);
+    r.len = 2 * n;
+    r.meta = m.meta;
+    if (edit != 0) {
+        r.h.hash = edit;
+        r.h.aux = @intCast(cap_slots);
+    }
+    const ks = m.shape.keys();
+    const vs = m.vals();
+    const dst = r.kvs();
+    for (0..n) |i| {
+        dst[2 * i] = ks[i];
+        dst[2 * i + 1] = vs[i];
+    }
+    return r;
+}
+
+fn shapeAssoc(v: Value, k: Value, x: Value) E!Value {
+    const m = v.as(value.ShapeMap);
+    if (try shapeIndex(m.shape, k)) |i| {
+        if (m.vals()[i] == x) return v;
+        const r = try shapeMap(m.shape, m.vals(), m.meta);
+        r.as(value.ShapeMap).vals()[i] = x;
+        return r;
+    }
+    if (m.shape.len >= array_map_entries_max) {
+        var h = try withMetaMap(empty_hash_map, m.meta);
+        const ks = m.shape.keys();
+        const vs = m.vals();
+        for (0..ks.len) |i| h = try hmAssoc(h, ks[i], vs[i]);
+        return hmAssoc(h, k, x);
+    }
+    const r = try shapeToArrayMap(m, 2, 0);
+    const old_len = r.len;
+    r.len = old_len + 2;
+    r.kvs()[old_len] = k;
+    r.kvs()[old_len + 1] = x;
+    return Value.fromObj(r);
+}
+
+fn shapeDissoc(v: Value, k: Value) E!Value {
+    const m = v.as(value.ShapeMap);
+    const i = (try shapeIndex(m.shape, k)) orelse return v;
+    const n = m.shape.len;
+    const r = try heap.alloc(value.ArrayMap, (n - 1) * 16);
+    r.len = (n - 1) * 2;
+    r.meta = m.meta;
+    const ks = m.shape.keys();
+    const vs = m.vals();
+    const dst = r.kvs();
+    var j: usize = 0;
+    for (0..n) |idx| {
+        if (idx == i) continue;
+        dst[j] = ks[idx];
+        dst[j + 1] = vs[idx];
+        j += 2;
+    }
+    return Value.fromObj(r);
 }
 
 // ---------------------------------------------------------------- array maps
@@ -411,8 +526,9 @@ fn anodeAssoc(nv: Value, shift: u32, h: u32, k: Value, x: Value, added: *bool) E
     const child = node.nodes[i];
     if (child == .nil) {
         added.* = true;
+        const c = try single(shift + 5, h, k, x);
         const r = try anodeCopy(node, node.count + 1);
-        r.nodes[i] = try single(shift + 5, h, k, x);
+        r.nodes[i] = c;
         return Value.fromObj(r);
     }
     const n = try nodeAssoc(child, shift + 5, h, k, x, added);
@@ -433,10 +549,12 @@ fn toArrayNode(node: *value.HNode, shift: u32, h: u32, k: Value, x: Value) E!Val
     for (0..32) |b| {
         if (node.bitmap & (@as(u32, 1) << @intCast(b)) == 0) continue;
         r.nodes[b] = if (s[j] == .unbound) s[j + 1] else try single(shift + 5, try eq.hasheq(s[j]), s[j], s[j + 1]);
+        @import("gc.zig").writeBarrier(@intFromPtr(r));
         j += 2;
     }
     std.debug.assert(j == s.len);
     r.nodes[mask(h, shift)] = try single(shift + 5, h, k, x);
+    @import("gc.zig").writeBarrier(@intFromPtr(r));
     r.count = @popCount(node.bitmap) + 1;
     return Value.fromObj(r);
 }
@@ -461,8 +579,9 @@ fn nodeAssoc(nv: Value, shift: u32, h: u32, k: Value, x: Value, added: *bool) E!
             return hnodeSet(node, idx + 1, x);
         }
         added.* = true;
+        const child = try createNode(shift + 5, key, val, h, k, x);
         const r = try hnodeSet(node, idx, .unbound);
-        r.as(value.HNode).slots()[idx + 1] = try createNode(shift + 5, key, val, h, k, x);
+        r.as(value.HNode).slots()[idx + 1] = child;
         return r;
     }
     if (@popCount(node.bitmap) >= 16) {
@@ -704,16 +823,505 @@ fn nodeEach(nv: Value, ctx: anytype, comptime f: fn (@TypeOf(ctx), Value, Value)
     }
 }
 
+// ---------------------------------------------------------------- transient map/set edits
+
+fn hnodeEdit(bitmap: u32, len: u32, edit: u32) E!*value.HNode {
+    if (edit == 0) return hnode(bitmap, len);
+    std.debug.assert(len == 2 * @as(u32, @popCount(bitmap)));
+    const cap: u32 = @min(32, @max(len, std.math.ceilPowerOfTwoAssert(u32, @max(4, len + 2))));
+    const n = try heap.alloc(value.HNode, @as(usize, cap) * 8);
+    n.h.hash = edit;
+    n.h.aux = @intCast(cap);
+    n.bitmap = bitmap;
+    n.len = len;
+    return n;
+}
+
+fn hnodeSetEdit(node: *value.HNode, i: usize, x: Value, edit: u32) E!Value {
+    if (edit != 0 and node.h.hash == edit) {
+        node.slots()[i] = x;
+        @import("gc.zig").writeBarrier(@intFromPtr(node));
+        return Value.fromObj(node);
+    }
+    const r = try hnodeEdit(node.bitmap, node.len, edit);
+    @memcpy(r.slots(), node.slots());
+    r.slots()[i] = x;
+    return Value.fromObj(r);
+}
+
+fn anodeCopyEdit(node: *value.ANode, count: u32, edit: u32) E!*value.ANode {
+    const r = try anodeCopy(node, count);
+    r.h.hash = edit;
+    return r;
+}
+
+fn cnodeEdit(hash: u32, kvs: []const Value, edit: u32) E!*value.CNode {
+    if (edit == 0) return cnode(hash, kvs);
+    const cap: u32 = @intCast(@max(kvs.len, kvs.len + 4));
+    const n = try heap.alloc(value.CNode, @as(usize, cap) * 8);
+    n.h.hash = edit;
+    n.h.aux = @intCast(@min(cap, std.math.maxInt(u16)));
+    n.hash = hash;
+    n.len = @intCast(kvs.len);
+    @memcpy(n.slots(), kvs);
+    return n;
+}
+
+fn singleEdit(shift: u32, h: u32, k: Value, x: Value, edit: u32) E!Value {
+    var added = false;
+    return nodeAssocEdit(Value.fromObj(try hnodeEdit(0, 0, edit)), shift, h, k, x, &added, edit);
+}
+
+fn createNodeEdit(shift: u32, k1: Value, v1: Value, h2: u32, k2: Value, v2: Value, edit: u32) E!Value {
+    const h1 = try eq.hasheq(k1);
+    if (h1 == h2) return Value.fromObj(try cnodeEdit(h1, &.{ k1, v1, k2, v2 }, edit));
+    var added = false;
+    const e = Value.fromObj(try hnodeEdit(0, 0, edit));
+    const a = try nodeAssocEdit(e, shift, h1, k1, v1, &added, edit);
+    return nodeAssocEdit(a, shift, h2, k2, v2, &added, edit);
+}
+
+fn toArrayNodeEdit(node: *value.HNode, shift: u32, h: u32, k: Value, x: Value, edit: u32) E!Value {
+    std.debug.assert(@popCount(node.bitmap) >= 16);
+    const r = try heap.alloc(value.ANode, 0);
+    r.h.hash = edit;
+    r.nodes = [_]Value{.nil} ** 32;
+    const s = node.slots();
+    var j: usize = 0;
+    for (0..32) |b| {
+        if (node.bitmap & (@as(u32, 1) << @intCast(b)) == 0) continue;
+        r.nodes[b] = if (s[j] == .unbound) s[j + 1] else try singleEdit(shift + 5, try eq.hasheq(s[j]), s[j], s[j + 1], edit);
+        @import("gc.zig").writeBarrier(@intFromPtr(r));
+        j += 2;
+    }
+    r.nodes[mask(h, shift)] = try singleEdit(shift + 5, h, k, x, edit);
+    @import("gc.zig").writeBarrier(@intFromPtr(r));
+    r.count = @popCount(node.bitmap) + 1;
+    return Value.fromObj(r);
+}
+
+fn anodeAssocEdit(nv: Value, shift: u32, h: u32, k: Value, x: Value, added: *bool, edit: u32) E!Value {
+    const node = nv.as(value.ANode);
+    const i = mask(h, shift);
+    const child = node.nodes[i];
+    if (child == .nil) {
+        added.* = true;
+        const c = try singleEdit(shift + 5, h, k, x, edit);
+        if (edit != 0 and node.h.hash == edit) {
+            node.nodes[i] = c;
+            node.count += 1;
+            @import("gc.zig").writeBarrier(@intFromPtr(node));
+            return nv;
+        }
+        const r = try anodeCopyEdit(node, node.count + 1, edit);
+        r.nodes[i] = c;
+        return Value.fromObj(r);
+    }
+    const n = try nodeAssocEdit(child, shift + 5, h, k, x, added, edit);
+    if (n == child) return nv;
+    if (edit != 0 and node.h.hash == edit) {
+        node.nodes[i] = n;
+        @import("gc.zig").writeBarrier(@intFromPtr(node));
+        return nv;
+    }
+    const r = try anodeCopyEdit(node, node.count, edit);
+    r.nodes[i] = n;
+    return Value.fromObj(r);
+}
+
+fn cnodeAssocEdit(nv: Value, shift: u32, h: u32, k: Value, x: Value, added: *bool, edit: u32) E!Value {
+    const node = nv.as(value.CNode);
+    if (h == node.hash) {
+        const s = node.slots();
+        var i: usize = 0;
+        while (i < s.len) : (i += 2) {
+            if (try eq.equiv(s[i], k)) {
+                if (s[i + 1] == x) return nv;
+                if (edit != 0 and node.h.hash == edit) {
+                    s[i + 1] = x;
+                    @import("gc.zig").writeBarrier(@intFromPtr(node));
+                    return nv;
+                }
+                const r = try cnodeEdit(node.hash, s, edit);
+                r.slots()[i + 1] = x;
+                return Value.fromObj(r);
+            }
+        }
+        added.* = true;
+        if (edit != 0 and node.h.hash == edit and node.len + 2 <= node.h.aux) {
+            const old_len = node.len;
+            node.len = old_len + 2;
+            const ns_ = node.slots();
+            ns_[old_len] = k;
+            ns_[old_len + 1] = x;
+            @import("gc.zig").writeBarrier(@intFromPtr(node));
+            return nv;
+        }
+        const cap: u32 = @intCast(s.len + 2 + (if (edit != 0) @as(usize, 4) else 0));
+        const r = try heap.alloc(value.CNode, @as(usize, cap) * 8);
+        r.h.hash = edit;
+        r.h.aux = @intCast(@min(cap, std.math.maxInt(u16)));
+        r.hash = node.hash;
+        r.len = @intCast(s.len + 2);
+        @memcpy(r.slots()[0..s.len], s);
+        r.slots()[s.len] = k;
+        r.slots()[s.len + 1] = x;
+        return Value.fromObj(r);
+    }
+    const wrap = try hnodeEdit(bitpos(node.hash, shift), 2, edit);
+    wrap.slots()[0] = .unbound;
+    wrap.slots()[1] = nv;
+    return nodeAssocEdit(Value.fromObj(wrap), shift, h, k, x, added, edit);
+}
+
+fn nodeAssocEdit(nv: Value, shift: u32, h: u32, k: Value, x: Value, added: *bool, edit: u32) E!Value {
+    if (nv.is(.cnode)) return cnodeAssocEdit(nv, shift, h, k, x, added, edit);
+    if (nv.is(.anode)) return anodeAssocEdit(nv, shift, h, k, x, added, edit);
+    const node = nv.as(value.HNode);
+    const bit = bitpos(h, shift);
+    const idx = 2 * bitIndex(node.bitmap, bit);
+    const s = node.slots();
+    if (node.bitmap & bit != 0) {
+        const key = s[idx];
+        const val = s[idx + 1];
+        if (key == .unbound) {
+            const n = try nodeAssocEdit(val, shift + 5, h, k, x, added, edit);
+            if (n == val) return nv;
+            return hnodeSetEdit(node, idx + 1, n, edit);
+        }
+        if (key == k or try eq.equiv(k, key)) {
+            if (x == val) return nv;
+            return hnodeSetEdit(node, idx + 1, x, edit);
+        }
+        added.* = true;
+        const child = try createNodeEdit(shift + 5, key, val, h, k, x, edit);
+        if (edit != 0 and node.h.hash == edit) {
+            s[idx] = .unbound;
+            s[idx + 1] = child;
+            @import("gc.zig").writeBarrier(@intFromPtr(node));
+            return nv;
+        }
+        const r = try hnodeSetEdit(node, idx, .unbound, edit);
+        r.as(value.HNode).slots()[idx + 1] = child;
+        return r;
+    }
+    if (@popCount(node.bitmap) >= 16) {
+        added.* = true;
+        return toArrayNodeEdit(node, shift, h, k, x, edit);
+    }
+    added.* = true;
+    if (edit != 0 and node.h.hash == edit and node.len + 2 <= node.h.aux) {
+        const old_len = node.len;
+        node.bitmap |= bit;
+        node.len = old_len + 2;
+        const rs = node.slots();
+        if (idx < old_len) std.mem.copyBackwards(Value, rs[idx + 2 .. old_len + 2], rs[idx..old_len]);
+        rs[idx] = k;
+        rs[idx + 1] = x;
+        @import("gc.zig").writeBarrier(@intFromPtr(node));
+        return nv;
+    }
+    const r = try hnodeEdit(node.bitmap | bit, node.len + 2, edit);
+    const rs = r.slots();
+    @memcpy(rs[0..idx], s[0..idx]);
+    rs[idx] = k;
+    rs[idx + 1] = x;
+    @memcpy(rs[idx + 2 ..], s[idx..]);
+    return Value.fromObj(r);
+}
+
+fn nodeDissocEdit(nv: Value, shift: u32, h: u32, k: Value, edit: u32) E!Value {
+    if (nv.is(.cnode)) {
+        const node = nv.as(value.CNode);
+        const s = node.slots();
+        var i: usize = 0;
+        while (i < s.len) : (i += 2) {
+            if (try eq.equiv(s[i], k)) {
+                if (s.len == 2) return .nil;
+                if (edit != 0 and node.h.hash == edit) {
+                    const last = s.len - 2;
+                    std.mem.copyForwards(Value, s[i..last], s[i + 2 ..]);
+                    s[last] = .nil;
+                    s[last + 1] = .nil;
+                    node.len = @intCast(last);
+                    return nv;
+                }
+                const r = try cnodeEdit(node.hash, s[0..0], edit);
+                _ = r;
+                return nodeDissoc(nv, shift, h, k);
+            }
+        }
+        return nv;
+    }
+    if (nv.is(.anode)) {
+        const node = nv.as(value.ANode);
+        const i = mask(h, shift);
+        const child = node.nodes[i];
+        if (child == .nil) return nv;
+        const n = try nodeDissocEdit(child, shift + 5, h, k, edit);
+        if (n == child) return nv;
+        if (n != .nil) {
+            if (edit != 0 and node.h.hash == edit) {
+                node.nodes[i] = n;
+                return nv;
+            }
+            const r = try anodeCopyEdit(node, node.count, edit);
+            r.nodes[i] = n;
+            return Value.fromObj(r);
+        }
+        if (node.count <= 8) return pack(node, i);
+        if (edit != 0 and node.h.hash == edit) {
+            node.nodes[i] = .nil;
+            node.count -= 1;
+            return nv;
+        }
+        const r = try anodeCopyEdit(node, node.count - 1, edit);
+        r.nodes[i] = .nil;
+        return Value.fromObj(r);
+    }
+    const node = nv.as(value.HNode);
+    const bit = bitpos(h, shift);
+    if (node.bitmap & bit == 0) return nv;
+    const idx = 2 * bitIndex(node.bitmap, bit);
+    const s = node.slots();
+    if (s[idx] == .unbound) {
+        const n = try nodeDissocEdit(s[idx + 1], shift + 5, h, k, edit);
+        if (n == s[idx + 1]) return nv;
+        if (n != .nil) return hnodeSetEdit(node, idx + 1, n, edit);
+        if (node.bitmap == bit) return .nil;
+        if (edit != 0 and node.h.hash == edit) {
+            const last = node.len - 2;
+            std.mem.copyForwards(Value, s[idx..last], s[idx + 2 ..]);
+            s[last] = .nil;
+            s[last + 1] = .nil;
+            node.bitmap ^= bit;
+            node.len = last;
+            return nv;
+        }
+        return removePair(node, bit, idx);
+    }
+    if (s[idx] == k or try eq.equiv(k, s[idx])) {
+        if (node.bitmap == bit) return .nil;
+        if (edit != 0 and node.h.hash == edit) {
+            const last = node.len - 2;
+            std.mem.copyForwards(Value, s[idx..last], s[idx + 2 ..]);
+            s[last] = .nil;
+            s[last + 1] = .nil;
+            node.bitmap ^= bit;
+            node.len = last;
+            return nv;
+        }
+        return removePair(node, bit, idx);
+    }
+    return nv;
+}
+
+pub fn hmAssocEdit(v: Value, k: Value, x: Value, edit: u32) E!Value {
+    if (edit == 0) return hmAssoc(v, k, x);
+    const m = v.as(value.HashMap);
+    if (k == .nil) {
+        if (m.has_nil and m.nil_val == x) return v;
+        if (m.h.hash == edit) {
+            if (!m.has_nil) m.count += 1;
+            m.has_nil = true;
+            m.nil_val = x;
+            @import("gc.zig").writeBarrier(@intFromPtr(m));
+            return v;
+        }
+        const r = (try newHashMap(if (m.has_nil) m.count else m.count + 1, m.root, true, x, m.meta)).as(value.HashMap);
+        r.h.hash = edit;
+        return Value.fromObj(r);
+    }
+    var added = false;
+    const root = if (m.root == .nil) Value.fromObj(try hnodeEdit(0, 0, edit)) else m.root;
+    const h = try eq.hasheq(k);
+    const r = try nodeAssocEdit(root, 0, h, k, x, &added, edit);
+    if (m.h.hash == edit) {
+        m.root = r;
+        if (added) m.count += 1;
+        @import("gc.zig").writeBarrier(@intFromPtr(m));
+        return v;
+    }
+    if (r == m.root and !added) return v;
+    const nm = (try newHashMap(if (added) m.count + 1 else m.count, r, m.has_nil, m.nil_val, m.meta)).as(value.HashMap);
+    nm.h.hash = edit;
+    return Value.fromObj(nm);
+}
+
+pub fn hmDissocEdit(v: Value, k: Value, edit: u32) E!Value {
+    if (edit == 0) return hmDissoc(v, k);
+    const m = v.as(value.HashMap);
+    if (k == .nil) {
+        if (!m.has_nil) return v;
+        if (m.h.hash == edit) {
+            m.count -= 1;
+            m.has_nil = false;
+            m.nil_val = .nil;
+            return v;
+        }
+        const nm = (try newHashMap(m.count - 1, m.root, false, .nil, m.meta)).as(value.HashMap);
+        nm.h.hash = edit;
+        return Value.fromObj(nm);
+    }
+    if (m.root == .nil) return v;
+    const h = try eq.hasheq(k);
+    const existed = (try nodeFind(m.root, h, k)) != null;
+    if (!existed) return v;
+    const r = try nodeDissocEdit(m.root, 0, h, k, edit);
+    if (m.h.hash == edit) {
+        m.root = r;
+        m.count -= 1;
+        return v;
+    }
+    const nm = (try newHashMap(m.count - 1, r, m.has_nil, m.nil_val, m.meta)).as(value.HashMap);
+    nm.h.hash = edit;
+    return Value.fromObj(nm);
+}
+
+pub fn mapAssocEdit(v: Value, k: Value, x: Value, edit: u32) E!Value {
+    if (edit == 0) return mapAssoc(v, k, x);
+    switch (v.obj().tag) {
+        .hash_map => return hmAssocEdit(v, k, x, edit),
+        .shape_map => {
+            const am = try shapeToArrayMap(v.as(value.ShapeMap), 0, edit);
+            return mapAssocEdit(Value.fromObj(am), k, x, edit);
+        },
+        .array_map => {
+            const m = v.as(value.ArrayMap);
+            if (try amIndex(m, k)) |i| {
+                if (m.kvs()[i + 1] == x) return v;
+                if (m.h.hash == edit) {
+                    m.kvs()[i + 1] = x;
+                    @import("gc.zig").writeBarrier(@intFromPtr(m));
+                    return v;
+                }
+                const r = try heap.alloc(value.ArrayMap, 2 * array_map_entries_max * 8);
+                r.h.hash = edit;
+                r.h.aux = 2 * array_map_entries_max;
+                r.len = m.len;
+                r.meta = m.meta;
+                @memcpy(r.kvs(), m.kvs());
+                r.kvs()[i + 1] = x;
+                return Value.fromObj(r);
+            }
+            if (m.len >= 2 * array_map_entries_max) {
+                var h = (try newHashMap(0, .nil, false, .nil, m.meta)).as(value.HashMap);
+                h.h.hash = edit;
+                var hv = Value.fromObj(h);
+                const kvs = m.kvs();
+                var i: usize = 0;
+                while (i < kvs.len) : (i += 2) hv = try hmAssocEdit(hv, kvs[i], kvs[i + 1], edit);
+                return hmAssocEdit(hv, k, x, edit);
+            }
+            if (m.h.hash == edit and m.len + 2 <= m.h.aux) {
+                const old_len = m.len;
+                m.len = old_len + 2;
+                m.kvs()[old_len] = k;
+                m.kvs()[old_len + 1] = x;
+                @import("gc.zig").writeBarrier(@intFromPtr(m));
+                return v;
+            }
+            const r = try heap.alloc(value.ArrayMap, 2 * array_map_entries_max * 8);
+            r.h.hash = edit;
+            r.h.aux = 2 * array_map_entries_max;
+            r.len = m.len + 2;
+            r.meta = m.meta;
+            @memcpy(r.kvs()[0..m.len], m.kvs());
+            r.kvs()[m.len] = k;
+            r.kvs()[m.len + 1] = x;
+            return Value.fromObj(r);
+        },
+        .sorted_map => return smAssoc(v, k, x),
+        else => unreachable,
+    }
+}
+
+pub fn mapDissocEdit(v: Value, k: Value, edit: u32) E!Value {
+    if (edit == 0) return mapDissoc(v, k);
+    switch (v.obj().tag) {
+        .hash_map => return hmDissocEdit(v, k, edit),
+        .shape_map => {
+            const am = try shapeToArrayMap(v.as(value.ShapeMap), 0, edit);
+            return mapDissocEdit(Value.fromObj(am), k, edit);
+        },
+        .array_map => {
+            const m = v.as(value.ArrayMap);
+            const i = (try amIndex(m, k)) orelse return v;
+            if (m.h.hash == edit) {
+                const last = m.len - 2;
+                const kvs = m.kvs();
+                std.mem.copyForwards(Value, kvs[i..last], kvs[i + 2 ..]);
+                kvs[last] = .nil;
+                kvs[last + 1] = .nil;
+                m.len = last;
+                return v;
+            }
+            return amDissoc(v, k);
+        },
+        .sorted_map => return smDissoc(v, k),
+        else => unreachable,
+    }
+}
+
+/// Clear transient edit metadata on the root collection header when persistent! seals it.
+pub fn sealEdit(v: Value) void {
+    if (!v.isObj()) return;
+    switch (v.obj().tag) {
+        .array_map, .hash_map => {
+            v.obj().hash = 0;
+            v.obj().flags &= ~value.flag_hashed;
+            v.obj().aux = 0;
+        },
+        .hash_set => {
+            v.obj().hash = 0;
+            v.obj().flags &= ~value.flag_hashed;
+            sealEdit(v.as(value.HashSet).map);
+        },
+        else => {},
+    }
+}
+
+pub fn setConjEdit(v: Value, x: Value, edit: u32) E!Value {
+    if (edit == 0) return setConj(v, x);
+    const s = v.as(value.HashSet);
+    if (try mapFind(s.map, x) != null) return v;
+    const nm = try mapAssocEdit(s.map, x, x, edit);
+    if (s.h.hash == edit) {
+        s.map = nm;
+        @import("gc.zig").writeBarrier(@intFromPtr(s));
+        return v;
+    }
+    const ns_ = (try setFromMap(nm, s.meta)).as(value.HashSet);
+    ns_.h.hash = edit;
+    return Value.fromObj(ns_);
+}
+
+pub fn setDisjEdit(v: Value, x: Value, edit: u32) E!Value {
+    if (edit == 0) return setDisj(v, x);
+    const s = v.as(value.HashSet);
+    const nm = try mapDissocEdit(s.map, x, edit);
+    if (nm == s.map and s.h.hash != edit) return v;
+    if (s.h.hash == edit) {
+        s.map = nm;
+        @import("gc.zig").writeBarrier(@intFromPtr(s));
+        return v;
+    }
+    const ns_ = (try setFromMap(nm, s.meta)).as(value.HashSet);
+    ns_.h.hash = edit;
+    return Value.fromObj(ns_);
+}
+
 // ---------------------------------------------------------------- maps, generic
 
 pub fn isMap(v: Value) bool {
     const t = v.tag() orelse return false;
-    return t == .array_map or t == .hash_map or t == .sorted_map;
+    return t == .array_map or t == .shape_map or t == .hash_map or t == .sorted_map;
 }
 
 pub fn mapCount(v: Value) u64 {
     return switch (v.obj().tag) {
         .array_map => v.as(value.ArrayMap).len / 2,
+        .shape_map => v.as(value.ShapeMap).shape.len,
         .hash_map => v.as(value.HashMap).count,
         .sorted_map => v.as(value.SortedMap).len / 2,
         else => unreachable,
@@ -727,6 +1335,11 @@ pub fn mapFind(v: Value, k: Value) E!?*Value {
             const m = v.as(value.ArrayMap);
             const i = (try amIndex(m, k)) orelse return null;
             return &m.kvs()[i + 1];
+        },
+        .shape_map => {
+            const m = v.as(value.ShapeMap);
+            const i = (try shapeIndex(m.shape, k)) orelse return null;
+            return &m.vals()[i];
         },
         .hash_map => return hmFind(v.as(value.HashMap), k),
         .sorted_map => {
@@ -746,6 +1359,7 @@ pub fn mapGet(v: Value, k: Value, nf: Value) E!Value {
 pub fn mapAssoc(v: Value, k: Value, x: Value) E!Value {
     return switch (v.obj().tag) {
         .array_map => amAssoc(v, k, x),
+        .shape_map => shapeAssoc(v, k, x),
         .hash_map => hmAssoc(v, k, x),
         .sorted_map => smAssoc(v, k, x),
         else => unreachable,
@@ -755,6 +1369,7 @@ pub fn mapAssoc(v: Value, k: Value, x: Value) E!Value {
 pub fn mapDissoc(v: Value, k: Value) E!Value {
     return switch (v.obj().tag) {
         .array_map => amDissoc(v, k),
+        .shape_map => shapeDissoc(v, k),
         .hash_map => hmDissoc(v, k),
         .sorted_map => smDissoc(v, k),
         else => unreachable,
@@ -764,6 +1379,7 @@ pub fn mapDissoc(v: Value, k: Value) E!Value {
 pub fn mapMeta(v: Value) Value {
     return switch (v.obj().tag) {
         .array_map => v.as(value.ArrayMap).meta,
+        .shape_map => v.as(value.ShapeMap).meta,
         .hash_map => v.as(value.HashMap).meta,
         .sorted_map => v.as(value.SortedMap).meta,
         else => unreachable,
@@ -773,6 +1389,10 @@ pub fn mapMeta(v: Value) Value {
 pub fn withMetaMap(v: Value, meta: Value) E!Value {
     switch (v.obj().tag) {
         .array_map => return arrayMap(v.as(value.ArrayMap).kvs(), meta),
+        .shape_map => {
+            const m = v.as(value.ShapeMap);
+            return shapeMap(m.shape, m.vals(), meta);
+        },
         .hash_map => {
             const m = v.as(value.HashMap);
             return newHashMap(m.count, m.root, m.has_nil, m.nil_val, meta);
@@ -791,6 +1411,18 @@ pub fn withMetaMap(v: Value, meta: Value) E!Value {
 pub fn mapKvs(v: Value) E![]Value {
     switch (v.obj().tag) {
         .array_map => return v.as(value.ArrayMap).kvs(),
+        .shape_map => {
+            const m = v.as(value.ShapeMap);
+            const n = m.shape.len;
+            const p: [*]Value = @ptrCast(@alignCast(try heap.bytes(@as(usize, n) * 16)));
+            const ks = m.shape.keys();
+            const vs = m.vals();
+            for (0..n) |i| {
+                p[2 * i] = ks[i];
+                p[2 * i + 1] = vs[i];
+            }
+            return p[0 .. 2 * n];
+        },
         .sorted_map => return v.as(value.SortedMap).kvs(),
         .hash_map => {
             const n = v.as(value.HashMap).count;
@@ -817,9 +1449,11 @@ const Fill = struct {
 /// A map from key,val slots, as {} and hash-map build them: an array map
 /// up to 8 entries unless hash is set. Later duplicates win.
 pub fn mapFromKvs(kvs: []const Value, hash: bool) E!Value {
+    const edit = newEdit();
     var m = if (hash) empty_hash_map else empty_map;
     var i: usize = 0;
-    while (i < kvs.len) : (i += 2) m = try mapAssoc(m, kvs[i], kvs[i + 1]);
+    while (i < kvs.len) : (i += 2) m = try mapAssocEdit(m, kvs[i], kvs[i + 1], edit);
+    sealEdit(m);
     return m;
 }
 
@@ -846,8 +1480,10 @@ pub fn setDisj(v: Value, x: Value) E!Value {
 }
 
 pub fn setFrom(items: []const Value) E!Value {
+    const edit = newEdit();
     var s = empty_set;
-    for (items) |x| s = try setConj(s, x);
+    for (items) |x| s = try setConjEdit(s, x, edit);
+    sealEdit(s);
     return s;
 }
 

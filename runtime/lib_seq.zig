@@ -36,7 +36,10 @@ fn mapStep(ls: *value.LazySeq) E!Value {
         const ch = (try seq.chunkFirst(s)).as(value.Chunk);
         const vals = ch.vals();
         const out: [*]Value = @ptrCast(@alignCast(try heap.bytes(vals.len * 8)));
-        for (vals, 0..) |x, i| out[i] = try eval.call(f, &.{x});
+        for (vals, 0..) |x, i| {
+            out[i] = try eval.call(f, &.{x});
+            @import("gc.zig").writeBarrier(@intFromPtr(out));
+        }
         const more = try seq.lazy(mapStep, f, try seq.chunkRest(s), .nil);
         return seq.chunkedCons(try seq.chunkOwned(out[0..vals.len]), more);
     }
@@ -88,6 +91,7 @@ fn filterStep(ls: *value.LazySeq) E!Value {
             for (vals) |x| {
                 if ((try eval.call(pred, &.{x})).truthy() == keep) {
                     out[n] = x;
+                    @import("gc.zig").writeBarrier(@intFromPtr(out));
                     n += 1;
                 }
             }

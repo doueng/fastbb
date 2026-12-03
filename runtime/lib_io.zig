@@ -11,6 +11,7 @@ const num = @import("num.zig");
 const heap = @import("heap.zig");
 const err = @import("err.zig");
 const coll = @import("coll.zig");
+const seq = @import("seq.zig");
 const ns = @import("ns.zig");
 const str = @import("str.zig");
 const rt = @import("rt.zig");
@@ -90,7 +91,62 @@ fn src(v: Value) E!*value.Record {
 }
 
 fn bytesOfArray(arr: Value, n: usize, b: *str.Builder) E!void {
-    for (arr.as(value.Array).items()[0..n]) |x| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(@import("num.zig").longOf(x)))))});
+    const a = arr.as(value.Array);
+    if (a.kind == 2) {
+        try b.append(a.bytes()[0..n]);
+        return;
+    }
+    const lib_arr = @import("lib_arr.zig");
+    for (0..n) |i| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(try num.toLong(try lib_arr.getElem(a, i))))))});
+}
+
+/// Unwrap BufferedInputStream/FileInputStream/StdinStream to its open OS fd, if any.
+fn nativeFdOf(stream: Value) ?std.posix.fd_t {
+    var cur = stream;
+    var depth: u32 = 0;
+    while (cur.is(.record) and depth < 8) : (depth += 1) {
+        const r = cur.as(value.Record);
+        const cname = r.class.name.as(value.Str).bytes();
+        if (r.len == 1 and std.mem.eql(u8, cname, "java.io.BufferedInputStream")) {
+            cur = r.fields()[0];
+            continue;
+        }
+        if (r.len == 4 and std.mem.eql(u8, cname, "java.io.FileInputStream")) {
+            const fv = r.fields()[3];
+            if (fv.is(.volatile_)) {
+                const v = fv.as(value.Volatile).val;
+                if (v.isFix() and v.fix() >= 0) return @intCast(v.fix());
+            }
+            return null;
+        }
+        if (r.len == 1 and std.mem.eql(u8, cname, "java.io.FileInputStream$Stdin")) {
+            const fv = r.fields()[0];
+            if (fv.is(.volatile_)) {
+                const v = fv.as(value.Volatile).val;
+                if (v.isFix() and v.fix() >= 0) return @intCast(v.fix());
+            }
+            return null;
+        }
+        return null;
+    }
+    return null;
+}
+
+/// NEON/SIMD scan for '\n' in s starting at from.
+inline fn findNewline(s: []const u8, from: usize) ?usize {
+    var i = from;
+    const Vec = @Vector(16, u8);
+    const nl: Vec = @splat('\n');
+    while (i + 16 <= s.len) : (i += 16) {
+        const chunk: Vec = s[i..][0..16].*;
+        const eq = chunk == nl;
+        const mask = @as(u16, @bitCast(eq));
+        if (mask != 0) return i + @ctz(mask);
+    }
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '\n') return i;
+    }
+    return null;
 }
 
 /// Pull more text into source r: one chunk, or everything left when all.
@@ -104,11 +160,24 @@ fn pull(r: *value.Record, all: bool) E!bool {
     var b = str.Builder{};
     if (all) try b.append(t) else try b.append(t[p..]);
     var got = false;
-    if (more.isFix()) {
+    const direct_fd: ?std.posix.fd_t = if (more.isFix()) @intCast(more.fix()) else nativeFdOf(more);
+    if (direct_fd) |fd| {
         @import("ns_image.zig").effect();
+        const fiber = @import("lib_fiber.zig");
+        const lp = @import("lib_proc.zig");
         var buf: [65536]u8 = undefined;
         while (true) {
-            const n = std.posix.read(0, &buf) catch 0;
+            if (fiber.live > 0 or lp.hasWork()) {
+                _ = try fiber.park(0, fd, std.posix.POLL.IN, -1);
+            }
+            const n = rt.readFd(fd, &buf) catch |e| switch (e) {
+                error.WouldBlock => {
+                    _ = try fiber.park(0, fd, std.posix.POLL.IN, -1);
+                    continue;
+                },
+                error.Closed => return err.throwf(.IOException, "Stream Closed", .{}),
+                else => 0,
+            };
             if (n == 0) {
                 r.fields()[2] = .nil;
                 break;
@@ -120,13 +189,12 @@ fn pull(r: *value.Record, all: bool) E!bool {
     } else if (all and (try rt.objMethod(more, "readAllBytes")) != null) {
         const f = (try rt.objMethod(more, "readAllBytes")).?;
         const bytes = try rt.callObjMethod(f, more, &.{});
-        try bytesOfArray(bytes, bytes.as(value.Array).items().len, &b);
+        try bytesOfArray(bytes, bytes.as(value.Array).len, &b);
         r.fields()[2] = .nil;
         got = true;
     } else {
         const f = (try rt.objMethod(more, "read")) orelse return err.throwf(.IllegalStateException, "stream has no read", .{});
-        const zeros = [_]u8{0} ** 8192;
-        const arr = try lib_str.byteArray(&zeros);
+        const arr = Value.fromObj(try @import("lib_arr.zig").alloc(.byte, 8192));
         // read(b, off, len): every InputStream has it, a proxy's too.
         const n = @import("num.zig").longOf(try rt.callObjMethod(f, more, &.{ arr, Value.makeFix(0), Value.makeFix(8192) }));
         if (n < 0) {
@@ -141,6 +209,7 @@ fn pull(r: *value.Record, all: bool) E!bool {
         setPos(r, 0);
     }
     r.fields()[0] = try b.toValue();
+    @import("gc.zig").writeBarrier(@intFromPtr(r));
     return got or r.fields()[2] != .nil;
 }
 
@@ -151,7 +220,7 @@ fn need(r: *value.Record, n: usize) E!void {
 
 /// Source r with a newline past its position, or all there is.
 fn needLine(r: *value.Record) E!void {
-    while (std.mem.indexOfScalarPos(u8, text(r), pos(r), '\n') == null) if (!try pull(r, false)) return;
+    while (findNewline(text(r), pos(r)) == null) if (!try pull(r, false)) return;
 }
 
 /// Source r with all its text read in.
@@ -178,7 +247,7 @@ pub fn readLine(v: Value) E!Value {
     const t = text(r);
     const p = pos(r);
     if (p >= t.len) return .nil;
-    const nl = std.mem.indexOfScalarPos(u8, t, p, '\n') orelse t.len;
+    const nl = findNewline(t, p) orelse t.len;
     var end = nl;
     if (end > p and t[end - 1] == '\r') end -= 1;
     setPos(r, if (nl < t.len) nl + 1 else t.len);
@@ -241,11 +310,12 @@ pub fn method(target: Value, name: []const u8, args: []Value) E!?Value {
         // read(char[] buf[, off, len]): the count read, -1 at the end. Past
         // the first char it takes only what is buffered, so it never waits
         // to fill buf, as Java's does not.
-        const buf = args[0].as(value.Array).items();
+        const arr = args[0].as(value.Array);
         const off: usize = if (args.len == 3) @intCast(@max(0, try num.toLong(args[1]))) else 0;
-        const len: usize = if (args.len == 3) @intCast(@max(0, try num.toLong(args[2]))) else buf.len;
-        if (off + len > buf.len) return err.throwf(.IndexOutOfBoundsException, "off {d}, len {d}, length {d}", .{ off, len, buf.len });
+        const len: usize = if (args.len == 3) @intCast(@max(0, try num.toLong(args[2]))) else arr.len;
+        if (off + len > arr.len) return err.throwf(.IndexOutOfBoundsException, "off {d}, len {d}, length {d}", .{ off, len, arr.len });
         if (len == 0) return Value.makeFix(0);
+        const lib_arr = @import("lib_arr.zig");
         var k: usize = 0;
         while (k < len) : (k += 1) {
             if (k > 0) {
@@ -254,7 +324,11 @@ pub fn method(target: Value, name: []const u8, args: []Value) E!?Value {
             }
             const c = try readChar(target);
             if (num.longOf(c) < 0) break;
-            buf[off + k] = Value.makeChar(@intCast(num.longOf(c)));
+            if (arr.kind == 3) {
+                arr.chars()[off + k] = @truncate(@as(u32, @intCast(num.longOf(c))));
+            } else {
+                _ = try lib_arr.setElem(arr, off + k, Value.makeChar(@intCast(num.longOf(c))));
+            }
         }
         return if (k == 0) Value.makeFix(-1) else Value.makeFix(@intCast(k));
     }
@@ -407,11 +481,27 @@ fn readerRest(args: []Value) E!Value {
     return str.fromBytes(t[p..]);
 }
 
+fn lineSeqStep(ls: *value.LazySeq) E!Value {
+    const rdr = ls.a;
+    const line = if (isReader(rdr)) try readLine(rdr) else try @import("interop.zig").callMethod(rdr, "readLine", &.{});
+    if (line == .nil) return .nil;
+    return coll.cons(line, try seq.lazy(lineSeqStep, rdr, .nil, .nil));
+}
+
+fn lineSeqF(args: []Value) E!Value {
+    try arity(args, 1, 1, "line-seq");
+    const rdr = args[0];
+    const line = if (isReader(rdr)) try readLine(rdr) else try @import("interop.zig").callMethod(rdr, "readLine", &.{});
+    if (line == .nil) return .nil;
+    return coll.cons(line, try seq.lazy(lineSeqStep, rdr, .nil, .nil));
+}
+
 pub const entries = [_]Entry{
     .{ .name = "reader-rest*", .f = readerRest, .internal = true },
     .{ .name = "edn-read-string*", .f = ednReadString, .internal = true },
     .{ .name = "edn-read*", .f = ednRead, .internal = true },
     .{ .name = "read-line", .f = readLineF },
+    .{ .name = "line-seq", .f = lineSeqF },
     .{ .name = "read", .f = readF },
     .{ .name = "read+string", .f = readPlusString },
     .{ .name = "string-reader*", .f = stringReaderF, .internal = true },

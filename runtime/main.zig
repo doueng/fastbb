@@ -280,6 +280,33 @@ fn reportUncaught() u8 {
             b.append("\nData:     ") catch return 1;
             printer.prStr(&b, e.data, true) catch {};
         }
+        if (e.trace != .nil and e.trace.is(.vector) and coll.vecCount(e.trace) > 0) {
+            b.append("\n\n----- Stack trace --------------------------------------------------------------\n") catch return 1;
+            const n = @min(coll.vecCount(e.trace), 16);
+            const k_ns = ns.kw("ns") catch return 1;
+            const k_name = ns.kw("name") catch return 1;
+            const k_file = ns.kw("file") catch return 1;
+            const k_line = ns.kw("line") catch return 1;
+            var i: u32 = 0;
+            while (i < n) : (i += 1) {
+                const fr = coll.vecNth(e.trace, i);
+                const fn_ns = coll.mapGet(fr, k_ns, .nil) catch .nil;
+                const fn_nm = coll.mapGet(fr, k_name, .nil) catch .nil;
+                const fn_fl = coll.mapGet(fr, k_file, .nil) catch .nil;
+                const fn_ln = coll.mapGet(fr, k_line, Value.makeFix(0)) catch Value.makeFix(0);
+                b.append(if (fn_ns.is(.string)) str.bytesOf(fn_ns) else "?") catch return 1;
+                b.byte('/') catch return 1;
+                b.append(if (fn_nm.is(.string)) str.bytesOf(fn_nm) else "fn") catch return 1;
+                b.append(" - ") catch return 1;
+                b.append(if (fn_fl.is(.string)) str.bytesOf(fn_fl) else "NO_SOURCE_PATH") catch return 1;
+                if (fn_ln.isFix() and fn_ln.fix() > 0) {
+                    var lbuf: [24]u8 = undefined;
+                    const ls = std.fmt.bufPrint(&lbuf, ":{d}", .{fn_ln.fix()}) catch "";
+                    b.append(ls) catch return 1;
+                }
+                b.byte('\n') catch return 1;
+            }
+        }
     } else {
         printer.prStr(&b, ex, true) catch {};
     }

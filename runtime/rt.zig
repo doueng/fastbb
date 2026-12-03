@@ -58,7 +58,7 @@ pub fn meta(v: Value) E!Value {
         .cons => v.as(value.Cons).meta,
         .lazy_seq => v.as(value.LazySeq).meta,
         .vector => v.as(value.Vector).meta,
-        .array_map, .hash_map, .sorted_map => coll.mapMeta(v),
+        .array_map, .shape_map, .hash_map, .sorted_map => coll.mapMeta(v),
         .hash_set => v.as(value.HashSet).meta,
         .sorted_set => v.as(value.SortedSet).meta,
         .fn_ => v.as(value.Fn).meta,
@@ -109,6 +109,7 @@ fn varMeta(v: *value.Var) E!Value {
     m = try coll.mapAssoc(m, try ns.kw("ns"), Value.fromObj(v.ns));
     m = try coll.mapAssoc(m, try ns.kw("name"), Value.fromObj(v.sym));
     v.meta = m;
+    @import("gc.zig").writeBarrier(@intFromPtr(v));
     return m;
 }
 
@@ -145,7 +146,7 @@ pub fn withMeta(v: Value, m: Value) E!Value {
             return Value.fromObj(r);
         },
         .map_entry => return withMeta(try coll.vectorFrom(&.{ coll.vecNth(v, 0), coll.vecNth(v, 1) }), m),
-        .array_map, .hash_map, .sorted_map => return coll.withMetaMap(v, m),
+        .array_map, .shape_map, .hash_map, .sorted_map => return coll.withMetaMap(v, m),
         .hash_set => return coll.setFromMap(v.as(value.HashSet).map, m),
         .sorted_set => return coll.sortedSet(v.as(value.SortedSet).map, m),
         .fn_ => {
@@ -333,7 +334,7 @@ pub fn classOf(v: Value) E!Value {
         .chunk => .ArrayChunk,
         .vector => .PersistentVector,
         .map_entry => .MapEntry,
-        .array_map => .PersistentArrayMap,
+        .array_map, .shape_map => .PersistentArrayMap,
         .hash_map => .PersistentHashMap,
         .hash_set => .PersistentHashSet,
         .sorted_map => .PersistentTreeMap,
@@ -578,7 +579,7 @@ pub fn invokeOther(f: Value, args: []Value) E!Value {
             if (args.len == 0 or args.len > 2) return argCount(args.len, if (f.is(.keyword)) "clojure.lang.Keyword" else "clojure.lang.Symbol");
             return get(args[0], f, if (args.len == 2) args[1] else .nil);
         },
-        .array_map, .hash_map, .sorted_map => {
+        .array_map, .shape_map, .hash_map, .sorted_map => {
             if (args.len == 0 or args.len > 2) return argCount(args.len, "clojure.lang.PersistentArrayMap");
             return coll.mapGet(f, args[0], if (args.len == 2) args[1] else .nil);
         },
@@ -638,7 +639,7 @@ fn notFn(f: Value) E {
 pub fn get(c: Value, k: Value, nf: Value) E!Value {
     if (!c.isObj()) return nf;
     switch (c.obj().tag) {
-        .array_map, .hash_map, .sorted_map => return coll.mapGet(c, k, nf),
+        .array_map, .shape_map, .hash_map, .sorted_map => return coll.mapGet(c, k, nf),
         .hash_set, .sorted_set => {
             const p = try coll.mapFind(eq.setMap(c), k);
             return if (p) |x| x.* else nf;
@@ -679,7 +680,7 @@ pub fn get(c: Value, k: Value, nf: Value) E!Value {
             const a = c.as(value.Array);
             const i = num.longOf(k);
             if (i < 0 or i >= a.len) return nf;
-            return a.items()[@intCast(i)];
+            return @import("lib_arr.zig").getElem(a, @intCast(i));
         },
         else => return nf,
     }

@@ -589,7 +589,17 @@ fn writeSeq(args: []Value) E!Value {
     }
     const a = try nonNull(try addrArg(args[0]));
     if (xs.is(.array)) {
-        for (xs.as(value.Array).items(), 0..) |x, i| try writeAt(a + i * width(c), c, x);
+        const arr = xs.as(value.Array);
+        if (c == .i64 and arr.kind == 1) {
+            if (arr.len > 0) @memcpy(@as([*]u8, @ptrFromInt(a))[0 .. arr.len * 8], arr.rawBytes()[0 .. arr.len * 8]);
+        } else if (c == .i32 and arr.kind == 5) {
+            if (arr.len > 0) @memcpy(@as([*]u8, @ptrFromInt(a))[0 .. arr.len * 4], arr.rawBytes()[0 .. arr.len * 4]);
+        } else if (c == .f64 and arr.kind == 4) {
+            if (arr.len > 0) @memcpy(@as([*]u8, @ptrFromInt(a))[0 .. arr.len * 8], arr.rawBytes()[0 .. arr.len * 8]);
+        } else {
+            const lib_arr = @import("lib_arr.zig");
+            for (0..arr.len) |i| try writeAt(a + i * width(c), c, try lib_arr.getElem(arr, i));
+        }
     } else if (xs.is(.vector)) {
         var i: u32 = 0;
         while (i < coll.vecCount(xs)) : (i += 1) try writeAt(a + i * width(c), c, coll.vecNth(xs, i));

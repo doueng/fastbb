@@ -157,27 +157,31 @@ pub fn newString(args: []Value) E!Value {
     // (chars off len).
     if (args[0].is(.array) and args.len <= 4) {
         const lib_str = @import("lib_str.zig");
+        const lib_arr = @import("lib_arr.zig");
         const a = args[0].as(value.Array);
         const has_range = args.len >= 3;
         const cs: lib_str.Charset = if (args.len == 2 or args.len == 4) try lib_str.charsetOf(args[args.len - 1]) else .utf8;
-        var items = a.items();
+        var off_u: usize = 0;
+        var len_u: usize = a.len;
         if (has_range) {
             const off = try num.toLong(args[1]);
             const len = try num.toLong(args[2]);
-            if (off < 0 or len < 0 or off + len > items.len)
-                return err.throwf(.IndexOutOfBoundsException, "offset {d}, count {d}, length {d}", .{ off, len, items.len });
-            items = items[@intCast(off)..@intCast(off + len)];
+            if (off < 0 or len < 0 or off + len > a.len)
+                return err.throwf(.IndexOutOfBoundsException, "offset {d}, count {d}, length {d}", .{ off, len, a.len });
+            off_u = @intCast(off);
+            len_u = @intCast(len);
         }
         if (a.kind == 3) {
             if (args.len == 2 or args.len == 4) return err.throwf(.IllegalArgumentException, "No matching ctor found for class java.lang.String", .{});
+            const chars = a.chars()[off_u .. off_u + len_u];
             var b = str.Builder{};
             // A surrogate pair joins into its code point; a lone one stays
             // a WTF-8 surrogate.
             var i: usize = 0;
-            while (i < items.len) : (i += 1) {
-                const c: u21 = items[i].char();
-                if (c >= 0xD800 and c <= 0xDBFF and i + 1 < items.len) {
-                    const lo: u21 = items[i + 1].char();
+            while (i < chars.len) : (i += 1) {
+                const c: u21 = chars[i];
+                if (c >= 0xD800 and c <= 0xDBFF and i + 1 < chars.len) {
+                    const lo: u21 = chars[i + 1];
                     if (lo >= 0xDC00 and lo <= 0xDFFF) {
                         try b.char(0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00));
                         i += 1;
@@ -188,8 +192,11 @@ pub fn newString(args: []Value) E!Value {
             }
             return str.fromBytes(b.slice());
         }
+        if (a.kind == 2) {
+            return lib_str.decode(a.bytes()[off_u .. off_u + len_u], cs);
+        }
         var b = str.Builder{};
-        for (items) |x| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(try num.toLong(x)))))});
+        for (off_u .. off_u + len_u) |k| try b.append(&.{@as(u8, @bitCast(@as(i8, @truncate(try num.toLong(try lib_arr.getElem(a, k))))))});
         return lib_str.decode(b.slice(), cs);
     }
     if (args.len == 1 and (args[0].is(.string) or (try rt.classOf(args[0])) == classes.val(.StringBuilder)))
@@ -228,6 +235,7 @@ pub fn construct(class: Value, args: []Value) E!Value {
             e.msg = msg;
             e.data = .nil;
             e.cause = cause;
+            e.trace = eval.captureTrace() catch .nil;
             return Value.fromObj(e);
         }
         if (c == classes.get(.String)) return newString(args);
@@ -338,8 +346,32 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
         // FileSystemException(file): the message is the file.
         if (is(method, "getFile") and classes.isa(e.class, classes.get(.FileSystemException))) return e.msg;
         if (is(method, "getData")) return e.data;
-        if (is(method, "getStackTrace")) return coll.empty_vector;
+        if (is(method, "getStackTrace")) {
+            if (e.trace != .nil and e.trace.is(.vector)) {
+                const n = coll.vecCount(e.trace);
+                const arr = try @import("lib_arr.zig").alloc(.object, n);
+                const items = arr.items();
+                for (0..n) |i| items[i] = coll.vecNth(e.trace, @intCast(i));
+                return Value.fromObj(arr);
+            }
+            return Value.fromObj(try @import("lib_arr.zig").alloc(.object, 0));
+        }
         if (is(method, "printStackTrace")) return .nil;
+    }
+    if (target.is(.shape_map)) {
+        // StackTraceElement methods on captured trace frame maps {:ns :name :file :line :col}.
+        if (is(method, "getClassName") and args.len == 0) {
+            if (try coll.mapFind(target, try ns.kw("ns"))) |v| return v.*;
+        }
+        if (is(method, "getMethodName") and args.len == 0) {
+            if (try coll.mapFind(target, try ns.kw("name"))) |v| return v.*;
+        }
+        if (is(method, "getFileName") and args.len == 0) {
+            if (try coll.mapFind(target, try ns.kw("file"))) |v| return v.*;
+        }
+        if (is(method, "getLineNumber") and args.len == 0) {
+            if (try coll.mapFind(target, try ns.kw("line"))) |v| return v.*;
+        }
     }
     if (target.is(.string) or target.is(.string_builder)) {
         if (try builtins.stringMethod(target, method, args)) |r| return r;
@@ -410,6 +442,7 @@ pub fn callMethod(target: Value, method: []const u8, args: []Value) E!Value {
     if (is(method, "bindRoot") and args.len == 1 and target.is(.var_)) {
         eval.varChanged(target.as(value.Var));
         target.as(value.Var).root = args[0];
+        @import("gc.zig").writeBarrier(@intFromPtr(target.as(value.Var)));
         return .nil;
     }
     if (is(method, "isMacro") and target.is(.var_)) return Value.bool_(target.as(value.Var).macro);

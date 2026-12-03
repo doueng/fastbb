@@ -133,6 +133,7 @@ fn sbAppend(sb: *value.StringBuilder, b: []const u8) E!void {
         if (sb.len > 0) @memcpy(p[0..sb.len], sb.buf.?[0..sb.len]);
         sb.buf = p;
         sb.cap = @intCast(cap);
+        @import("gc.zig").writeBarrier(@intFromPtr(sb));
     }
     @memcpy(sb.buf.?[sb.len .. sb.len + b.len], b);
     sb.len += @intCast(b.len);
@@ -831,10 +832,10 @@ pub fn encode(s: []const u8, cs: Charset) E!Value {
 
 /// A byte[] of bytes.
 pub fn byteArray(bytes: []const u8) E!Value {
-    const a = try heap.alloc(value.Array, bytes.len * 8);
+    const a = try heap.alloc(value.Array, bytes.len);
     a.kind = 2;
     a.len = @intCast(bytes.len);
-    for (bytes, 0..) |c, j| a.items()[j] = try num.makeByte(@bitCast(c));
+    if (bytes.len > 0) @memcpy(a.bytes(), bytes);
     return Value.fromObj(a);
 }
 
@@ -842,10 +843,12 @@ pub fn byteArray(bytes: []const u8) E!Value {
 pub fn bytesArg(v: Value) E![]const u8 {
     if (v.is(.string)) return str.bytesOf(v);
     if (!v.is(.array)) return err.throwf(.ClassCastException, "{s} cannot be cast to [B", .{try builtins.showValue(v)});
-    const items = v.as(value.Array).items();
-    const buf = try heap.bytes(items.len + 1);
-    for (items, 0..) |x, k| buf[k] = @bitCast(@as(i8, @truncate(try num.toLong(x))));
-    return buf[0..items.len];
+    const a = v.as(value.Array);
+    if (a.kind == 2) return a.bytes();
+    const lib_arr = @import("lib_arr.zig");
+    const buf = try heap.bytes(a.len + 1);
+    for (0..a.len) |k| buf[k] = @bitCast(@as(i8, @truncate(try num.toLong(try lib_arr.getElem(a, k)))));
+    return buf[0..a.len];
 }
 
 /// (base64-encode* bytes url? pad?): java.util.Base64's encoders.
@@ -1102,9 +1105,10 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
         return try b.toValue();
     }
     if (is(method, "toCharArray") and args.len == 0) {
-        const a = try builtins.callNative("char-array", &.{Value.makeFix(@intCast(sv.units))});
-        for (a.as(value.Array).items(), 0..) |*x, k| x.* = Value.makeChar(str.charAt(sv, @intCast(k)));
-        return a;
+        const a = try @import("lib_arr.zig").alloc(.char, sv.units);
+        const cs = a.chars();
+        for (0..sv.units) |k| cs[k] = @truncate(str.charAt(sv, @intCast(k)));
+        return Value.fromObj(a);
     }
     if (is(method, "getChars") and args.len == 4) {
         // getChars(srcBegin, srcEnd, char[] dst, dstBegin), in UTF-16 units.
@@ -1112,11 +1116,18 @@ pub fn stringMethod(target: Value, method: []const u8, args: []Value) E!?Value {
         const to = try num.toLong(args[1]);
         const at = try num.toLong(args[3]);
         if (!args[2].is(.array)) return err.throwf(.IllegalArgumentException, "getChars takes a char[]", .{});
-        const dst = args[2].as(value.Array).items();
+        const dst_arr = args[2].as(value.Array);
         if (from < 0 or to > sv.units or from > to) return err.throwf(.StringIndexOutOfBoundsException, "Range [{d}, {d}) out of bounds for length {d}", .{ from, to, sv.units });
-        if (at < 0 or at + (to - from) > dst.len) return err.throwf(.StringIndexOutOfBoundsException, "Range [{d}, {d} + {d}) out of bounds for length {d}", .{ at, at, to - from, dst.len });
-        var k: i64 = from;
-        while (k < to) : (k += 1) dst[@intCast(at + k - from)] = Value.makeChar(str.charAt(sv, @intCast(k)));
+        if (at < 0 or at + (to - from) > dst_arr.len) return err.throwf(.StringIndexOutOfBoundsException, "Range [{d}, {d} + {d}) out of bounds for length {d}", .{ at, at, to - from, dst_arr.len });
+        if (dst_arr.kind == 3) {
+            const cs = dst_arr.chars();
+            var k: i64 = from;
+            while (k < to) : (k += 1) cs[@intCast(at + k - from)] = @truncate(str.charAt(sv, @intCast(k)));
+        } else {
+            const lib_arr = @import("lib_arr.zig");
+            var k: i64 = from;
+            while (k < to) : (k += 1) _ = try lib_arr.setElem(dst_arr, @intCast(at + k - from), Value.makeChar(str.charAt(sv, @intCast(k))));
+        }
         return .nil;
     }
     if (is(method, "subSequence") and args.len == 2) {

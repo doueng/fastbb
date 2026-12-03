@@ -246,7 +246,7 @@ fn hooked(b: *B, v: Value, ctx: *Ctx) E!bool {
 
 fn prMeta(b: *B, v: Value, ctx: *Ctx) E!void {
     switch (v.obj().tag) {
-        .symbol, .list, .cons, .lazy_seq, .vector, .array_map, .hash_map, .sorted_map, .hash_set, .sorted_set => {},
+        .symbol, .list, .cons, .lazy_seq, .vector, .array_map, .shape_map, .hash_map, .sorted_map, .hash_set, .sorted_set => {},
         else => return,
     }
     const m = try rt.meta(v);
@@ -305,7 +305,7 @@ pub fn pr(b: *B, v: Value, ctx: *Ctx) E!void {
         .vector, .map_entry => return prSeq(b, v, "[", "]", ctx),
         .list, .cons, .lazy_seq, .chunked_cons, .arr_seq, .vec_seq, .str_seq, .range, .iter_seq => return prSeq(b, v, "(", ")", ctx),
         .hash_set, .sorted_set => return prSeq(b, v, "#{", "}", ctx),
-        .array_map, .hash_map, .sorted_map => return prMap(b, v, ctx),
+        .array_map, .shape_map, .hash_map, .sorted_map => return prMap(b, v, ctx),
         .record => {
             const r = v.as(value.Record);
             if (try @import("lib_host.zig").pr(b, v)) return;

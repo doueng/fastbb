@@ -24,6 +24,8 @@ const eval = @import("eval.zig");
 const memcap = @import("memcap.zig");
 
 pub var collections: u32 = 0;
+pub var minor_collections: u32 = 0;
+pub var major_collections: u32 = 0;
 pub var collect_ns: u64 = 0;
 /// Bytes idle collections gave back to the system (FBB_STATS).
 pub var released_bytes: usize = 0;
@@ -31,6 +33,18 @@ var on = false;
 /// limits.gc_budget_bytes_min, or FBB_GC_BUDGET_KB when set: a small
 /// budget collects often, so a test run finds a missing root fast.
 var budget_min: usize = limits.gc_budget_bytes_min;
+/// Young-generation (minor GC) allocation budget: 8 MB by default so short
+/// scripts never collect, while allocating workloads reclaim dead young
+/// objects in ~100 us and stay in cache with low RSS.
+var minor_budget_bytes: usize = 8 << 20;
+const remset_cap: usize = 65536;
+var remset: [*]usize = undefined;
+var remset_len: usize = 0;
+/// True when sticky marks from the last collection are valid for a minor GC.
+var gen_minor_ok: bool = false;
+var minor_since_major: u32 = 0;
+var old_live_after_major: usize = 0;
+var minor_live_added: usize = 0;
 /// The top of the evaluator thread's stack, set where that thread starts.
 pub var stack_hi: usize = 0;
 
@@ -58,7 +72,28 @@ pub fn init(heap_len: usize) !void {
         mark_cap = std.math.clamp(n, 1, mark_cap);
     }
     mark_stack = try heap.reserveTable(usize, mark_cap);
+    remset = try heap.reserveTable(usize, remset_cap);
     std.debug.assert(mark_cap > 0 and mark_len == 0);
+}
+
+/// Write barrier for sticky-mark-bit generational Immix: when an already-marked
+/// (old) object is mutated, record it in the remembered set so minor GC scans
+/// it for young pointers.
+pub inline fn writeBarrier(obj_addr: usize) void {
+    if (!gen_minor_ok) return;
+    if (obj_addr < heap.coll_lo or obj_addr >= heap.frontier) return;
+    if (heap.testBit(heap.mark_bits, heap.granuleOf(obj_addr))) {
+        addRemset(obj_addr);
+    }
+}
+
+noinline fn addRemset(obj_addr: usize) void {
+    if (remset_len >= remset_cap) {
+        gen_minor_ok = false;
+        return;
+    }
+    remset[remset_len] = obj_addr;
+    remset_len += 1;
 }
 
 /// Collect from now on: after boot, with stack_hi set.
@@ -68,8 +103,12 @@ pub fn enable() void {
     if (std.c.getenv("FBB_GC_BUDGET_KB")) |s| {
         const kb = std.fmt.parseInt(usize, std.mem.span(s), 10) catch limits.gc_budget_bytes_min >> 10;
         budget_min = @max(kb, 1) << 10;
-        heap.budget_bytes = budget_min;
     }
+    minor_budget_bytes = @min(budget_min, 8 << 20);
+    // Start with budget_min (128 MB by default, or FBB_GC_BUDGET_KB) so short
+    // scripts stay collection-free; once a workload exceeds budget_min, the
+    // generational minor/major cycle keeps RSS low and pauses sub-millisecond.
+    heap.budget_bytes = budget_min;
     // Close on exec: a child that inherited it would read its own pagemap
     // with it only by chance, and each generation of fbb kept one more.
     pagemap_fd = std.posix.open("/proc/self/pagemap", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0) catch null;
@@ -102,20 +141,59 @@ fn segmentFound(info: *std.posix.dl_phdr_info, size: usize, _: void) error{Segme
     }
 }
 
-/// Collect the heap: mark from the roots, then sweep into holes.
+/// Collect the heap: minor generational collection when sticky marks hold,
+/// else full major mark-region collection.
 pub noinline fn collect() void {
+    const want_major = !gen_minor_ok or minor_since_major >= 7 or minor_live_added >= @max(budget_min, old_live_after_major);
+    collectKind(want_major);
+}
+
+pub noinline fn collectMajor() void {
+    collectKind(true);
+}
+
+noinline fn collectKind(major: bool) void {
     std.debug.assert(on);
     const t0 = std.time.Instant.now() catch null;
     var regs: [16]usize = [_]usize{0} ** 16;
     spillRegisters(&regs);
-    clearMarks();
+    if (major) clearMarks();
     const sp = @intFromPtr(&regs);
     std.debug.assert(sp < stack_hi);
     scanRange(sp, stack_hi);
     scanRoots();
+    if (!major) {
+        for (remset[0..remset_len]) |addr| {
+            if (find(addr)) |f| scanRange(f.start, f.last + 8);
+        }
+        remset_len = 0;
+    }
     drain();
-    const live = sweep();
-    heap.budget_bytes = @max(budget_min, live);
+    if (major) {
+        const live = sweepMajor();
+        old_live_after_major = live;
+        minor_live_added = 0;
+        minor_since_major = 0;
+        gen_minor_ok = true;
+        major_collections += 1;
+        // Adaptive nursery: if most of the heap survived (e.g. long live chains),
+        // back off the minor budget so we don't thrash; when live is small, keep 8 MB.
+        const base_minor = @min(budget_min, @as(usize, 8 << 20));
+        heap.budget_bytes = @min(@max(budget_min, live), @max(base_minor, live / 2));
+    } else {
+        const alloc_before = heap.allocated_bytes;
+        const added = sweepMinor();
+        minor_live_added += added;
+        minor_since_major += 1;
+        minor_collections += 1;
+        const base_minor = @min(budget_min, @as(usize, 8 << 20));
+        if (added * 2 > alloc_before) {
+            // High survival rate: grow minor budget up to major threshold.
+            heap.budget_bytes = @min(@max(budget_min, old_live_after_major), @max(base_minor, heap.budget_bytes * 2));
+        } else {
+            heap.budget_bytes = base_minor;
+        }
+    }
     collections += 1;
     if (t0) |t| if (std.time.Instant.now() catch null) |t1| {
         collect_ns += t1.since(t);
@@ -142,7 +220,7 @@ pub fn idle() void {
     if (!on) return;
     if (heap.allocated_bytes < limits.idle_gc_bytes_min and released_after == collections) return;
     heap.retireHole();
-    collect();
+    collectMajor();
     released_after = collections;
     releaseFree();
 }
@@ -232,6 +310,11 @@ fn clearMarks() void {
     const lo = (heap.coll_lo - heap.heap_base) / heap.line_bytes;
     const hi = (heap.frontier - heap.heap_base) / heap.line_bytes;
     @memset(heap.line_marks[lo..hi], 0);
+    const wlo = heap.granuleOf(heap.coll_lo) / 64;
+    const whi = heap.granuleOf(heap.frontier) / 64;
+    @memset(heap.mark_bits[wlo..whi], 0);
+    @memset(heap.mark_end_bits[wlo..whi], 0);
+    remset_len = 0;
     std.debug.assert(mark_len == 0);
 }
 
@@ -411,23 +494,21 @@ fn rescanMarked() void {
     }
 }
 
-/// Keep what was marked: the start and end bits become the marks', blocks
-/// with free lines are queued for allocation, and a dead large object's
-/// pages go back to the kernel. Returns the live bytes.
-fn sweep() usize {
+/// Major sweep: keep sticky marks in mark_bits/mark_end_bits for subsequent
+/// minor collections, copy them to start_bits/end_bits, queue free/hole blocks.
+fn sweepMajor() usize {
     const wlo = heap.granuleOf(heap.coll_lo) / 64;
     const whi = heap.granuleOf(heap.frontier) / 64;
     for (wlo..whi) |i| {
         heap.start_bits[i] = heap.mark_bits[i];
         heap.end_bits[i] = heap.mark_end_bits[i];
-        heap.mark_bits[i] = 0;
-        heap.mark_end_bits[i] = 0;
     }
     var live: usize = 0;
     var queued: u32 = 0;
     var b = (heap.coll_lo - heap.heap_base) / heap.block_bytes;
     const hi = (heap.frontier - heap.heap_base) / heap.block_bytes;
     while (b < hi) {
+        heap.young_blocks[b] = 0;
         switch (heap.block_kinds[b]) {
             .fresh, .free => {
                 heap.reuse[queued] = @intCast(b);
@@ -456,6 +537,7 @@ fn sweep() usize {
                     const p: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(base);
                     std.posix.madvise(p, n * heap.block_bytes, std.posix.MADV.DONTNEED) catch @memset(p[0 .. n * heap.block_bytes], 0);
                     for (b..b + n) |x| {
+                        heap.young_blocks[x] = 0;
                         heap.block_kinds[x] = .fresh;
                         heap.reuse[queued] = @intCast(x);
                         queued += 1;
@@ -469,4 +551,74 @@ fn sweep() usize {
     std.debug.assert(queued <= hi);
     heap.resetHoles(queued);
     return live;
+}
+
+/// Minor sweep: only touches start/end bitmaps of blocks that received young
+/// allocations since the last collection; keeps sticky marks intact.
+fn sweepMinor() usize {
+    const words_per_block = heap.block_bytes / 8 / 64;
+    var added_live: usize = 0;
+    var queued: u32 = 0;
+    var b = (heap.coll_lo - heap.heap_base) / heap.block_bytes;
+    const hi = (heap.frontier - heap.heap_base) / heap.block_bytes;
+    while (b < hi) {
+        const is_young = heap.young_blocks[b] != 0;
+        heap.young_blocks[b] = 0;
+        switch (heap.block_kinds[b]) {
+            .fresh, .free => {
+                heap.reuse[queued] = @intCast(b);
+                queued += 1;
+                b += 1;
+            },
+            .small => {
+                if (is_young) {
+                    const w0 = b * words_per_block;
+                    for (w0 .. w0 + words_per_block) |i| {
+                        const survived = heap.mark_bits[i] & ~heap.start_bits[i];
+                        _ = survived;
+                        heap.start_bits[i] = heap.mark_bits[i];
+                        heap.end_bits[i] = heap.mark_end_bits[i];
+                    }
+                }
+                const marks = heap.line_marks[b * heap.lines_per_block ..][0..heap.lines_per_block];
+                var lines: usize = 0;
+                for (marks) |m| lines += m;
+                if (lines == 0) heap.block_kinds[b] = .free;
+                if (lines < heap.lines_per_block) {
+                    heap.reuse[queued] = @intCast(b);
+                    queued += 1;
+                }
+                if (is_young) added_live += lines * heap.line_bytes;
+                b += 1;
+            },
+            .large_head => {
+                const size = heap.large_sizes[b];
+                const n = std.math.divCeil(usize, size, heap.block_bytes) catch unreachable;
+                const base = heap.heap_base + b * heap.block_bytes;
+                if (is_young) {
+                    const sg = heap.granuleOf(base);
+                    if (heap.testBit(heap.mark_bits, sg)) {
+                        added_live += size;
+                    } else {
+                        const eg = heap.granuleOf(base + std.mem.alignForward(usize, size, 8) - 8);
+                        heap.start_bits[sg / 64] &= ~(@as(u64, 1) << @intCast(sg % 64));
+                        heap.end_bits[eg / 64] &= ~(@as(u64, 1) << @intCast(eg % 64));
+                        const p: [*]align(std.heap.page_size_min) u8 = @ptrFromInt(base);
+                        std.posix.madvise(p, n * heap.block_bytes, std.posix.MADV.DONTNEED) catch @memset(p[0 .. n * heap.block_bytes], 0);
+                        for (b..b + n) |x| {
+                            heap.young_blocks[x] = 0;
+                            heap.block_kinds[x] = .fresh;
+                            heap.reuse[queued] = @intCast(x);
+                            queued += 1;
+                        }
+                    }
+                }
+                b += n;
+            },
+            .large_tail => unreachable,
+        }
+    }
+    std.debug.assert(queued <= hi);
+    heap.resetHoles(queued);
+    return added_live;
 }

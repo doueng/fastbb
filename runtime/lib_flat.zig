@@ -1,32 +1,14 @@
-//! Flat values (docs/index.html#memory): a value written to a file in
-//! the heap's own object layout, so another fastbb process maps the file
-//! and reads the value in place, with no parsing. The mapped core image
-//! does this for the runtime; this does it for the script's data, for a
-//! cache read many times or a value handed from one process to the next
-//! through /dev/shm.
+//! Flat values (docs/index.html#memory): a value written to a file, memfd,
+//! or pipe in the heap's own object layout, so another fastbb process maps it
+//! and reads the value in place, with no parsing.
 //!
-//! File: header | data | relocations | symbols. The data starts with the
-//! root's slot, then the objects, copied byte for byte from the heap. A
-//! slot that points at an object holds that object's offset in the data;
-//! one that holds a keyword or a symbol holds its index in the symbols.
-//! Each such slot has a relocation: (word index << 2) | kind. Reading maps
-//! the file private and writable, adds the data's address to each object
-//! slot and puts each name's interned keyword or symbol in its slots, so
-//! the strings, numbers and collections stay where the file put them and
-//! only the pages holding pointers are copied. Hashes are of names, not
-//! addresses (eq.zig), so a hash map's layout holds in any process.
+//! Layout (FBBFLAT1): header | data (nodes + page-aligned leaves) | relocations | symbols.
+//! Pointer-free leaves (strings, numbers) are segregated into a page-aligned
+//! trailing region of `data`, so relocation never dirties leaf pages via COW:
+//! multiple processes share 100% of string/number pages read-only.
 //!
-//! Plain data only: nil, booleans, numbers, characters, strings,
-//! keywords, symbols without metadata, lists, vectors, maps, sets and
-//! map entries, with metadata that is itself plain. Others (fns, atoms,
-//! lazy seqs, records) are an IllegalArgumentException that names them.
-//! Shared parts are written once, so structural sharing survives.
-//!
-//! A mapping is never unmapped: the collector does not see into it (its
-//! objects are outside the heap, so they are not collected and need no
-//! marks), and it points only at itself and at interned names, which live
-//! as long as the process. A script maps a file once; a daemon that maps
-//! many grows by each.
+//! Also supports zero-copy IPC over pipes/memfds (write-fd, read-fd, memfd)
+//! and explicit unmapping (unmap!, mapped-bytes) for long-lived shells/daemons.
 const std = @import("std");
 const value = @import("value.zig");
 const err = @import("err.zig");
@@ -37,6 +19,7 @@ const Entry = @import("builtins.zig").Entry;
 const Value = value.Value;
 const E = err.Error;
 const posix = std.posix;
+const linux = std.os.linux;
 const gpa = std.heap.page_allocator;
 
 const magic = "FBBFLAT1".*;
@@ -53,11 +36,38 @@ const Header = extern struct {
 const kind_obj: u64 = 0;
 const kind_kw: u64 = 1;
 const kind_sym: u64 = 2;
+/// High bit on a queued object offset during writing means it lives in `leaves`.
+const leaf_tag: u64 = 1 << 63;
 
 const Pending = struct { slot: usize, v: Value };
 
+const MappedRegion = struct {
+    ptr: [*]align(std.heap.page_size_min) u8,
+    len: usize,
+    data_lo: usize,
+    data_hi: usize,
+};
+
+var mapped_regions: [1024]MappedRegion = undefined;
+var mapped_count: usize = 0;
+var mapped_total_bytes: usize = 0;
+
+fn trackMapping(mem: []align(std.heap.page_size_min) u8, data_lo: usize, data_hi: usize) void {
+    if (mapped_count < mapped_regions.len) {
+        mapped_regions[mapped_count] = .{
+            .ptr = mem.ptr,
+            .len = mem.len,
+            .data_lo = data_lo,
+            .data_hi = data_hi,
+        };
+        mapped_count += 1;
+    }
+    mapped_total_bytes += mem.len;
+}
+
 const Writer = struct {
     data: std.ArrayListUnmanaged(u8) = .{},
+    leaves: std.ArrayListUnmanaged(u8) = .{},
     relocs: std.ArrayListUnmanaged(u64) = .{},
     syms: std.ArrayListUnmanaged(u8) = .{},
     syms_n: u32 = 0,
@@ -67,6 +77,7 @@ const Writer = struct {
 
     fn deinit(w: *Writer) void {
         w.data.deinit(gpa);
+        w.leaves.deinit(gpa);
         w.relocs.deinit(gpa);
         w.syms.deinit(gpa);
         w.sym_index.deinit(gpa);
@@ -116,22 +127,37 @@ const Writer = struct {
         try w.put(at, off, kind_obj);
     }
 
-    /// Copy v's object to the end of the data and queue its slots.
+    /// Copy v's object to `leaves` (if pointer-free) or `data` (if container).
     fn copy(w: *Writer, v: Value) E!u64 {
         const o = v.obj();
         const base: [*]const u8 = @ptrCast(o);
         var size: usize = 0;
-        // Slots: fixed fields (byte offsets) and a trailing run of Values.
+        var is_leaf = false;
         var fields: [4]usize = undefined;
         var nf: usize = 0;
         var trail_at: usize = 0;
         var trail_n: usize = 0;
         switch (o.tag) {
-            .long => size = @sizeOf(value.Long),
-            .double => size = @sizeOf(value.Double),
-            .ratio => size = @sizeOf(value.Ratio),
-            .bigint => size = @sizeOf(value.BigInt),
-            .string => size = @sizeOf(value.Str) + v.as(value.Str).len,
+            .long => {
+                size = @sizeOf(value.Long);
+                is_leaf = true;
+            },
+            .double => {
+                size = @sizeOf(value.Double);
+                is_leaf = true;
+            },
+            .ratio => {
+                size = @sizeOf(value.Ratio);
+                is_leaf = true;
+            },
+            .bigint => {
+                size = @sizeOf(value.BigInt);
+                is_leaf = true;
+            },
+            .string => {
+                size = @sizeOf(value.Str) + v.as(value.Str).len;
+                is_leaf = true;
+            },
             .list => {
                 size = @sizeOf(value.List);
                 fields[0..3].* = .{ @offsetOf(value.List, "first"), @offsetOf(value.List, "rest"), @offsetOf(value.List, "meta") };
@@ -151,6 +177,19 @@ const Writer = struct {
                 size = @sizeOf(value.MapEntry);
                 fields[0..2].* = .{ @offsetOf(value.MapEntry, "key"), @offsetOf(value.MapEntry, "val") };
                 nf = 2;
+            },
+            .shape => {
+                size = @sizeOf(value.Shape) + 8 * v.as(value.Shape).len;
+                trail_at = @sizeOf(value.Shape);
+                trail_n = v.as(value.Shape).len;
+            },
+            .shape_map => {
+                const sm = v.as(value.ShapeMap);
+                size = @sizeOf(value.ShapeMap) + 8 * sm.shape.len;
+                fields[0..2].* = .{ @offsetOf(value.ShapeMap, "shape"), @offsetOf(value.ShapeMap, "meta") };
+                nf = 2;
+                trail_at = @sizeOf(value.ShapeMap);
+                trail_n = sm.shape.len;
             },
             .array_map => {
                 size = @sizeOf(value.ArrayMap) + 8 * v.as(value.ArrayMap).len;
@@ -186,6 +225,15 @@ const Writer = struct {
             },
             else => return err.throwf(.IllegalArgumentException, "fastbb.flat/write: a {s} is not plain data", .{@tagName(o.tag)}),
         }
+        if (is_leaf) {
+            const at = std.mem.alignForward(usize, w.leaves.items.len, 8);
+            const padded = std.mem.alignForward(usize, size, 8);
+            w.leaves.appendNTimes(gpa, 0, at + padded - w.leaves.items.len) catch return oom();
+            @memcpy(w.leaves.items[at..][0..size], base[0..size]);
+            const tagged = leaf_tag | @as(u64, at);
+            w.copied.put(gpa, v.bits(), tagged) catch return oom();
+            return tagged;
+        }
         const at = std.mem.alignForward(usize, w.data.items.len, 8);
         const padded = std.mem.alignForward(usize, size, 8);
         w.data.appendNTimes(gpa, 0, at + padded - w.data.items.len) catch return oom();
@@ -199,6 +247,33 @@ const Writer = struct {
     fn queue(w: *Writer, at: usize, src: [*]const u8) E!void {
         const v = Value.from(std.mem.readInt(u64, src[0..8], .little));
         w.work.append(gpa, .{ .slot = at, .v = v }) catch return oom();
+    }
+
+    /// Combine nodes + page-aligned leaves, fixing up leaf_tag offsets so leaf
+    /// pages have zero relocations and stay 100% COW-clean when mapped.
+    fn encode(w: *Writer, v: Value) E!void {
+        w.data.appendNTimes(gpa, 0, 8) catch return oom();
+        try w.slot(0, v);
+        while (w.work.pop()) |job| try w.slot(job.slot, job.v);
+        if (w.leaves.items.len > 0) {
+            const page = std.heap.pageSize();
+            const aligned_total = std.mem.alignForward(usize, header_bytes + w.data.items.len, page);
+            const leaf_base = aligned_total - header_bytes;
+            if (leaf_base > w.data.items.len) {
+                w.data.appendNTimes(gpa, 0, leaf_base - w.data.items.len) catch return oom();
+            }
+            const words: [*]u64 = @ptrCast(@alignCast(w.data.items.ptr));
+            for (w.relocs.items) |r| {
+                if ((r & 3) == kind_obj) {
+                    const wi: usize = @intCast(r >> 2);
+                    const x = words[wi];
+                    if ((x & leaf_tag) != 0) {
+                        words[wi] = leaf_base + (x & ~leaf_tag);
+                    }
+                }
+            }
+            w.data.appendSlice(gpa, w.leaves.items) catch return oom();
+        }
     }
 };
 
@@ -215,6 +290,68 @@ fn cpath(v: Value, buf: *[posix.PATH_MAX + 1]u8) E![:0]const u8 {
     return buf[0..s.len :0];
 }
 
+fn writeAll(fd: posix.fd_t, part: []const u8, label: []const u8) E!void {
+    var done: usize = 0;
+    while (done < part.len) {
+        done += posix.write(fd, part[done..]) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ label, @errorName(e) });
+    }
+}
+
+fn writeEncoded(fd: posix.fd_t, w: *const Writer, framed: bool, label: []const u8) E!usize {
+    const h = Header{ .magic = magic, .data_len = w.data.items.len, .relocs_n = w.relocs.items.len, .syms_len = w.syms.items.len, .syms_n = w.syms_n };
+    var head: [header_bytes]u8 = [_]u8{0} ** header_bytes;
+    @memcpy(head[0..@sizeOf(Header)], std.mem.asBytes(&h));
+    const reloc_bytes = std.mem.sliceAsBytes(w.relocs.items);
+    const body_len: u64 = head.len + w.data.items.len + reloc_bytes.len + w.syms.items.len;
+    if (framed) {
+        var len_buf: [8]u8 = undefined;
+        std.mem.writeInt(u64, &len_buf, body_len, .little);
+        try writeAll(fd, &len_buf, label);
+    }
+    const parts = [_][]const u8{ &head, w.data.items, reloc_bytes, w.syms.items };
+    for (parts) |part| try writeAll(fd, part, label);
+    return @intCast(body_len + (if (framed) @as(u64, 8) else 0));
+}
+
+fn relocateAndReturn(mem: []align(std.heap.page_size_min) u8, len: usize, label: []const u8) E!Value {
+    if (len < header_bytes + 8) return bad(label);
+    const h = std.mem.bytesToValue(Header, mem[0..@sizeOf(Header)]);
+    if (!std.mem.eql(u8, &h.magic, &magic)) return bad(label);
+    const relocs_at = header_bytes + h.data_len;
+    const syms_at = relocs_at + 8 * h.relocs_n;
+    if (h.data_len % 8 != 0 or syms_at + h.syms_len != len) return bad(label);
+    const data = mem[header_bytes..][0..h.data_len];
+    const words: [*]u64 = @ptrCast(@alignCast(data.ptr));
+    const names = gpa.alloc(*value.Symbol, h.syms_n) catch return oom();
+    defer gpa.free(names);
+    var s = mem[syms_at..][0..h.syms_len];
+    for (names) |*n| {
+        if (s.len < 8) return bad(label);
+        const nl = std.mem.readInt(u32, s[0..4], .little);
+        const ml = std.mem.readInt(u32, s[4..8], .little);
+        s = s[8..];
+        const nsl: usize = if (nl == std.math.maxInt(u32)) 0 else nl;
+        if (s.len < nsl + ml) return bad(label);
+        n.* = try ns.intern(if (nl == std.math.maxInt(u32)) null else s[0..nsl], s[nsl..][0..ml]);
+        s = s[nsl + ml ..];
+    }
+    const relocs: [*]align(1) const u64 = @ptrCast(mem[relocs_at..].ptr);
+    const base = @intFromPtr(data.ptr);
+    for (relocs[0..h.relocs_n]) |r| {
+        const wi: usize = @intCast(r >> 2);
+        if (wi >= h.data_len / 8) return bad(label);
+        const x = words[wi];
+        words[wi] = switch (r & 3) {
+            kind_obj => if (x < h.data_len) base + x else return bad(label),
+            kind_kw => if (x < names.len) (try ns.keywordSym(names[@intCast(x)])).bits() else return bad(label),
+            kind_sym => if (x < names.len) Value.fromObj(names[@intCast(x)]).bits() else return bad(label),
+            else => return bad(label),
+        };
+    }
+    trackMapping(mem, base, base + h.data_len);
+    return Value.from(words[0]);
+}
+
 /// (fastbb.flat/write path v): v written flat to path; its size in bytes.
 fn writeF(args: []Value) E!Value {
     if (args.len != 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/write", .{args.len});
@@ -222,22 +359,10 @@ fn writeF(args: []Value) E!Value {
     const p = try cpath(args[0], &pbuf);
     var w: Writer = .{};
     defer w.deinit();
-    w.data.appendNTimes(gpa, 0, 8) catch return oom();
-    try w.slot(0, args[1]);
-    while (w.work.pop()) |job| try w.slot(job.slot, job.v);
-    const h = Header{ .magic = magic, .data_len = w.data.items.len, .relocs_n = w.relocs.items.len, .syms_len = w.syms.items.len, .syms_n = w.syms_n };
-    var head: [header_bytes]u8 = [_]u8{0} ** header_bytes;
-    @memcpy(head[0..@sizeOf(Header)], std.mem.asBytes(&h));
+    try w.encode(args[1]);
     const fd = posix.openZ(p, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, 0o644) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
     defer posix.close(fd);
-    const parts = [_][]const u8{ &head, w.data.items, std.mem.sliceAsBytes(w.relocs.items), w.syms.items };
-    var total: usize = 0;
-    for (parts) |part| {
-        var done: usize = 0;
-        while (done < part.len) done += posix.write(fd, part[done..]) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
-        total += part.len;
-    }
-    return num.makeLong(@intCast(total));
+    return num.makeLong(@intCast(try writeEncoded(fd, &w, false, p)));
 }
 
 /// (fastbb.flat/read path): the value written there, mapped in place.
@@ -255,42 +380,94 @@ fn readF(args: []Value) E!Value {
     if (len < header_bytes + 8) return bad(p);
     const mem = posix.mmap(null, len, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE }, fd, 0) catch |e| return err.throwf(.IOException, "{s}: {s}", .{ p, @errorName(e) });
     errdefer posix.munmap(mem);
-    const h = std.mem.bytesToValue(Header, mem[0..@sizeOf(Header)]);
-    if (!std.mem.eql(u8, &h.magic, &magic)) return bad(p);
-    const relocs_at = header_bytes + h.data_len;
-    const syms_at = relocs_at + 8 * h.relocs_n;
-    if (h.data_len % 8 != 0 or syms_at + h.syms_len != len) return bad(p);
-    const data = mem[header_bytes..][0..h.data_len];
-    const words: [*]u64 = @ptrCast(@alignCast(data.ptr));
-    // The names first: interning may allocate, and each one it makes is
-    // held by the intern tables, so a collection keeps them.
-    const names = gpa.alloc(*value.Symbol, h.syms_n) catch return oom();
-    defer gpa.free(names);
-    var s = mem[syms_at..][0..h.syms_len];
-    for (names) |*n| {
-        if (s.len < 8) return bad(p);
-        const nl = std.mem.readInt(u32, s[0..4], .little);
-        const ml = std.mem.readInt(u32, s[4..8], .little);
-        s = s[8..];
-        const nsl: usize = if (nl == std.math.maxInt(u32)) 0 else nl;
-        if (s.len < nsl + ml) return bad(p);
-        n.* = try ns.intern(if (nl == std.math.maxInt(u32)) null else s[0..nsl], s[nsl..][0..ml]);
-        s = s[nsl + ml ..];
+    return relocateAndReturn(mem, len, p);
+}
+
+/// (fastbb.flat/memfd v [cloexec?]): writes v into an anonymous Linux memfd
+/// and returns its fd (inheritable across exec unless cloexec? is true).
+fn memfdF(args: []Value) E!Value {
+    if (args.len < 1 or args.len > 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/memfd", .{args.len});
+    const cloexec = args.len == 2 and args[1].truthy();
+    const flags: u32 = if (cloexec) linux.MFD.CLOEXEC else 0;
+    const rc = linux.memfd_create("fbbflat", flags);
+    if (linux.E.init(rc) != .SUCCESS) return err.throwf(.IOException, "memfd_create failed", .{});
+    const fd: posix.fd_t = @intCast(rc);
+    errdefer posix.close(fd);
+    var w: Writer = .{};
+    defer w.deinit();
+    try w.encode(args[0]);
+    _ = try writeEncoded(fd, &w, false, "memfd");
+    posix.lseek_SET(fd, 0) catch {};
+    return num.makeLong(fd);
+}
+
+/// (fastbb.flat/write-fd fd v): writes a length-prefixed flat frame to fd (pipe/socket).
+fn writeFdF(args: []Value) E!Value {
+    if (args.len != 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/write-fd", .{args.len});
+    const fd: posix.fd_t = @intCast(try num.toLong(args[0]));
+    var w: Writer = .{};
+    defer w.deinit();
+    try w.encode(args[1]);
+    return num.makeLong(@intCast(try writeEncoded(fd, &w, true, "fd")));
+}
+
+fn readExact(fd: posix.fd_t, dst: []u8) E!usize {
+    var got: usize = 0;
+    while (got < dst.len) {
+        const n = posix.read(fd, dst[got..]) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
+        if (n == 0) return got;
+        got += n;
     }
-    const relocs: [*]align(1) const u64 = @ptrCast(mem[relocs_at..].ptr);
-    const base = @intFromPtr(data.ptr);
-    for (relocs[0..h.relocs_n]) |r| {
-        const wi: usize = @intCast(r >> 2);
-        if (wi >= h.data_len / 8) return bad(p);
-        const x = words[wi];
-        words[wi] = switch (r & 3) {
-            kind_obj => if (x < h.data_len) base + x else return bad(p),
-            kind_kw => if (x < names.len) (try ns.keywordSym(names[@intCast(x)])).bits() else return bad(p),
-            kind_sym => if (x < names.len) Value.fromObj(names[@intCast(x)]).bits() else return bad(p),
-            else => return bad(p),
-        };
+    return got;
+}
+
+/// (fastbb.flat/read-fd fd): reads a flat value from a memfd/file (zero-copy mmap)
+/// or from a pipe/socket (length-prefixed frame). Returns nil on EOF.
+fn readFdF(args: []Value) E!Value {
+    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/read-fd", .{args.len});
+    const fd: posix.fd_t = @intCast(try num.toLong(args[0]));
+    const st = posix.fstat(fd) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
+    if ((st.mode & posix.S.IFMT) == posix.S.IFREG and st.size > 0) {
+        const len: usize = @intCast(st.size);
+        const mem = posix.mmap(null, len, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE }, fd, 0) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
+        errdefer posix.munmap(mem);
+        return relocateAndReturn(mem, len, "memfd");
     }
-    return Value.from(words[0]);
+    var len_buf: [8]u8 = undefined;
+    const got_len = try readExact(fd, &len_buf);
+    if (got_len == 0) return .nil;
+    if (got_len != 8) return bad("pipe");
+    const frame_len: usize = @intCast(std.mem.readInt(u64, &len_buf, .little));
+    if (frame_len < header_bytes + 8 or frame_len > (512 << 20)) return bad("pipe");
+    const map_len = std.mem.alignForward(usize, frame_len, std.heap.pageSize());
+    const mem = posix.mmap(null, map_len, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE, .ANONYMOUS = true }, -1, 0) catch return oom();
+    errdefer posix.munmap(mem);
+    if ((try readExact(fd, mem[0..frame_len])) != frame_len) return bad("pipe");
+    return relocateAndReturn(mem, frame_len, "pipe");
+}
+
+/// (fastbb.flat/unmap! v): releases the flat mapping holding v. Caller must not
+/// reference v or any sub-value inside that mapping afterwards.
+fn unmapF(args: []Value) E!Value {
+    if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/unmap!", .{args.len});
+    if (!args[0].isObj()) return .false;
+    const addr = args[0].bits();
+    for (0..mapped_count) |i| {
+        const r = mapped_regions[i];
+        if (addr >= r.data_lo and addr < r.data_hi) {
+            posix.munmap(r.ptr[0..r.len]);
+            mapped_total_bytes -|= r.len;
+            mapped_count -= 1;
+            mapped_regions[i] = mapped_regions[mapped_count];
+            return .true;
+        }
+    }
+    return .false;
+}
+
+fn mappedBytesF(args: []Value) E!Value {
+    if (args.len != 0) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/mapped-bytes", .{args.len});
+    return num.makeLong(@intCast(mapped_total_bytes));
 }
 
 fn bad(p: []const u8) E {
@@ -300,4 +477,9 @@ fn bad(p: []const u8) E {
 pub const entries = [_]Entry{
     .{ .name = "fastbb.flat/write", .f = writeF },
     .{ .name = "fastbb.flat/read", .f = readF },
+    .{ .name = "fastbb.flat/memfd", .f = memfdF },
+    .{ .name = "fastbb.flat/write-fd", .f = writeFdF },
+    .{ .name = "fastbb.flat/read-fd", .f = readFdF },
+    .{ .name = "fastbb.flat/unmap!", .f = unmapF },
+    .{ .name = "fastbb.flat/mapped-bytes", .f = mappedBytesF },
 };

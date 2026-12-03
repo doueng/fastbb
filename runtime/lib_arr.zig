@@ -52,12 +52,108 @@ fn zero(kind: Kind) E!Value {
 
 pub fn alloc(kind: Kind, n: usize) E!*Array {
     if (n > limits.array_len_max) return err.throwf(.OutOfMemoryError, "array of {d} elements is over limits.array_len_max", .{n});
-    const a = try heap.alloc(Array, n * 8);
-    a.kind = @intFromEnum(kind);
+    const k = @intFromEnum(kind);
+    const a = try heap.alloc(Array, n * Array.elemSize(k));
+    a.kind = k;
     a.len = @intCast(n);
-    const z = try zero(kind);
-    for (a.items()) |*x| x.* = z;
+    if (kind == .object or kind == .string) {
+        for (a.items()) |*x| x.* = .nil;
+    }
     return a;
+}
+
+pub fn getElem(a: *Array, i: usize) E!Value {
+    return switch (@as(Kind, @enumFromInt(a.kind))) {
+        .object, .string => a.items()[i],
+        .long => num.makeLong(a.longs()[i]),
+        .int => num.makeLong(a.ints()[i]),
+        .short => num.makeShort(a.shorts()[i]),
+        .byte => num.makeByte(a.i8s()[i]),
+        .char => Value.makeChar(a.chars()[i]),
+        .double => num.makeDouble(a.doubles()[i]),
+        .float => num.makeDouble(@floatCast(a.floats()[i])),
+        .boolean => Value.bool_(a.bools()[i] != 0),
+    };
+}
+
+pub fn setElem(a: *Array, i: usize, x: Value) E!Value {
+    const kind: Kind = @enumFromInt(a.kind);
+    return switch (kind) {
+        .object => blk: {
+            a.items()[i] = x;
+            @import("gc.zig").writeBarrier(@intFromPtr(a));
+            break :blk x;
+        },
+        .string => blk: {
+            if (x != .nil and !x.is(.string)) return err.throwf(.ArrayStoreException, "{s}", .{try typeName(x)});
+            a.items()[i] = x;
+            @import("gc.zig").writeBarrier(@intFromPtr(a));
+            break :blk x;
+        },
+        .long, .int, .short, .byte => blk: {
+            const v: i64 = if (x.isChar()) x.char() else if (num.isNumber(x)) try num.toLong(x) else return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.Number", .{try typeName(x)});
+            break :blk switch (kind) {
+                .long => b: {
+                    a.longs()[i] = v;
+                    break :b try num.makeLong(v);
+                },
+                .int => b: {
+                    const iv: i32 = @truncate(v);
+                    a.ints()[i] = iv;
+                    break :b try num.makeLong(iv);
+                },
+                .short => b: {
+                    const sv: i16 = @truncate(v);
+                    a.shorts()[i] = sv;
+                    break :b try num.makeShort(sv);
+                },
+                .byte => b: {
+                    const bv: i8 = @truncate(v);
+                    a.i8s()[i] = bv;
+                    break :b try num.makeByte(bv);
+                },
+                else => unreachable,
+            };
+        },
+        .double, .float => blk: {
+            if (!num.isNumber(x)) return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.Number", .{try typeName(x)});
+            const d = try num.toDouble(x);
+            if (kind == .float) {
+                const fv: f32 = @floatCast(d);
+                a.floats()[i] = fv;
+                break :blk try num.makeDouble(@floatCast(fv));
+            }
+            a.doubles()[i] = d;
+            break :blk try num.makeDouble(d);
+        },
+        .char => blk: {
+            const c: u16 = if (x.isChar()) @truncate(x.char()) else if (num.isLong(x)) @truncate(@as(u64, @bitCast(num.longOf(x)))) else return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.Character", .{try typeName(x)});
+            a.chars()[i] = c;
+            break :blk Value.makeChar(c);
+        },
+        .boolean => blk: {
+            if (x != .true and x != .false) return err.throwf(.ClassCastException, "{s} cannot be cast to java.lang.Boolean", .{try typeName(x)});
+            a.bools()[i] = if (x == .true) 1 else 0;
+            break :blk x;
+        },
+    };
+}
+
+/// Fill all elements of a with a single coerced value x.
+fn fillElem(a: *Array, x: Value) E!void {
+    if (a.len == 0) return;
+    _ = try setElem(a, 0, x);
+    switch (@as(Kind, @enumFromInt(a.kind))) {
+        .object, .string => @memset(a.items()[1..], a.items()[0]),
+        .long => @memset(a.longs()[1..], a.longs()[0]),
+        .int => @memset(a.ints()[1..], a.ints()[0]),
+        .short => @memset(a.shorts()[1..], a.shorts()[0]),
+        .byte => @memset(a.i8s()[1..], a.i8s()[0]),
+        .char => @memset(a.chars()[1..], a.chars()[0]),
+        .double => @memset(a.doubles()[1..], a.doubles()[0]),
+        .float => @memset(a.floats()[1..], a.floats()[0]),
+        .boolean => @memset(a.bools()[1..], a.bools()[0]),
+    }
 }
 
 /// x as an element of an array of kind, as Java's store would take it.
@@ -119,7 +215,7 @@ fn typed(kind: Kind, args: []Value, name: []const u8) E!Value {
     if (args.len == 1 and !num.isNumber(args[0])) {
         const items = try seq.toSlice(args[0]);
         const a = try alloc(kind, items.len);
-        for (items, 0..) |x, i| a.items()[i] = try coerce(kind, x);
+        for (items, 0..) |x, i| _ = try setElem(a, i, x);
         return Value.fromObj(a);
     }
     const n = try num.toLong(args[0]);
@@ -127,13 +223,12 @@ fn typed(kind: Kind, args: []Value, name: []const u8) E!Value {
     const a = try alloc(kind, @intCast(n));
     if (args.len == 2) {
         if (num.isNumber(args[1]) or args[1].isChar() or args[1] == .true or args[1] == .false) {
-            const x = try coerce(kind, args[1]);
-            for (a.items()) |*s| s.* = x;
+            try fillElem(a, args[1]);
         } else {
             var s = try seq.seq(args[1]);
             var i: usize = 0;
             while (s != .nil and i < a.len) : (i += 1) {
-                a.items()[i] = try coerce(kind, try seq.first(s));
+                _ = try setElem(a, i, try seq.first(s));
                 s = try seq.next(s);
             }
         }
@@ -192,7 +287,10 @@ fn makeDims(kind: Kind, dims: []Value) E!Value {
     if (n < 0) return err.throwf(.NegativeArraySizeException, "{d}", .{n});
     if (dims.len == 1) return Value.fromObj(try alloc(kind, @intCast(n)));
     const a = try alloc(.object, @intCast(n));
-    for (a.items()) |*x| x.* = try makeDims(kind, dims[1..]);
+    for (a.items()) |*x| {
+        x.* = try makeDims(kind, dims[1..]);
+        @import("gc.zig").writeBarrier(@intFromPtr(a));
+    }
     return Value.fromObj(a);
 }
 
@@ -201,7 +299,7 @@ fn intoArray(args: []Value) E!Value {
     const kind: Kind = if (args.len == 2) kindOfClass(args[0]) else .object;
     const items = try seq.toSlice(args[args.len - 1]);
     const a = try alloc(kind, items.len);
-    for (items, 0..) |x, i| a.items()[i] = try coerce(kind, x);
+    for (items, 0..) |x, i| _ = try setElem(a, i, x);
     return Value.fromObj(a);
 }
 
@@ -218,6 +316,7 @@ fn toArray2d(args: []Value) E!Value {
     for (rows, 0..) |r, i| {
         var one = [_]Value{r};
         a.items()[i] = try toArray(&one);
+        @import("gc.zig").writeBarrier(@intFromPtr(a));
     }
     return Value.fromObj(a);
 }
@@ -227,7 +326,7 @@ fn aget(args: []Value) E!Value {
     var x = args[0];
     for (args[1..]) |i| {
         const a = try arrayArg(x);
-        x = a.items()[try index(a, i)];
+        x = try getElem(a, try index(a, i));
     }
     return x;
 }
@@ -235,7 +334,7 @@ fn aget(args: []Value) E!Value {
 fn asetKind(args: []Value, kind: ?Kind, name: []const u8) E!Value {
     try arity(args, 3, 3 + limits.array_dims_max, name);
     var a = try arrayArg(args[0]);
-    for (args[1 .. args.len - 2]) |i| a = try arrayArg(a.items()[try index(a, i)]);
+    for (args[1 .. args.len - 2]) |i| a = try arrayArg(try getElem(a, try index(a, i)));
     const k = try index(a, args[args.len - 2]);
     const ek: Kind = kind orelse @enumFromInt(a.kind);
     const v = args[args.len - 1];
@@ -250,8 +349,7 @@ fn asetKind(args: []Value, kind: ?Kind, name: []const u8) E!Value {
         }
     }
     const x = try coerce(ek, v);
-    a.items()[k] = x;
-    return x;
+    return setElem(a, k, x);
 }
 
 fn aset(args: []Value) E!Value {
@@ -291,7 +389,8 @@ fn aclone(args: []Value) E!Value {
     try arity(args, 1, 1, "aclone");
     const a = try arrayArg(args[0]);
     const b = try alloc(@enumFromInt(a.kind), a.len);
-    @memcpy(b.items(), a.items());
+    const n = a.byteLen();
+    if (n > 0) @memcpy(b.rawBytes()[0..n], a.rawBytes()[0..n]);
     return Value.fromObj(b);
 }
 

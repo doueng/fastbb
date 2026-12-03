@@ -448,6 +448,7 @@ pub fn matcherRun(m: *value.Matcher, mode: Mode) E!bool {
         return false;
     };
     m.spans = try spansOf(ov);
+    @import("gc.zig").writeBarrier(@intFromPtr(m));
     m.from = nextFrom(s, ov[0], ov[1]);
     return true;
 }

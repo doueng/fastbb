@@ -70,6 +70,7 @@ pub var end_bits: [*]u64 = undefined;
 pub var mark_bits: [*]u64 = undefined;
 pub var mark_end_bits: [*]u64 = undefined;
 pub var line_marks: [*]u8 = undefined;
+pub var young_blocks: [*]u8 = undefined;
 pub var block_kinds: [*]BlockKind = undefined;
 /// For a large object's blocks, the index of its first block.
 pub var block_heads: [*]u32 = undefined;
@@ -135,6 +136,7 @@ pub fn init() !void {
     mark_bits = try reserveTable(u64, granules / 64);
     mark_end_bits = try reserveTable(u64, granules / 64);
     line_marks = try reserveTable(u8, len / line_bytes);
+    young_blocks = try reserveTable(u8, len / block_bytes);
     block_kinds = try reserveTable(BlockKind, len / block_bytes);
     block_heads = try reserveTable(u32, len / block_bytes);
     large_sizes = try reserveTable(u64, len / block_bytes);
@@ -256,7 +258,7 @@ noinline fn slowBytes(size: usize) err.Error![*]u8 {
     var attempt: u32 = 0;
     while (attempt < 3) : (attempt += 1) {
         retireHole();
-        if (gc.due()) gc.collect();
+        if (attempt > 0) gc.collectMajor() else if (gc.due()) gc.collect();
         if (nextHole(size)) return bytes(size);
         if (!gc.enabled() or attempt > 0) break;
         allocated_bytes = budget_bytes;
@@ -321,12 +323,14 @@ fn nextBlock() bool {
         }
         hole_block = b;
         hole_line = 0;
+        young_blocks[b] = 1;
         return true;
     }
     if (frontier + block_bytes > end) return false;
     const b: u32 = @intCast((frontier - heap_base) / block_bytes);
     std.debug.assert(block_kinds[b] == .fresh);
     block_kinds[b] = .small;
+    young_blocks[b] = 1;
     frontier += block_bytes;
     hole_block = b;
     hole_line = 0;
@@ -357,7 +361,7 @@ fn large(size: usize) err.Error![*]u8 {
     const first = freeRun(n) orelse frontierRun(n) orelse blk: {
         if (!gc.enabled()) return outOfMemory();
         retireHole();
-        gc.collect();
+        gc.collectMajor();
         break :blk freeRun(n) orelse frontierRun(n) orelse return outOfMemory();
     };
     const base = heap_base + first * block_bytes;
@@ -367,6 +371,7 @@ fn large(size: usize) err.Error![*]u8 {
         block_heads[b] = @intCast(first);
     }
     large_sizes[first] = size;
+    young_blocks[first] = 1;
     setBit(start_bits, granuleOf(base));
     setBit(end_bits, granuleOf(base + size - granule_bytes));
     return @ptrFromInt(base);

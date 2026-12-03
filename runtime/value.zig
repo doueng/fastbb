@@ -15,6 +15,8 @@ pub const Value = enum(u64) {
     unbound = 0b11011,
     /// Returned by recur: the loop or fn re-enters with the new bindings.
     recur = 0b100011,
+    /// Returned by VM/JIT handlers when an exception is pending in err.thrown.
+    thrown = 0b101011,
     _,
 
     pub inline fn bits(v: Value) u64 {
@@ -136,6 +138,8 @@ pub const Tag = enum(u8) {
     iter_seq,
     matcher,
     anode,
+    shape,
+    shape_map,
 };
 
 /// Every heap object starts with this header.
@@ -325,6 +329,32 @@ pub const MapEntry = extern struct {
     h: Obj,
     key: Value,
     val: Value,
+};
+
+/// Shared key descriptor for ShapeMap (hidden class): up to 8 distinct keys
+/// in insertion order, shared by every map literal or row with those keys.
+pub const Shape = extern struct {
+    pub const tag = Tag.shape;
+    h: Obj,
+    len: u32,
+    all_kw: u32, // 1 when every key is a Keyword (pointer equality)
+    pub const T = Trailing(Shape, Value);
+    pub inline fn keys(self: *Shape) []Value {
+        return T.items(self);
+    }
+};
+
+/// PersistentArrayMap backed by a shared Shape: stores only values trailing.
+pub const ShapeMap = extern struct {
+    pub const tag = Tag.shape_map;
+    h: Obj,
+    shape: *Shape,
+    meta: Value,
+    pub inline fn vals(self: *ShapeMap) []Value {
+        const base: [*]u8 = @ptrCast(self);
+        const p: [*]Value = @ptrCast(@alignCast(base + @sizeOf(ShapeMap)));
+        return p[0..self.shape.len];
+    }
 };
 
 /// PersistentArrayMap: up to 8 entries in insertion order.
@@ -554,6 +584,7 @@ pub const Exception = extern struct {
     msg: Value,
     data: Value,
     cause: Value,
+    trace: Value = .nil,
 };
 
 /// A class or interface name the runtime knows, with its parents for
@@ -620,6 +651,8 @@ pub const Transient = extern struct {
     h: Obj,
     kind: u8, // 0 vector, 1 map, 2 set
     live: bool,
+    _pad: u16 = 0,
+    edit: u32 = 0,
     coll: Value, // the persistent value it edits (maps and sets)
     buf: ?[*]Value, // vector items
     len: u32,
@@ -634,15 +667,82 @@ pub const StringBuilder = extern struct {
     cap: u32,
 };
 
-/// A Java array (object-array, long-array, byte-array...).
+/// A Java array (object-array, long-array, byte-array...): unboxed primitive
+/// payloads for byte/char/short/int/long/float/double/boolean, Value slots
+/// for Object[] and String[].
 pub const Array = extern struct {
     pub const tag = Tag.array;
     h: Obj,
-    kind: u8, // 0 Object, 1 long, 2 byte, 3 char, 4 double, 5 int, 6 boolean
+    kind: u8, // 0 Object, 1 long, 2 byte, 3 char, 4 double, 5 int, 6 boolean, 7 short, 8 float, 9 string
     len: u32,
-    pub const T = Trailing(Array, Value);
+    pub inline fn elemSize(kind: u8) usize {
+        return switch (kind) {
+            0, 9 => @sizeOf(Value),
+            1 => @sizeOf(i64),
+            2 => @sizeOf(u8),
+            3 => @sizeOf(u16),
+            4 => @sizeOf(f64),
+            5 => @sizeOf(i32),
+            6 => @sizeOf(u8),
+            7 => @sizeOf(i16),
+            8 => @sizeOf(f32),
+            else => @sizeOf(Value),
+        };
+    }
+    pub inline fn byteLen(self: *Array) usize {
+        return @as(usize, self.len) * elemSize(self.kind);
+    }
+    pub inline fn rawBytes(self: *Array) [*]align(8) u8 {
+        const base: [*]u8 = @ptrCast(self);
+        return @alignCast(base + @sizeOf(Array));
+    }
     pub inline fn items(self: *Array) []Value {
-        return T.items(self);
+        std.debug.assert(self.kind == 0 or self.kind == 9);
+        const p: [*]Value = @ptrCast(self.rawBytes());
+        return p[0..self.len];
+    }
+    pub inline fn bytes(self: *Array) []u8 {
+        std.debug.assert(self.kind == 2);
+        return self.rawBytes()[0..self.len];
+    }
+    pub inline fn i8s(self: *Array) []i8 {
+        std.debug.assert(self.kind == 2);
+        const p: [*]i8 = @ptrCast(self.rawBytes());
+        return p[0..self.len];
+    }
+    pub inline fn chars(self: *Array) []u16 {
+        std.debug.assert(self.kind == 3);
+        const p: [*]u16 = @ptrCast(self.rawBytes());
+        return p[0..self.len];
+    }
+    pub inline fn longs(self: *Array) []i64 {
+        std.debug.assert(self.kind == 1);
+        const p: [*]i64 = @ptrCast(self.rawBytes());
+        return p[0..self.len];
+    }
+    pub inline fn ints(self: *Array) []i32 {
+        std.debug.assert(self.kind == 5);
+        const p: [*]i32 = @ptrCast(self.rawBytes());
+        return p[0..self.len];
+    }
+    pub inline fn shorts(self: *Array) []i16 {
+        std.debug.assert(self.kind == 7);
+        const p: [*]i16 = @ptrCast(self.rawBytes());
+        return p[0..self.len];
+    }
+    pub inline fn doubles(self: *Array) []f64 {
+        std.debug.assert(self.kind == 4);
+        const p: [*]f64 = @ptrCast(self.rawBytes());
+        return p[0..self.len];
+    }
+    pub inline fn floats(self: *Array) []f32 {
+        std.debug.assert(self.kind == 8);
+        const p: [*]f32 = @ptrCast(self.rawBytes());
+        return p[0..self.len];
+    }
+    pub inline fn bools(self: *Array) []u8 {
+        std.debug.assert(self.kind == 6);
+        return self.rawBytes()[0..self.len];
     }
 };
 

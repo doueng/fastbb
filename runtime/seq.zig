@@ -42,7 +42,10 @@ fn mapSeq(m: Value) E!Value {
     const n = kvs.len / 2;
     const p: [*]Value = @ptrCast(@alignCast(try heap.bytes(n * 8)));
     var i: usize = 0;
-    while (i < n) : (i += 1) p[i] = try coll.mapEntry(kvs[2 * i], kvs[2 * i + 1]);
+    while (i < n) : (i += 1) {
+        p[i] = try coll.mapEntry(kvs[2 * i], kvs[2 * i + 1]);
+        @import("gc.zig").writeBarrier(@intFromPtr(p));
+    }
     return arrSeq(p[0..n], .nil);
 }
 
@@ -94,6 +97,7 @@ fn realizeBody(ls: *value.LazySeq) E!Value {
         r = try realize(r.as(value.LazySeq));
     }
     ls.sv = try seq(r);
+    @import("gc.zig").writeBarrier(@intFromPtr(ls));
     return ls.sv;
 }
 
@@ -182,7 +186,7 @@ pub fn seq(v: Value) E!Value {
             const e = v.as(value.MapEntry);
             return arrSeqCopy(&.{ e.key, e.val });
         },
-        .array_map, .hash_map, .sorted_map => return mapSeq(v),
+        .array_map, .shape_map, .hash_map, .sorted_map => return mapSeq(v),
         .hash_set => return keysSeq(v.as(value.HashSet).map),
         .sorted_set => return keysSeq(v.as(value.SortedSet).map),
         .string => {
@@ -192,7 +196,15 @@ pub fn seq(v: Value) E!Value {
             ss.* = .{ .h = .{ .tag = .str_seq }, .s = s, .byte = 0, .unit = 0, .meta = .nil };
             return Value.fromObj(ss);
         },
-        .array => return arrSeq(v.as(value.Array).items(), v),
+        .array => {
+            const a = v.as(value.Array);
+            if (a.len == 0) return .nil;
+            if (a.kind == 0 or a.kind == 9) return arrSeq(a.items(), v);
+            const p: [*]Value = @ptrCast(@alignCast(try heap.bytes(@as(usize, a.len) * 8)));
+            const lib_arr = @import("lib_arr.zig");
+            for (0..a.len) |i| p[i] = try lib_arr.getElem(a, i);
+            return arrSeq(p[0..a.len], .nil);
+        },
         .record => {
             const rt = @import("rt.zig");
             if (try rt.objMethod(v, "seq")) |f| return seq(try rt.callObjMethod(f, v, &.{}));

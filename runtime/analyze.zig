@@ -230,7 +230,7 @@ pub fn analyze(form: Value, ctx: *FnCtx) E!*Node {
             return analyzeList(if (m != .nil) try rt.withMeta(l, m) else l, ctx);
         },
         .vector => return analyzeColl(form, ctx, .vector),
-        .array_map, .hash_map => return analyzeColl(form, ctx, .map),
+        .array_map, .shape_map, .hash_map => return analyzeColl(form, ctx, .map),
         .hash_set => return analyzeColl(form, ctx, .set),
         else => return constant(form),
     }
@@ -264,11 +264,42 @@ fn analyzeColl(form: Value, ctx: *FnCtx, kind: CollKind) E!*Node {
         if (mn.* != .constant or mn.constant != meta) meta_node = mn;
     }
     if (all_const and meta_node == null) return constant(form);
-    const n = if (all_const) try constant(form) else try node(switch (kind) {
-        .vector => .{ .vec_lit = nodes },
-        .map => .{ .map_lit = nodes },
-        .set => .{ .set_lit = nodes },
-    });
+    const n = if (all_const) try constant(form) else blk: {
+        if (kind == .map and items.len >= 2 and items.len <= 2 * coll.array_map_entries_max) {
+            const npairs = items.len / 2;
+            var const_keys: [coll.array_map_entries_max]Value = undefined;
+            var keys_const = true;
+            for (0..npairs) |i| {
+                if (nodes[2 * i].* != .constant) {
+                    keys_const = false;
+                    break;
+                }
+                const_keys[i] = nodes[2 * i].constant;
+            }
+            if (keys_const) {
+                var distinct = true;
+                outer: for (0..npairs) |i| {
+                    for (0..i) |j| {
+                        if (const_keys[i] == const_keys[j] or try @import("eq.zig").equiv(const_keys[i], const_keys[j])) {
+                            distinct = false;
+                            break :outer;
+                        }
+                    }
+                }
+                if (distinct) {
+                    const shape = try coll.makeShape(const_keys[0..npairs]);
+                    const val_nodes = try heap.code(*Node, npairs);
+                    for (0..npairs) |i| val_nodes[i] = nodes[2 * i + 1];
+                    break :blk try node(.{ .shape_map_lit = .{ .shape = shape, .vals = val_nodes } });
+                }
+            }
+        }
+        break :blk try node(switch (kind) {
+            .vector => .{ .vec_lit = nodes },
+            .map => .{ .map_lit = nodes },
+            .set => .{ .set_lit = nodes },
+        });
+    };
     if (meta_node) |mn| return node(.{ .with_meta = .{ .expr = n, .meta = mn } });
     if (meta != .nil and !all_const) return node(.{ .with_meta = .{ .expr = n, .meta = try constant(meta) } });
     return n;
@@ -455,6 +486,16 @@ fn analyzeList(form: Value, ctx: *FnCtx) E!*Node {
     if (f.* == .var_ref) {
         if (try primNode(f.var_ref, items[1..], ctx)) |p| return p;
     }
+    if (f.* == .constant and f.constant.is(.keyword) and (items.len == 2 or items.len == 3)) {
+        const ic = try heap.codeOne(eval.KwIC);
+        ic.* = .{};
+        return node(.{ .kw_get = .{
+            .kw = f.constant,
+            .coll = try analyze(items[1], ctx),
+            .nf = if (items.len == 3) try analyze(items[2], ctx) else null,
+            .ic = ic,
+        } });
+    }
     const args = try heap.code(*Node, items.len - 1);
     for (items[1..], 0..) |a, i| args[i] = try analyze(a, ctx);
     return node(.{ .invoke = .{ .f = f, .args = args } });
@@ -507,7 +548,10 @@ fn hostCall(method: []const u8, target: Value, args: []Value, ctx: *FnCtx) E!*No
     for (args, 0..) |x, i| a[i] = try analyze(x, ctx);
     const m = try heap.code(u8, method.len);
     @memcpy(m, method);
-    return node(.{ .host_call = .{ .method = m, .target = t, .args = a } });
+    const kw = try ns.keyword(.nil, try str.fromBytes(method));
+    const ic = try heap.codeOne(eval.HostIC);
+    ic.* = .{};
+    return node(.{ .host_call = .{ .method = m, .kw = kw, .target = t, .args = a, .ic = ic } });
 }
 
 /// Macros running now. A fiber never switches inside one (lib_fiber.zig),
@@ -771,7 +815,10 @@ fn analyzeFn(items: []Value, form: Value, ctx: *FnCtx) E!*Node {
     if (arities.len == 0) return err.exInfo("Parameter declaration missing", .{}, .nil);
     const fctx = try FnCtx.new(ctx);
     const proto = try heap.codeOne(eval.FnProto);
-    proto.* = .{ .fixed = &.{}, .variadic = null, .name = if (name != .nil) name.as(value.Symbol).name else .nil, .ns = rt.currentNs() };
+    const fn_file = eval.deref(rt.file_var) catch .nil;
+    const fn_line: i32 = if (cur_line.isFix()) @intCast(@min(std.math.maxInt(i32), @max(0, cur_line.fix()))) else 0;
+    const fn_col: i32 = if (cur_col.isFix()) @intCast(@min(std.math.maxInt(i32), @max(0, cur_col.fix()))) else 0;
+    proto.* = .{ .fixed = &.{}, .variadic = null, .name = if (name != .nil) name.as(value.Symbol).name else .nil, .ns = rt.currentNs(), .file = fn_file, .line = fn_line, .col = fn_col };
     var fixed = try heap.code(eval.Arity, arities.len);
     var nfixed: usize = 0;
     for (arities) |a| {
@@ -973,7 +1020,24 @@ fn analyzeCase(items: []Value, ctx: *FnCtx) E!*Node {
         keys[i] = pairs[2 * i];
         bodies[i] = try analyze(pairs[2 * i + 1], ctx);
     }
-    return node(.{ .case_ = .{ .expr = expr, .keys = keys, .bodies = bodies, .default = if (has_default) try analyze(items[3], ctx) else null } });
+    var table: ?*eval.CaseTable = null;
+    if (n >= 4) {
+        const eq = @import("eq.zig");
+        const cap: usize = std.math.ceilPowerOfTwoAssert(usize, n * 2);
+        const mask: u32 = @intCast(cap - 1);
+        const entries = try heap.code(eval.CaseEntry, cap);
+        for (entries) |*e| e.* = .{ .hash = 0, .key = .unbound, .body = undefined };
+        for (0..n) |i| {
+            const h = try eq.hasheq(keys[i]);
+            var slot = h & mask;
+            while (entries[slot].key != .unbound) : (slot = (slot + 1) & mask) {}
+            entries[slot] = .{ .hash = h, .key = keys[i], .body = bodies[i] };
+        }
+        const t = try heap.codeOne(eval.CaseTable);
+        t.* = .{ .entries = entries, .mask = mask };
+        table = t;
+    }
+    return node(.{ .case_ = .{ .expr = expr, .keys = keys, .bodies = bodies, .default = if (has_default) try analyze(items[3], ctx) else null, .table = table } });
 }
 
 /// Analyse and run one top-level form; a top-level do runs its forms one
