@@ -171,6 +171,11 @@ fn switchTo(next: usize) void {
 }
 
 fn fiberMain(i: usize) callconv(.c) noreturn {
+    // A fiber that ended switched here and will never resume, so its reap
+    // in schedule never runs: free it now. A server whose main fiber parks
+    // forever runs only such chains, one hook fiber per connection, and
+    // filled the table in about 128 requests (view, bbh super).
+    reap();
     const f = &fibers[i];
     switch (f.kind) {
         .thunk => _ = eval.call(f.arg, &.{}) catch {},
@@ -214,14 +219,26 @@ fn mapStacks(f: *Fiber) E!void {
     f.mapped = true;
 }
 
+/// Whether spawn would find a slot, reaping ended fibers if need be.
+pub fn canSpawn() bool {
+    if (freeSlot() != null) return true;
+    reap();
+    return freeSlot() != null;
+}
+
+fn freeSlot() ?usize {
+    for (fibers[1..@min(high + 1, limits.fibers_max)], 1..) |*f, i| if (f.status == .free) return i;
+    return null;
+}
+
 /// A new ready fiber of kind running arg; its id.
 pub fn spawn(kind: Kind, arg: Value, daemon: bool, convey: bool) E!i64 {
     std.debug.assert(started);
-    var slot: ?usize = null;
-    for (fibers[1..@min(high + 1, limits.fibers_max)], 1..) |*f, i| if (f.status == .free) {
-        slot = i;
-        break;
-    };
+    var slot = freeSlot();
+    if (slot == null) {
+        reap();
+        slot = freeSlot();
+    }
     const i = slot orelse return err.throwf(.OutOfMemoryError, "unable to create native thread: {d} threads at once (limits.fibers_max)", .{limits.fibers_max});
     const f = &fibers[i];
     try mapStacks(f);
@@ -307,7 +324,15 @@ fn schedule() E!void {
             if (fibers[cur].status == .running) return;
             continue;
         }
-        try pollParked();
+        pollParked() catch |e| {
+            // The wait ends in an error (a hook fiber that could not be
+            // spawned, a failed poll): the caller runs on to throw it, so it
+            // must not stay marked parked or ready, or another fiber would
+            // switch into its stale stack (the corrupt-value panics).
+            const f = &fibers[cur];
+            if (f.status == .parked or f.status == .ready) f.status = .running;
+            return e;
+        };
     }
 }
 
@@ -460,7 +485,11 @@ pub fn park(obj: usize, fd: posix.fd_t, events: i16, ms: i64) E!Wake {
         }
         f.status = .running;
     } else {
-        try schedule();
+        schedule() catch |e| {
+            f.obj = 0;
+            f.fd = -1;
+            return e;
+        };
     }
     f.obj = 0;
     f.fd = -1;

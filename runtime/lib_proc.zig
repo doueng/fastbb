@@ -199,7 +199,11 @@ pub fn pollRound(waits: []posix.pollfd, ms: i32) E!bool {
         n += 1;
     }
     const first_w = n;
-    const nw: usize = if (watch_hook != .nil) watched_len else 0;
+    // With every fiber slot taken, a ready socket's hook could not start:
+    // leave the sockets out until a fiber ends, as a server's accept waits
+    // for a free thread. Polling them would return at once, again and again,
+    // and spawning would fail into a fiber that cannot take the error.
+    const nw: usize = if (watch_hook != .nil and @import("lib_fiber.zig").canSpawn()) watched_len else 0;
     for (watched[0..nw]) |w| {
         if (inHook(w)) continue;
         fds[n] = .{ .fd = w, .events = posix.POLL.IN, .revents = 0 };
@@ -223,7 +227,7 @@ pub fn pollRound(waits: []posix.pollfd, ms: i32) E!bool {
         if (f.revents == 0) continue;
         if (o) |p| {
             service(p);
-        } else if (hooked_len < hooked.len) {
+        } else if (hooked_len < hooked.len and @import("lib_fiber.zig").canSpawn()) {
             hooked[hooked_len] = f.fd;
             hooked_len += 1;
             _ = @import("lib_fiber.zig").spawn(.hook, try num.makeLong(f.fd), true, false) catch |e| {

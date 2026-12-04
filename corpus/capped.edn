@@ -5,9 +5,12 @@
 ;; that is no crash: a case here may fail, cleanly, never panic or hang fbb.
 {:fastbb-2g
  {:effects-httpkit-websocket
-  "node, its client, inherits the cap, and its WebSocket cannot connect under 2 GB of address space"}
+  "node, its client, inherits the cap, and its WebSocket cannot connect under 2 GB of address space"
+  :effects-httpkit-many-requests-full-fibers
+  "254 futures at once fill the fiber table, more stacks than 2 GB of address space holds: OutOfMemoryError, no memory for a thread's stack"}
  :fastbb-512m
  {:effects-httpkit-websocket "as under 2 GB"
   :effects-many-processes-at-once
   "pmap starts 120 fibers, more than 512 MB of address space holds at 4.6 MB each: OutOfMemoryError, no memory for a thread's stack"
-  :effects-threads-latch-busy "50 futures at once, as above"}}
+  :effects-threads-latch-busy "50 futures at once, as above"
+  :effects-httpkit-many-requests-full-fibers "254 futures at once, as under 2 GB"}}

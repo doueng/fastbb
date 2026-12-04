@@ -640,6 +640,8 @@
   "[3 0 false true true true true 3 [:cancelled nil] false [false false 42]]",
   :out "",
   :exit 0},
+ :effects-future-chain-frees-fibers
+ {:value "1000", :out "", :exit 0},
  :effects-future-current-thread
  {:value "[false false true :interrupted false :main-slept false]",
   :out "",
@@ -665,6 +667,8 @@
  {:value "[200 \"evil.example:1\"]", :out "", :exit 0},
  :effects-httpkit-legacy-stop
  {:value "[true true nil]", :out "", :exit 0},
+ :effects-httpkit-many-requests-full-fibers
+ {:value "[400 {:ok 10} 254 \"ok\"]", :out "", :exit 0},
  :effects-httpkit-serve
  {:value "[:stopped \"hi :post xyz\" \"X-M: 1\" \"later 201\"]",
   :out "",
