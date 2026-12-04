@@ -81,6 +81,9 @@ if [ -x build/fbb ]; then
   # Flat values (lib_flat.zig) round-trip, and survive collections.
   build/fbb test/runtime/flat.clj
   FBB_GC_BUDGET_KB=256 build/fbb test/runtime/flat.clj
+  # Property tests for VM/JIT parity, minor-GC write barriers, HostIC, flat and parallel.
+  build/fbb test/runtime/vm_jit_gc_props.clj build/fbb
+  FBB_GC_BUDGET_KB=64 build/fbb test/runtime/vm_jit_gc_props.clj build/fbb
 else
   echo 'diff fastbb: not built (stage 1)'
 fi
