@@ -202,7 +202,10 @@ pub fn seq(v: Value) E!Value {
             if (a.kind == 0 or a.kind == 9) return arrSeq(a.items(), v);
             const p: [*]Value = @ptrCast(@alignCast(try heap.bytes(@as(usize, a.len) * 8)));
             const lib_arr = @import("lib_arr.zig");
-            for (0..a.len) |i| p[i] = try lib_arr.getElem(a, i);
+            for (0..a.len) |i| {
+                p[i] = try lib_arr.getElem(a, i);
+                @import("gc.zig").writeBarrier(@intFromPtr(p));
+            }
             return arrSeq(p[0..a.len], .nil);
         },
         .record => {

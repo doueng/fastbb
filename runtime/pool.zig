@@ -449,6 +449,7 @@ fn slurpManyF(args: []Value) E!Value {
     const res: [*]Value = @ptrCast(@alignCast(try heap.bytes(items.len * 8)));
     for (outs, 0..) |o, i| {
         res[i] = if (o) |b| try str.fromBytes(b) else .nil;
+        @import("gc.zig").writeBarrier(@intFromPtr(res));
     }
     return coll.vectorFrom(res[0..items.len]);
 }

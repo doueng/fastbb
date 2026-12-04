@@ -1845,6 +1845,7 @@ fn assocBang(args: []Value) E!Value {
                 try tvecPush(t, args[i + 1]);
             } else if (k >= 0 and k < t.len) {
                 t.buf.?[@intCast(k)] = args[i + 1];
+                @import("gc.zig").writeBarrier(@intFromPtr(t.buf.?));
             } else return err.throwf(.IndexOutOfBoundsException, "", .{});
         } else {
             t.coll = try coll.mapAssocEdit(t.coll, args[i], args[i + 1], t.edit);
