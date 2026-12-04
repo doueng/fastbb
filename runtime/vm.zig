@@ -1037,7 +1037,7 @@ fn hNotR(pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Val
     return step(pc, fr, cl, code);
 }
 
-fn cmpRR(comptime kind: enum { lt, le, gt, ge }, pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Value {
+inline fn cmpRR(comptime kind: enum { lt, le, gt, ge }, pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Value {
     const i = pc[0];
     const a = fr[i.b];
     const b = fr[i.c];
@@ -1135,7 +1135,7 @@ fn hJmpTrue(pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) 
     return step(pc, fr, cl, code);
 }
 
-fn jmpCmp(comptime kind: enum { lt, le, gt, ge }, comptime is_const: bool, pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Value {
+inline fn jmpCmp(comptime kind: enum { lt, le, gt, ge }, comptime is_const: bool, pc: [*]const Inst, fr: [*]Value, cl: ?*value.Fn, code: *const Code) Value {
     const i = pc[0];
     const a = fr[i.a];
     const b = if (is_const) code.consts[i.b] else fr[i.b];
