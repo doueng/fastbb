@@ -136,12 +136,13 @@ const DirStatCtx = struct {
     dir_fd: posix.fd_t,
     names: [][]const u8,
     results: []StatResult,
-    targets: []u8,
-    target_pos: std.atomic.Value(usize),
+    targets: std.ArrayListUnmanaged(u8) = .{},
+    target_mu: std.Thread.Mutex = .{},
 };
 
 fn dirStatWorker(raw: *anyopaque, start: usize, end: usize) void {
     const ctx: *DirStatCtx = @ptrCast(@alignCast(raw));
+    const gpa = std.heap.page_allocator;
     var name_buf: [posix.PATH_MAX + 1]u8 = undefined;
     var link_buf: [posix.PATH_MAX]u8 = undefined;
     for (start..end) |i| {
@@ -170,11 +171,15 @@ fn dirStatWorker(raw: *anyopaque, start: usize, end: usize) void {
         };
         if (kind == 2) {
             if (posix.readlinkatZ(ctx.dir_fd, z, &link_buf)) |tgt| {
-                const off = ctx.target_pos.fetchAdd(tgt.len, .monotonic);
-                if (off + tgt.len <= ctx.targets.len) {
-                    @memcpy(ctx.targets[off .. off + tgt.len], tgt);
-                    res.target_off = @intCast(off);
-                    res.target_len = @intCast(tgt.len);
+                ctx.target_mu.lock();
+                defer ctx.target_mu.unlock();
+                const off = ctx.targets.items.len;
+                if (off + tgt.len <= std.math.maxInt(u32)) {
+                    ctx.targets.appendSlice(gpa, tgt) catch {};
+                    if (ctx.targets.items.len == off + tgt.len) {
+                        res.target_off = @intCast(off);
+                        res.target_len = @intCast(tgt.len);
+                    }
                 }
             } else |_| {}
         }
@@ -235,17 +240,12 @@ fn dirStatF(args: []Value) E!Value {
     defer gpa.free(results);
     @memset(results, .{});
 
-    const target_cap = @max(4096, n * 64);
-    const targets = gpa.alloc(u8, target_cap) catch return err.outOfMemory();
-    defer gpa.free(targets);
-
     var ctx = DirStatCtx{
         .dir_fd = dir.fd,
         .names = names,
         .results = results,
-        .targets = targets,
-        .target_pos = std.atomic.Value(usize).init(0),
     };
+    defer ctx.targets.deinit(gpa);
     parallelFor(n, 256, &ctx, dirStatWorker);
 
     // Build ShapeMaps on the Clojure heap!
@@ -282,7 +282,7 @@ fn dirStatF(args: []Value) E!Value {
         const ui_v = Value.makeFix(r.uid);
         const gi_v = Value.makeFix(r.gid);
         if (r.kind == 2 and r.target_len > 0) {
-            const tv = try str.fromBytes(targets[r.target_off .. r.target_off + r.target_len]);
+            const tv = try str.fromBytes(ctx.targets.items[r.target_off .. r.target_off + r.target_len]);
             out_buf[count] = try coll.shapeMap(link_shape, &.{ nm_v, type_kws[r.kind], sz_v, ms_v, md_v, ui_v, gi_v, tv }, .nil);
         } else {
             out_buf[count] = try coll.shapeMap(base_shape, &.{ nm_v, type_kws[r.kind], sz_v, ms_v, md_v, ui_v, gi_v }, .nil);
@@ -297,26 +297,45 @@ fn dirStatF(args: []Value) E!Value {
 
 const DuTotals = struct { bytes: i64 = 0, files: i64 = 0 };
 
-fn walkDuDir(dir_fd: posix.fd_t) DuTotals {
+/// Iterative directory walk using a single open FD at a time and an explicit
+/// path stack on the heap, avoiding 512 KB worker-stack overflow and EMFILE.
+fn walkDuDir(root_fd: posix.fd_t, start_rel: []const u8) DuTotals {
+    const gpa = std.heap.page_allocator;
     var total = DuTotals{};
-    var dir = std.fs.Dir{ .fd = dir_fd };
-    var it = dir.iterate();
+    var stack = std.ArrayListUnmanaged([]u8){};
+    defer {
+        for (stack.items) |p| gpa.free(p);
+        stack.deinit(gpa);
+    }
+    const init_p = gpa.dupe(u8, start_rel) catch return total;
+    stack.append(gpa, init_p) catch {
+        gpa.free(init_p);
+        return total;
+    };
+
     var name_buf: [posix.PATH_MAX + 1]u8 = undefined;
-    while (it.next() catch null) |e| {
-        if (e.name.len >= name_buf.len) continue;
-        @memcpy(name_buf[0..e.name.len], e.name);
-        name_buf[e.name.len] = 0;
-        const z = name_buf[0..e.name.len :0];
-        const st = posix.fstatatZ(dir_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
-        total.bytes += st.size;
-        if ((st.mode & posix.S.IFMT) == posix.S.IFDIR) {
-            const sub_fd = posix.openatZ(dir_fd, z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true }, 0) catch continue;
-            const sub = walkDuDir(sub_fd);
-            posix.close(sub_fd);
-            total.bytes += sub.bytes;
-            total.files += sub.files;
-        } else {
-            total.files += 1;
+    while (stack.pop()) |rel| {
+        defer gpa.free(rel);
+        const rel_z = gpa.dupeZ(u8, rel) catch continue;
+        defer gpa.free(rel_z);
+        const dir_fd = posix.openatZ(root_fd, rel_z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true }, 0) catch continue;
+        defer posix.close(dir_fd);
+
+        var dir = std.fs.Dir{ .fd = dir_fd };
+        var it = dir.iterate();
+        while (it.next() catch null) |e| {
+            if (e.name.len >= name_buf.len) continue;
+            @memcpy(name_buf[0..e.name.len], e.name);
+            name_buf[e.name.len] = 0;
+            const z = name_buf[0..e.name.len :0];
+            const st = posix.fstatatZ(dir_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
+            total.bytes += st.size;
+            if ((st.mode & posix.S.IFMT) == posix.S.IFDIR) {
+                const child = std.fmt.allocPrint(gpa, "{s}/{s}", .{ rel, e.name }) catch continue;
+                stack.append(gpa, child) catch gpa.free(child);
+            } else {
+                total.files += 1;
+            }
         }
     }
     return total;
@@ -340,12 +359,9 @@ fn duWorker(raw: *anyopaque, start: usize, end: usize) void {
         const st = posix.fstatatZ(ctx.root_fd, z, posix.AT.SYMLINK_NOFOLLOW) catch continue;
         var t = DuTotals{ .bytes = st.size, .files = 0 };
         if ((st.mode & posix.S.IFMT) == posix.S.IFDIR) {
-            if (posix.openatZ(ctx.root_fd, z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true }, 0)) |sub_fd| {
-                const sub = walkDuDir(sub_fd);
-                posix.close(sub_fd);
-                t.bytes += sub.bytes;
-                t.files += sub.files;
-            } else |_| {}
+            const sub = walkDuDir(ctx.root_fd, nm);
+            t.bytes += sub.bytes;
+            t.files += sub.files;
         } else {
             t.files = 1;
         }

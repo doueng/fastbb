@@ -48,20 +48,16 @@ const MappedRegion = struct {
     data_hi: usize,
 };
 
-var mapped_regions: [1024]MappedRegion = undefined;
-var mapped_count: usize = 0;
+var mapped_regions: std.ArrayListUnmanaged(MappedRegion) = .{};
 var mapped_total_bytes: usize = 0;
 
 fn trackMapping(mem: []align(std.heap.page_size_min) u8, data_lo: usize, data_hi: usize) void {
-    if (mapped_count < mapped_regions.len) {
-        mapped_regions[mapped_count] = .{
-            .ptr = mem.ptr,
-            .len = mem.len,
-            .data_lo = data_lo,
-            .data_hi = data_hi,
-        };
-        mapped_count += 1;
-    }
+    mapped_regions.append(gpa, .{
+        .ptr = mem.ptr,
+        .len = mem.len,
+        .data_lo = data_lo,
+        .data_hi = data_hi,
+    }) catch {};
     mapped_total_bytes += mem.len;
 }
 
@@ -257,8 +253,10 @@ const Writer = struct {
         while (w.work.pop()) |job| try w.slot(job.slot, job.v);
         if (w.leaves.items.len > 0) {
             const page = std.heap.pageSize();
-            const aligned_total = std.mem.alignForward(usize, header_bytes + w.data.items.len, page);
-            const leaf_base = aligned_total - header_bytes;
+            const leaf_base = if (w.leaves.items.len >= page) blk: {
+                const aligned_total = std.mem.alignForward(usize, header_bytes + w.data.items.len, page);
+                break :blk aligned_total - header_bytes;
+            } else w.data.items.len;
             if (leaf_base > w.data.items.len) {
                 w.data.appendNTimes(gpa, 0, leaf_base - w.data.items.len) catch return oom();
             }
@@ -401,10 +399,18 @@ fn memfdF(args: []Value) E!Value {
     return num.makeLong(fd);
 }
 
+fn fdOf(v: Value) E!posix.fd_t {
+    const n = try num.toLong(v);
+    if (n < 0 or n > std.math.maxInt(posix.fd_t)) {
+        return err.throwf(.IllegalArgumentException, "fastbb.flat: invalid fd {d}", .{n});
+    }
+    return @intCast(n);
+}
+
 /// (fastbb.flat/write-fd fd v): writes a length-prefixed flat frame to fd (pipe/socket).
 fn writeFdF(args: []Value) E!Value {
     if (args.len != 2) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/write-fd", .{args.len});
-    const fd: posix.fd_t = @intCast(try num.toLong(args[0]));
+    const fd = try fdOf(args[0]);
     var w: Writer = .{};
     defer w.deinit();
     try w.encode(args[1]);
@@ -412,26 +418,43 @@ fn writeFdF(args: []Value) E!Value {
 }
 
 fn readExact(fd: posix.fd_t, dst: []u8) E!usize {
+    const fiber = @import("lib_fiber.zig");
+    const lp = @import("lib_proc.zig");
+    const rt = @import("rt.zig");
     var got: usize = 0;
     while (got < dst.len) {
-        const n = posix.read(fd, dst[got..]) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
+        if (fiber.live > 0 or lp.hasWork()) {
+            _ = try fiber.park(0, fd, posix.POLL.IN, -1);
+        }
+        const n = rt.readFd(fd, dst[got..]) catch |e| switch (e) {
+            error.WouldBlock => {
+                _ = try fiber.park(0, fd, posix.POLL.IN, -1);
+                continue;
+            },
+            else => return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)}),
+        };
         if (n == 0) return got;
         got += n;
     }
     return got;
 }
 
-/// (fastbb.flat/read-fd fd): reads a flat value from a memfd/file (zero-copy mmap)
-/// or from a pipe/socket (length-prefixed frame). Returns nil on EOF.
+/// (fastbb.flat/read-fd fd): reads a flat value from a memfd/file (zero-copy mmap
+/// when unframed FBBFLAT1) or from a pipe/socket/framed file (length-prefixed frame).
+/// Returns nil on EOF.
 fn readFdF(args: []Value) E!Value {
     if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/read-fd", .{args.len});
-    const fd: posix.fd_t = @intCast(try num.toLong(args[0]));
+    const fd = try fdOf(args[0]);
     const st = posix.fstat(fd) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
-    if ((st.mode & posix.S.IFMT) == posix.S.IFREG and st.size > 0) {
-        const len: usize = @intCast(st.size);
-        const mem = posix.mmap(null, len, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE }, fd, 0) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
-        errdefer posix.munmap(mem);
-        return relocateAndReturn(mem, len, "memfd");
+    if ((st.mode & posix.S.IFMT) == posix.S.IFREG and st.size >= header_bytes + 8) {
+        var peek: [8]u8 = undefined;
+        const pn = posix.pread(fd, &peek, 0) catch 0;
+        if (pn == 8 and std.mem.eql(u8, &peek, &magic)) {
+            const len: usize = @intCast(st.size);
+            const mem = posix.mmap(null, len, posix.PROT.READ | posix.PROT.WRITE, .{ .TYPE = .PRIVATE }, fd, 0) catch |e| return err.throwf(.IOException, "read-fd: {s}", .{@errorName(e)});
+            errdefer posix.munmap(mem);
+            return relocateAndReturn(mem, len, "memfd");
+        }
     }
     var len_buf: [8]u8 = undefined;
     const got_len = try readExact(fd, &len_buf);
@@ -452,13 +475,11 @@ fn unmapF(args: []Value) E!Value {
     if (args.len != 1) return err.throwf(.ArityException, "Wrong number of args ({d}) passed to: fastbb.flat/unmap!", .{args.len});
     if (!args[0].isObj()) return .false;
     const addr = args[0].bits();
-    for (0..mapped_count) |i| {
-        const r = mapped_regions[i];
+    for (mapped_regions.items, 0..) |r, i| {
         if (addr >= r.data_lo and addr < r.data_hi) {
             posix.munmap(r.ptr[0..r.len]);
             mapped_total_bytes -|= r.len;
-            mapped_count -= 1;
-            mapped_regions[i] = mapped_regions[mapped_count];
+            _ = mapped_regions.swapRemove(i);
             return .true;
         }
     }
