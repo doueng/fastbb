@@ -302,6 +302,7 @@ fn promiseF(args: []Value) E!Value {
 /// A promise keeps its first value (refs.qnt: promiseFirstWins).
 fn deliverF(args: []Value) E!Value {
     try arity(args, 2, 2, "deliver");
+    if (!args[0].is(.delay)) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IPending", .{try className(args[0])});
     const d = args[0].as(value.Delay);
     if (d.done) return .nil;
     d.val = args[1];
@@ -417,10 +418,15 @@ fn varSet(args: []Value) E!Value {
 fn alterVarRoot(args: []Value) E!Value {
     try arity(args, 2, std.math.maxInt(usize), "alter-var-root");
     const v = try varArg(args[0]);
-    var call_args: [16]Value = undefined;
+    const nargs = args.len - 1;
+    var stack_args: [32]Value = undefined;
+    const call_args: []Value = if (nargs <= stack_args.len) stack_args[0..nargs] else blk: {
+        const p: [*]Value = @ptrCast(@alignCast(try heap.bytes(nargs * 8)));
+        break :blk p[0..nargs];
+    };
     call_args[0] = if (v.root == .unbound) .nil else v.root;
-    @memcpy(call_args[1 .. args.len - 1], args[2..]);
-    const r = try eval.call(args[1], call_args[0 .. args.len - 1]);
+    @memcpy(call_args[1..], args[2..]);
+    const r = try eval.call(args[1], call_args);
     eval.varChanged(v);
     v.root = r;
     @import("gc.zig").writeBarrier(@intFromPtr(v));
@@ -560,6 +566,7 @@ fn withMetaF(args: []Value) E!Value {
 fn resetMeta(args: []Value) E!Value {
     try arity(args, 2, 2, "reset-meta!");
     const x = args[0];
+    if (!x.isObj()) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.IReference", .{try className(x)});
     switch (x.obj().tag) {
         .var_ => {
             x.as(value.Var).meta = args[1];
@@ -1099,8 +1106,8 @@ fn arraycopy(args: []Value) E!Value {
     const sp = try num.toLong(args[1]);
     const dp = try num.toLong(args[3]);
     const n = try num.toLong(args[4]);
-    if (sp < 0 or dp < 0 or n < 0 or sp + n > src.len or dp + n > dst.len)
-        return err.throwf(.ArrayIndexOutOfBoundsException, "arraycopy: last source index {d} out of bounds for length {d}", .{ sp + n, src.len });
+    if (sp < 0 or dp < 0 or n < 0 or sp > src.len or n > src.len - sp or dp > dst.len or n > dst.len - dp)
+        return err.throwf(.ArrayIndexOutOfBoundsException, "arraycopy: index out of bounds for length {d}", .{src.len});
     const esz = value.Array.elemSize(src.kind);
     const s = src.rawBytes()[@as(usize, @intCast(sp)) * esz .. @as(usize, @intCast(sp + n)) * esz];
     const d = dst.rawBytes()[@as(usize, @intCast(dp)) * esz .. @as(usize, @intCast(dp + n)) * esz];

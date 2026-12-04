@@ -41,6 +41,11 @@
   :tags #{:interop},
   :program
   "(let [o (java.io.ByteArrayOutputStream.)] (.write o 65) (.write o (.getBytes \"bcé\" \"UTF-8\")) (.write o (byte-array [1 2 3 4]) 1 2) (.write o -1) (let [a [(vec (.toByteArray o)) (.size o) (.toString o \"ISO-8859-1\")] _ (.reset o) _ (.write o (byte-array 100000 (byte 7))) in (java.io.ByteArrayInputStream. (.toByteArray o) 10 5) b (byte-array 3)] [a (.size o) (.read in) (.read in b) (vec b) (vec (.readNBytes in 9)) (.read in) (slurp (java.io.ByteArrayInputStream. (.getBytes \"slurped\")))]))"}
+ {:id :core-interop-secure-random,
+  :layer :core,
+  :tags #{:interop},
+  :program
+  "(let [r (java.security.SecureRandom.) a (byte-array 64) _ (.nextBytes r a) ls (repeatedly 8 #(.nextLong r))] [(alength a) (< 16 (count (distinct a))) (every? #(<= -128 % 127) a) (= 8 (count (distinct ls))) (<= 0 (.nextInt r 10) 9)])"}
  {:id :core-read-string,
   :layer :core,
   :tags #{:reader},

@@ -68,6 +68,7 @@ fn setNonblock(fd: posix.fd_t) void {
 const Pump = struct {
     used: bool = false,
     feed: bool = false,
+    taking: bool = false,
     /// -1 once the pump has finished and closed its descriptor.
     fd: posix.fd_t = -1,
     data: std.ArrayListUnmanaged(u8) = .{},
@@ -389,8 +390,10 @@ fn pumpCapture(args: []Value) E!Value {
 fn pumpTake(args: []Value) E!Value {
     try arity(args, 1, "pump-take*");
     const id = try num.toLong(args[0]);
-    if (id < 0 or id >= limits.pumps_max or !pumps[@intCast(id)].used or pumps[@intCast(id)].feed) return err.throwf(.IllegalStateException, "no pump {d}", .{id});
+    if (id < 0 or id >= limits.pumps_max or !pumps[@intCast(id)].used or pumps[@intCast(id)].feed or pumps[@intCast(id)].taking) return err.throwf(.IllegalStateException, "no pump {d}", .{id});
     const i: usize = @intCast(id);
+    pumps[i].taking = true;
+    errdefer pumps[i].taking = false;
     try drain(i);
     const p = &pumps[i];
     defer {

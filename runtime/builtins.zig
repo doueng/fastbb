@@ -1839,6 +1839,7 @@ fn conjBang(args: []Value) E!Value {
 fn assocBang(args: []Value) E!Value {
     try arity(args, 3, std.math.maxInt(usize), "assoc!");
     const t = try liveTransient(args[0], "assoc!");
+    if (t.kind != 0 and t.kind != 1) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.ITransientAssociative", .{try className(args[0])});
     var i: usize = 1;
     while (i + 1 < args.len) : (i += 2) {
         if (t.kind == 0) {
@@ -1858,6 +1859,7 @@ fn assocBang(args: []Value) E!Value {
 }
 fn dissocBang(args: []Value) E!Value {
     const t = try liveTransient(args[0], "dissoc!");
+    if (t.kind != 1) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.ITransientMap", .{try className(args[0])});
     for (args[1..]) |k| {
         t.coll = try coll.mapDissocEdit(t.coll, k, t.edit);
         @import("gc.zig").writeBarrier(@intFromPtr(t));
@@ -1866,6 +1868,7 @@ fn dissocBang(args: []Value) E!Value {
 }
 fn disjBang(args: []Value) E!Value {
     const t = try liveTransient(args[0], "disj!");
+    if (t.kind != 2) return err.throwf(.ClassCastException, "{s} cannot be cast to clojure.lang.ITransientSet", .{try className(args[0])});
     for (args[1..]) |k| {
         t.coll = if (t.coll.is(.hash_set)) try coll.setDisjEdit(t.coll, k, t.edit) else try coll.sortedSetDisj(t.coll, k);
         @import("gc.zig").writeBarrier(@intFromPtr(t));

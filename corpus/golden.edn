@@ -160,6 +160,13 @@
   "[\"ff\" \"ffffffff\" \"ffffffffffffffff\" 4294967295 \"18446744073709551615\" 97 \\A]",
   :out "",
   :exit 0},
+ :core-interop-byte-array-streams
+ {:value
+  "[[[65 98 99 -61 -87 2 3 -1] 8 \"AbcÃ©ÿ\"] 100000 7 3 [7 7 7] [7] -1 \"slurped\"]",
+  :out "",
+  :exit 0},
+ :core-interop-secure-random
+ {:value "[64 true true true true]", :out "", :exit 0},
  :core-keyword-invoke {:value "[1 9 1 2 6 3]", :out "", :exit 0},
  :core-lazy-chunked-map {:value "32", :out "", :exit 0},
  :core-lazy-cycle-repeat
@@ -239,7 +246,7 @@
  :core-promise-across-threads {:value ":done", :out "", :exit 0},
  :core-promise-deliver
  {:value
-  "[false #object[clojure.core$promise$reify__8621 0x1a7a6747 {:status :ready, :val 1}] nil 1 true]",
+  "[false #object[clojure.core$promise$reify__8621 0xb171761 {:status :ready, :val 1}] nil 1 true]",
   :out "",
   :exit 0},
  :core-protocol-extend {:value "[3 2 0 false]", :out "", :exit 0},
@@ -252,8 +259,6 @@
  :core-read-string {:value "(a c)", :out "", :exit 0},
  :core-reader-chars
  {:value "[\\space \\newline \\A \\A 97]", :out "", :exit 0},
- :core-interop-byte-array-streams {:value "[[[65 98 99 -61 -87 2 3 -1] 8 \"AbcÃ©ÿ\"] 100000 7 3 [7 7 7] [7] -1 \"slurped\"]", :out "", :exit 0},
- :core-reader-shebang-read-string {:value "[1 2 3]", :out "", :exit 0},
  :core-reader-colls
  {:value "[{:a 1} #{1} (1 2) [] #:p{:a 1, :b 2}]", :out "", :exit 0},
  :core-reader-dispatch
@@ -271,6 +276,7 @@
   :out "",
   :exit 0},
  :core-reader-shebang-comment {:value "[1 2]", :out "", :exit 0},
+ :core-reader-shebang-read-string {:value "[1 2 3]", :out "", :exit 0},
  :core-reader-syntax-quote
  {:value "(user/a 1 2 3 b/c)", :out "", :exit 0},
  :core-recur-not-tail
@@ -633,8 +639,7 @@
  :effects-fs-with-temp-dir {:value "[true true]", :out "", :exit 0},
  :effects-fs-with-temp-dir-gone {:value "false", :out "", :exit 0},
  :effects-fs-xdg
- {:value
-  "[\".cache/app\" \".config\" \".local/share/d\"]",
+ {:value "[\".cache/app\" \".config\" \".local/share/d\"]",
   :out "",
   :exit 0},
  :effects-future-cancel-interrupts
@@ -642,8 +647,7 @@
   "[3 0 false true true true true 3 [:cancelled nil] false [false false 42]]",
   :out "",
   :exit 0},
- :effects-future-chain-frees-fibers
- {:value "1000", :out "", :exit 0},
+ :effects-future-chain-frees-fibers {:value "1000", :out "", :exit 0},
  :effects-future-current-thread
  {:value "[false false true :interrupted false :main-slept false]",
   :out "",
@@ -2632,7 +2636,7 @@
  :mined-c5ac5231 {:value "1", :out "", :exit 0},
  :mined-c5c7bcf5
  {:value
-  "#object[sci.impl.fns$fun$arity_1__1522 0x60cd7619 \"sci.impl.fns$fun$arity_1__1522@60cd7619\"]",
+  "#object[sci.impl.fns$fun$arity_1__1522 0x2e7d6859 \"sci.impl.fns$fun$arity_1__1522@2e7d6859\"]",
   :out "",
   :exit 0},
  :mined-c61f4456

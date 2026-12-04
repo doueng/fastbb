@@ -409,16 +409,10 @@ fn randomBytes(args: []Value) E!Value {
     try arity(args, 1, 1, "random-bytes*");
     const n = try num.toLong(args[0]);
     if (n < 0 or n > 1 << 20) return err.throwf(.IllegalArgumentException, "random-bytes* of {d}: 0 to 1 MB", .{n});
-    const a = try heap.alloc(value.Array, @as(usize, @intCast(n)) * 8);
+    const a = try heap.alloc(value.Array, @as(usize, @intCast(n)));
     a.kind = 2;
     a.len = @intCast(n);
-    var chunk: [256]u8 = undefined;
-    var i: usize = 0;
-    while (i < a.len) : (i += chunk.len) {
-        const k = @min(chunk.len, a.len - i);
-        std.crypto.random.bytes(chunk[0..k]);
-        for (chunk[0..k], 0..) |c, j| a.items()[i + j] = try num.makeByte(@bitCast(c));
-    }
+    std.crypto.random.bytes(a.bytes());
     return Value.fromObj(a);
 }
 
