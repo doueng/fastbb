@@ -94,6 +94,7 @@ pub const Code = struct {
     frame_size: u32,
     base_regs: u32,
     nparams: u32,
+    variadic: bool,
     self_slot: ?u32,
     has_loop: bool,
     has_self_var_call: bool,
@@ -636,15 +637,15 @@ fn containsRecur(n: *const Node) bool {
 
 pub fn compileArity(ar: *eval.Arity) ?*Code {
     if (ar.frame_size >= max_regs) return null;
-    return compileBody(ar.body, ar.frame_size, ar.nparams + @intFromBool(ar.variadic), ar.self_slot, true);
+    return compileBody(ar.body, ar.frame_size, ar.nparams + @intFromBool(ar.variadic), ar.variadic, ar.self_slot, true);
 }
 
 pub fn compileTop(n: *Node, frame_size: u32) ?*Code {
     if (frame_size >= max_regs) return null;
-    return compileBody(n, frame_size, 0, null, false);
+    return compileBody(n, frame_size, 0, false, null, false);
 }
 
-fn compileBody(body: *Node, frame_size: u32, nparams: u32, self_slot: ?u32, fn_recur: bool) ?*Code {
+fn compileBody(body: *Node, frame_size: u32, nparams: u32, variadic: bool, self_slot: ?u32, fn_recur: bool) ?*Code {
     var c = Compiler{
         .base_regs = frame_size,
         .max_reg_used = frame_size,
@@ -693,6 +694,7 @@ fn compileBody(body: *Node, frame_size: u32, nparams: u32, self_slot: ?u32, fn_r
         .frame_size = c.max_reg_used,
         .base_regs = c.base_regs,
         .nparams = nparams,
+        .variadic = variadic,
         .self_slot = self_slot,
         .has_loop = c.has_loop,
         .has_self_var_call = c.has_self_var_call,

@@ -1537,6 +1537,7 @@ fn hostMethodsF(args: []Value) E!Value {
         s = try seq.next(s);
     }
     c.methods = m;
+    eval.host_ic_gen +%= 1;
     @import("gc.zig").writeBarrier(@intFromPtr(c));
     return args[0];
 }
@@ -1547,6 +1548,7 @@ fn setMethods(args: []Value) E!Value {
     if (!args[0].is(.class)) return err.throwf(.IllegalArgumentException, "set-methods* needs a class", .{});
     const cls = args[0].as(value.Class);
     cls.methods = args[1];
+    eval.host_ic_gen +%= 1;
     @import("gc.zig").writeBarrier(@intFromPtr(cls));
     return args[0];
 }

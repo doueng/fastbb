@@ -77,8 +77,11 @@ pub const KwIC = struct {
     idx: u16 = 0,
 };
 
+pub var host_ic_gen: u32 = 1;
+
 pub const HostIC = struct {
     class: ?*value.Class = null,
+    gen: u32 = 0,
     fn_val: Value = .nil,
     field_idx: i16 = -1,
 };
@@ -252,7 +255,7 @@ pub var stack_slots: u32 = limits.value_stack_slots;
 pub var stack_top: u32 = 0;
 pub var depth: u32 = 0;
 /// Active FnProto at each Clojure call depth, for zero-cost stack traces.
-var call_frames: [limits.call_depth_max + 4]?*FnProto = [_]?*FnProto{null} ** (limits.call_depth_max + 4);
+pub var call_frames: [limits.call_depth_max + 4]?*FnProto = [_]?*FnProto{null} ** (limits.call_depth_max + 4);
 /// The lowest native stack address a call may start at: the running
 /// stack's low end plus limits.stack_guard_bytes. A deeper call is a
 /// StackOverflowError, so a stack sized down under a memory cap (memcap.zig)
@@ -868,12 +871,13 @@ noinline fn evHostCall(method: []const u8, kw: Value, target_node: *Node, args: 
     for (args, 0..) |a, i| tmp[i] = try opnd(a, fr, cl);
     if (target.is(.record)) {
         const r = target.as(value.Record);
-        if (r.class == ic.class) {
+        if (r.class == ic.class and ic.gen == host_ic_gen) {
             if (ic.field_idx >= 0 and args.len == 0) return r.fields()[@intCast(ic.field_idx)];
             if (ic.fn_val != .nil) return rt.callObjMethod(ic.fn_val, target, tmp[0..args.len]);
         } else if (r.class.kind != 2) {
             if (try rt.objMethodKw(target, kw)) |f| {
                 ic.class = r.class;
+                ic.gen = host_ic_gen;
                 ic.fn_val = f;
                 ic.field_idx = -1;
                 return rt.callObjMethod(f, target, tmp[0..args.len]);
@@ -885,6 +889,7 @@ noinline fn evHostCall(method: []const u8, kw: Value, target_node: *Node, args: 
                 while (i < n and i < r.len) : (i += 1) {
                     if (std.mem.eql(u8, ns.symName(coll.vecNth(r.class.fields, i)), fname)) {
                         ic.class = r.class;
+                        ic.gen = host_ic_gen;
                         ic.fn_val = .nil;
                         ic.field_idx = @intCast(i);
                         return r.fields()[i];

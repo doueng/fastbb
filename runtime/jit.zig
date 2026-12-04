@@ -227,6 +227,7 @@ const R = struct {
 const Cond = enum(u4) {
     eq = 0,
     ne = 1,
+    lo = 3,
     vs = 6,
     vc = 7,
     ge = 10,
@@ -530,8 +531,21 @@ const JitGen = struct {
         self.patches_len += 1;
     }
 
-    /// Emit fast direct native `bl` self-recursion for a 1-arg arity.
+    /// Emit fast direct native `bl` self-recursion for a fixed 1-arg arity.
     fn emitSelfCall1(self: *JitGen, dst_slot: u8, arg_slot: u8) void {
+        // Preemption countdown so tight self-recursion yields to other fibers.
+        self.a.subsImm(R.ticks, R.ticks, 1);
+        const j_tick_ok = self.a.bCond(.ne, 0);
+        self.flushCached();
+        self.a.mov(R.x0, R.cl);
+        self.callStub(@intFromPtr(&stubTick));
+        const j_tick_no_err = self.a.cbz(R.x0, 0);
+        self.a.movImm64(R.x0, Value.thrown.bits());
+        self.jumpEpilogue();
+        self.a.patchB19(j_tick_no_err, self.a.len);
+        self.a.movImm64(R.ticks, 4096);
+        self.a.patchB19(j_tick_ok, self.a.len);
+
         self.a.movImm64(R.x11, @intFromPtr(&eval.depth));
         self.a.ldr32(R.x12, R.x11, 0);
         self.a.addImm(R.x12, R.x12, 1);
@@ -550,10 +564,17 @@ const JitGen = struct {
         self.a.movImm64(R.x16, @intFromPtr(&eval.native_floor));
         self.a.ldr64(R.x16, R.x16, 0);
         self.a.cmpReg(R.fp, R.x16);
-        const j_ovf3 = self.a.bCond(.lt, 0);
+        const j_ovf3 = self.a.bCond(.lo, 0);
 
         self.a.str32(R.x12, R.x11, 0);
         self.a.str32(R.x15, R.x13, 0);
+        // Record active FnProto in call_frames[depth - 1] for stack traces.
+        self.a.ldr64(R.x9, R.cl, @offsetOf(value.Fn, "proto"));
+        self.a.subImm(R.x10, R.x12, 1);
+        self.a.lslImm(R.x10, R.x10, 3);
+        self.a.movImm64(R.x16, @intFromPtr(&eval.call_frames));
+        self.a.addsReg(R.x16, R.x16, R.x10);
+        self.a.str64(R.x9, R.x16, 0);
         self.flushCached();
         self.a.movImm64(R.x16, @intFromPtr(&eval.stack));
         self.a.ldr64(R.x16, R.x16, 0);
@@ -1180,7 +1201,7 @@ const JitGen = struct {
                 self.writeSlot(inst.a, R.x0);
             },
             .call_self1 => {
-                if (self.code.nparams == 1) {
+                if (self.code.nparams == 1 and !self.code.variadic) {
                     self.emitSelfCall1(inst.a, inst.b);
                     return;
                 }
@@ -1196,8 +1217,8 @@ const JitGen = struct {
             },
             .call_var1 => {
                 const v = self.code.vars[@intCast(inst.d)];
-                // Fast native self-recursion path when calling our own 1-arg arity!
-                if (self.code.nparams == 1) {
+                // Fast native self-recursion path when calling our own fixed 1-arg arity!
+                if (self.code.nparams == 1 and !self.code.variadic) {
                     // Check v.bound_count == 0 and v.root == Value.fromObj(cl)
                     self.a.movImm64(R.x9, @intFromPtr(v));
                     self.a.ldr32(R.x10, R.x9, @offsetOf(value.Var, "bound_count"));
@@ -1292,7 +1313,7 @@ fn mayMutatePrims(code: *const vm.Code) bool {
     for (code.insns, 0..) |i, idx| {
         if (@as(i32, @intCast(idx)) > cutoff) break;
         switch (i.op) {
-            .call_var, .call_var1, .call_reg, .eval_node => return true,
+            .call_var, .call_var1, .call_self1, .call_reg, .eval_node, .tick_jmp, .kw_get_ic, .eq_rr => return true,
             else => {},
         }
     }
